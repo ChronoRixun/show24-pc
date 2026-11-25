@@ -29,7 +29,7 @@ void EmitBarrier(EmitContext& ctx, IR::Inst* inst) {
         memory_semantics =
             spv::MemorySemanticsMask::AcquireRelease | spv::MemorySemanticsMask::WorkgroupMemory;
         // Storage buffer accesses are only ordered when the barrier asks for it (BilalReloaded).
-        if (inst->Flags<bool>()) {
+        if (inst->Flags<bool>() || ctx.fold_cube_probe) {
             memory_semantics = memory_semantics | spv::MemorySemanticsMask::UniformMemory;
         }
     }

@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <limits>
 #include "common/alignment.h"
 #include "common/assert.h"
 #include "common/bit_field.h"
@@ -10,6 +11,13 @@
 #include "video_core/amdgpu/tiling.h"
 
 namespace AmdGpu {
+
+/// show23-gfx (0bded361): limits of the host device, set once it is known and only for MLB The
+/// Show 23 (Show23Gfx::DeepArrays). A guest array whose view reaches more layers than one host
+/// image can have is kept in a 3D image instead (see Image::LayersAsDepth). The defaults turn
+/// that off.
+inline u32 host_max_array_layers = std::numeric_limits<u32>::max();
+inline u32 host_max_volume_depth = std::numeric_limits<u32>::max();
 
 // Table 8.5 Buffer Resource Descriptor [Sea Islands Series Instruction Set Architecture]
 struct Buffer {
@@ -350,6 +358,21 @@ struct Image {
             const auto max_array = std::min<u32>(last_array + 1, NumLayers());
             return max_array > base_array ? max_array - base_array : 1;
         }
+    }
+
+    /// show23-gfx (0bded361): the view reaches more array layers than one host image can have
+    /// (MLB The Show 23's light probes: 8x8 cube arrays of 8,160 layers, past the 2,048 most
+    /// devices allow). The image is then kept as a 3D image with one depth slice per layer and
+    /// sampled at slice centres. Only single-level images whose view starts at layer 0: the
+    /// levels of a 3D image shrink in depth, those of an array do not. Cubes are 2D arrays here.
+    [[nodiscard]] bool LayersAsDepth(const bool is_array) const noexcept {
+        if (host_max_array_layers == std::numeric_limits<u32>::max() ||
+            GetViewType(is_array) != ImageType::Color2DArray) {
+            return false;
+        }
+        return NumLevels() == 1 && base_array == 0 &&
+               NumViewLayers(is_array) > host_max_array_layers &&
+               NumLayers() <= host_max_volume_depth;
     }
 };
 static_assert(sizeof(Image) == 32); // 256bits

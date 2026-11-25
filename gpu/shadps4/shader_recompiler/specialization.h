@@ -133,6 +133,12 @@ struct StageSpecialization {
         ForEachSharp(binding, images, info->images,
                      [&](auto& spec, const auto& desc, AmdGpu::Image sharp) {
                          spec.type = sharp.GetViewType(desc.is_array);
+                         // show23-gfx (0bded361): an array kept in a 3D image needs its own
+                         // module. The struct is stored in the shader cache, so the layout stays
+                         // and the type says it (a 3D T# never reads with array coordinates).
+                         if (sharp.LayersAsDepth(desc.is_array)) {
+                             spec.type = AmdGpu::ImageType::Color3D;
+                         }
                          spec.is_integer = AmdGpu::IsInteger(sharp.GetNumberFmt());
                          spec.is_storage = desc.is_written;
                          spec.is_cube = sharp.IsCube();

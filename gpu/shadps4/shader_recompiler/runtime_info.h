@@ -275,6 +275,15 @@ struct HwComputeRuntimeInfo {
     }
 };
 
+// Show 23's ambient probe writes one LDS record per cube texel, then invocation zero
+// reduces all six faces. Only this known reduction can schedule face zero last.
+inline constexpr u64 CubeProbeReductionHash = 0xe5a9a36c;
+
+inline bool FoldCubeProbe(u64 hash, const HwComputeRuntimeInfo& cs) {
+    return hash == CubeProbeReductionHash && !cs.indirect &&
+           cs.workgroup_size == std::array<u32, 3>{16, 16, 6};
+}
+
 /// bbport: how many workgroups of 256 threads one guest workgroup runs as (1 = unchanged).
 /// On NVIDIA a 1024-thread workgroup compiled to 64 registers per thread needs the whole register
 /// file of an SM (65536); the scheduler then intermittently rejects it under load

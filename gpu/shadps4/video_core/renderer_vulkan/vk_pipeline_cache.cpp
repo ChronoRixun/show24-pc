@@ -17,6 +17,7 @@
 
 #include "bbport_threads.h"
 #include "common/hash.h"
+#include "core/show23_gfx.h"
 #include "common/thread.h"
 #include "common/io_file.h"
 #include "common/path_util.h"
@@ -54,6 +55,12 @@ constexpr static std::array DescriptorHeapSizes = {
     vk::DescriptorPoolSize{vk::DescriptorType::eStorageImage, 1024},
     vk::DescriptorPoolSize{vk::DescriptorType::eSampler, 1024},
 };
+// show23-gfx (98374bab): Show 23's 1088-entry texture tables; a batch is 32 sets of one layout.
+constexpr static auto LargeTableHeapSizes = [] {
+    auto sizes = DescriptorHeapSizes;
+    sizes[2].descriptorCount = 131072;
+    return sizes;
+}();
 
 static u32 MapOutputs(std::span<Shader::OutputMap, 3> outputs, const AmdGpu::VsOutputControl& ctl) {
     u32 num_outputs = 0;
@@ -325,7 +332,8 @@ const Shader::RuntimeInfo& PipelineCache::BuildRuntimeInfo(PipelineSelection& se
 PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
                              AmdGpu::Liverpool* liverpool_, u32 sparse_page_shift)
     : instance{instance_}, scheduler{scheduler_}, liverpool{liverpool_},
-      desc_heap{instance, scheduler.GetWorkSemaphore(), DescriptorHeapSizes} {
+      desc_heap{instance, scheduler.GetWorkSemaphore(),
+                Show23Gfx::LargeTables() ? LargeTableHeapSizes : DescriptorHeapSizes} {
     sel.regs = &liverpool->regs;
     const auto& vk12_props = instance.GetVk12Properties();
     profile = Shader::Profile{

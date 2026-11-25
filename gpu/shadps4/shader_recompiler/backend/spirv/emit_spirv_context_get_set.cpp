@@ -233,6 +233,11 @@ static Id SplitLocalInvocation(EmitContext& ctx, Id host_x) {
     return ctx.OpIAdd(ctx.U32[1], ctx.OpIMul(ctx.U32[1], part, ctx.ConstU32(host_size)), host_x);
 }
 
+static Id CubeProbeFace(EmitContext& ctx) {
+    const Id host_z = ctx.OpCompositeExtract(ctx.U32[1], ctx.OpLoad(ctx.U32[3], ctx.workgroup_id), 2);
+    return ctx.OpUMod(ctx.U32[1], host_z, ctx.ConstU32(6u));
+}
+
 Id EmitGetAttributeU32(EmitContext& ctx, IR::Attribute attr, u32 comp) {
     switch (attr) {
     case IR::Attribute::VertexId:
@@ -252,9 +257,15 @@ Id EmitGetAttributeU32(EmitContext& ctx, IR::Attribute attr, u32 comp) {
         if (ctx.workgroup_split > 1 && comp == 0) {
             return ctx.OpUDiv(ctx.U32[1], id, ctx.ConstU32(ctx.workgroup_split));
         }
+        if (ctx.fold_cube_probe && comp == 2) {
+            return ctx.OpUDiv(ctx.U32[1], id, ctx.ConstU32(6u));
+        }
         return id;
     }
     case IR::Attribute::LocalInvocationId: {
+        if (ctx.fold_cube_probe && comp == 2) {
+            return CubeProbeFace(ctx);
+        }
         const Id id = ctx.OpCompositeExtract(
             ctx.U32[1], ctx.OpLoad(ctx.U32[3], ctx.local_invocation_id), comp);
         if (ctx.workgroup_split > 1 && comp == 0) {
@@ -264,6 +275,10 @@ Id EmitGetAttributeU32(EmitContext& ctx, IR::Attribute attr, u32 comp) {
     }
     case IR::Attribute::LocalInvocationIndex: {
         const Id index = ctx.OpLoad(ctx.U32[1], ctx.local_invocation_index);
+        if (ctx.fold_cube_probe) {
+            return ctx.OpIAdd(ctx.U32[1], index,
+                              ctx.OpIMul(ctx.U32[1], CubeProbeFace(ctx), ctx.ConstU32(256u)));
+        }
         // One-dimensional when split: the index is the X invocation.
         return ctx.workgroup_split > 1 ? SplitLocalInvocation(ctx, index) : index;
     }

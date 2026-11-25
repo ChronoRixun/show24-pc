@@ -109,6 +109,41 @@ struct ImageOperands {
         Add(spv::ImageOperandsMask::Grad, derivatives_dx, derivatives_dy);
     }
 
+    // show23-gfx (0bded361): an array kept in a 3D image takes 3D offsets and derivatives, with
+    // nothing along the depth (the layer).
+    void AddOffset(EmitContext& ctx, bool layers_as_depth, const IR::Value& offset,
+                   bool can_use_runtime_offsets = false) {
+        if (!layers_as_depth || offset.IsEmpty()) {
+            AddOffset(ctx, offset, can_use_runtime_offsets);
+            return;
+        }
+        if (!offset.IsImmediate()) {
+            IR::Inst* const inst{offset.Inst()};
+            if (inst->AreAllArgsImmediates() &&
+                inst->GetOpcode() == IR::Opcode::CompositeConstructU32x2) {
+                Add(spv::ImageOperandsMask::ConstOffset,
+                    ctx.ConstS32(static_cast<s32>(inst->Arg(0).U32()),
+                                 static_cast<s32>(inst->Arg(1).U32()), 0));
+                return;
+            }
+        }
+        LOG_WARNING(Render_Vulkan, "Texel offset on an array kept in a 3D image is ignored");
+    }
+    void AddDerivatives(EmitContext& ctx, bool layers_as_depth, Id derivatives_dx,
+                        Id derivatives_dy) {
+        if (!layers_as_depth || !Sirit::ValidId(derivatives_dx) ||
+            !Sirit::ValidId(derivatives_dy)) {
+            AddDerivatives(ctx, derivatives_dx, derivatives_dy);
+            return;
+        }
+        const auto pad = [&](Id d) {
+            return ctx.OpCompositeConstruct(ctx.F32[3], ctx.OpCompositeExtract(ctx.F32[1], d, 0U),
+                                            ctx.OpCompositeExtract(ctx.F32[1], d, 1U),
+                                            ctx.f32_zero_value);
+        };
+        Add(spv::ImageOperandsMask::Grad, pad(derivatives_dx), pad(derivatives_dy));
+    }
+
     spv::ImageOperandsMask mask{};
     boost::container::static_vector<Id, 4> operands;
 };
@@ -127,6 +162,25 @@ static Id LoadTexture(EmitContext& ctx, const EmitContext::TextureDefinition& te
                                 ctx.ConstU32(texture.table_count - 1));
     const Id pointer_type = ctx.TypePointer(spv::StorageClass::UniformConstant, texture.image_type);
     return ctx.OpLoad(texture.image_type, ctx.OpAccessChain(pointer_type, texture.id, index));
+}
+
+// show23-gfx (0bded361): coordinates for sampling a guest array kept in a 3D image (one depth
+// slice per layer). The layer becomes the depth coordinate of that slice's centre, so a linear
+// filter reads the one slice and nothing of its neighbours. Other images keep their coordinates.
+static Id FixSampleCoords(EmitContext& ctx, const EmitContext::TextureDefinition& texture,
+                          Id image, Id coords) {
+    if (!texture.layers_as_depth) {
+        return coords;
+    }
+    const Id size = ctx.OpImageQuerySizeLod(ctx.U32[3], image, ctx.u32_zero_value);
+    const Id depth = ctx.OpConvertUToF(ctx.F32[1], ctx.OpCompositeExtract(ctx.U32[1], size, 2U));
+    const Id x = ctx.OpCompositeExtract(ctx.F32[1], coords, 0U);
+    const Id y = ctx.OpCompositeExtract(ctx.F32[1], coords, 1U);
+    const Id layer = ctx.OpRoundEven(ctx.F32[1], ctx.OpCompositeExtract(ctx.F32[1], coords, 2U));
+    const Id last = ctx.OpFSub(ctx.F32[1], depth, ctx.ConstF32(1.f));
+    const Id slice = ctx.OpFClamp(ctx.F32[1], layer, ctx.f32_zero_value, last);
+    const Id z = ctx.OpFDiv(ctx.F32[1], ctx.OpFAdd(ctx.F32[1], slice, ctx.ConstF32(0.5f)), depth);
+    return ctx.OpCompositeConstruct(ctx.F32[3], x, y, z);
 }
 
 void EmitSetImageTableIndex(EmitContext& ctx, u32 binding, Id index) {
@@ -153,8 +207,9 @@ Id EmitImageSampleImplicitLod(EmitContext& ctx, IR::Inst* inst, u32 handle, Id c
     const Id sampled_image = ctx.OpSampledImage(texture.sampled_type, image, sampler);
     ImageOperands operands;
     operands.Add(spv::ImageOperandsMask::Bias, bias);
-    operands.AddOffset(ctx, offset);
-    const Id sample = ctx.OpImageSampleImplicitLod(result_type, sampled_image, coords,
+    operands.AddOffset(ctx, texture.layers_as_depth, offset);
+    const Id sample = ctx.OpImageSampleImplicitLod(result_type, sampled_image,
+                                                   FixSampleCoords(ctx, texture, image, coords),
                                                    operands.mask, operands.operands);
     return texture.is_integer ? ctx.OpBitcast(ctx.F32[4], sample) : sample;
 }
@@ -171,8 +226,9 @@ Id EmitImageSampleExplicitLod(EmitContext& ctx, IR::Inst* inst, u32 handle, Id c
     const Id sampled_image = ctx.OpSampledImage(texture.sampled_type, image, sampler);
     ImageOperands operands;
     operands.Add(spv::ImageOperandsMask::Lod, lod);
-    operands.AddOffset(ctx, offset);
-    const Id sample = ctx.OpImageSampleExplicitLod(result_type, sampled_image, coords,
+    operands.AddOffset(ctx, texture.layers_as_depth, offset);
+    const Id sample = ctx.OpImageSampleExplicitLod(result_type, sampled_image,
+                                                   FixSampleCoords(ctx, texture, image, coords),
                                                    operands.mask, operands.operands);
     return texture.is_integer ? ctx.OpBitcast(ctx.F32[4], sample) : sample;
 }
@@ -189,8 +245,10 @@ Id EmitImageSampleDrefImplicitLod(EmitContext& ctx, IR::Inst* inst, u32 handle, 
     const Id sampled_image = ctx.OpSampledImage(texture.sampled_type, image, sampler);
     ImageOperands operands;
     operands.Add(spv::ImageOperandsMask::Bias, bias);
-    operands.AddOffset(ctx, offset);
-    const Id sample = ctx.OpImageSampleDrefImplicitLod(result_type, sampled_image, coords, dref,
+    operands.AddOffset(ctx, texture.layers_as_depth, offset);
+    const Id sample = ctx.OpImageSampleDrefImplicitLod(result_type, sampled_image,
+                                                       FixSampleCoords(ctx, texture, image, coords),
+                                                       dref,
                                                        operands.mask, operands.operands);
     const Id sample_typed = texture.is_integer ? ctx.OpBitcast(ctx.F32[1], sample) : sample;
     return ctx.OpCompositeConstruct(ctx.F32[4], sample_typed, ctx.f32_zero_value,
@@ -209,8 +267,10 @@ Id EmitImageSampleDrefExplicitLod(EmitContext& ctx, IR::Inst* inst, u32 handle, 
     const Id sampled_image = ctx.OpSampledImage(texture.sampled_type, image, sampler);
     ImageOperands operands;
     operands.Add(spv::ImageOperandsMask::Lod, lod);
-    operands.AddOffset(ctx, offset);
-    const Id sample = ctx.OpImageSampleDrefExplicitLod(result_type, sampled_image, coords, dref,
+    operands.AddOffset(ctx, texture.layers_as_depth, offset);
+    const Id sample = ctx.OpImageSampleDrefExplicitLod(result_type, sampled_image,
+                                                       FixSampleCoords(ctx, texture, image, coords),
+                                                       dref,
                                                        operands.mask, operands.operands);
     const Id sample_typed = texture.is_integer ? ctx.OpBitcast(ctx.F32[1], sample) : sample;
     return ctx.OpCompositeConstruct(ctx.F32[4], sample_typed, ctx.f32_zero_value,
@@ -226,8 +286,10 @@ Id EmitImageGather(EmitContext& ctx, IR::Inst* inst, u32 handle, Id coords,
     const Id sampled_image = ctx.OpSampledImage(texture.sampled_type, image, sampler);
     const u32 comp = inst->Flags<IR::TextureInstInfo>().gather_comp.Value();
     ImageOperands operands;
-    operands.AddOffset(ctx, offset, true);
-    const Id texels = ctx.OpImageGather(result_type, sampled_image, coords, ctx.ConstU32(comp),
+    operands.AddOffset(ctx, texture.layers_as_depth, offset, true);
+    const Id texels = ctx.OpImageGather(result_type, sampled_image,
+                                        FixSampleCoords(ctx, texture, image, coords),
+                                        ctx.ConstU32(comp),
                                         operands.mask, operands.operands);
     return texture.is_integer ? ctx.OpBitcast(ctx.F32[4], texels) : texels;
 }
@@ -240,8 +302,10 @@ Id EmitImageGatherDref(EmitContext& ctx, IR::Inst* inst, u32 handle, Id coords,
     const Id sampler = ctx.OpLoad(ctx.sampler_type, ctx.samplers[handle >> 16]);
     const Id sampled_image = ctx.OpSampledImage(texture.sampled_type, image, sampler);
     ImageOperands operands;
-    operands.AddOffset(ctx, offset, true);
-    const Id texels = ctx.OpImageDrefGather(result_type, sampled_image, coords, dref, operands.mask,
+    operands.AddOffset(ctx, texture.layers_as_depth, offset, true);
+    const Id texels = ctx.OpImageDrefGather(result_type, sampled_image,
+                                            FixSampleCoords(ctx, texture, image, coords), dref,
+                                            operands.mask,
                                             operands.operands);
     return texture.is_integer ? ctx.OpBitcast(ctx.F32[4], texels) : texels;
 }
@@ -278,6 +342,14 @@ Id EmitImageQueryLod(EmitContext& ctx, IR::Inst* inst, u32 handle, Id coords) {
     const Id sampler = ctx.OpLoad(ctx.sampler_type, ctx.samplers[handle >> 16]);
     const Id sampled_image = ctx.OpSampledImage(texture.sampled_type, image, sampler);
     const Id zero{ctx.f32_zero_value};
+    if (texture.layers_as_depth) {
+        // show23-gfx (0bded361): a 3D image takes three coordinates; the depth does not change
+        // the level of a single-level image.
+        const Id lod_coords =
+            ctx.OpCompositeConstruct(ctx.F32[3], ctx.OpCompositeExtract(ctx.F32[1], coords, 0U),
+                                     ctx.OpCompositeExtract(ctx.F32[1], coords, 1U), zero);
+        return ctx.OpImageQueryLod(ctx.F32[2], sampled_image, lod_coords);
+    }
     return ctx.OpImageQueryLod(ctx.F32[2], sampled_image, coords);
 }
 
@@ -289,9 +361,10 @@ Id EmitImageGradient(EmitContext& ctx, IR::Inst* inst, u32 handle, Id coords, Id
     const Id sampler = ctx.OpLoad(ctx.sampler_type, ctx.samplers[handle >> 16]);
     const Id sampled_image = ctx.OpSampledImage(texture.sampled_type, image, sampler);
     ImageOperands operands;
-    operands.AddDerivatives(ctx, derivatives_dx, derivatives_dy);
-    operands.AddOffset(ctx, offset);
-    const Id sample = ctx.OpImageSampleExplicitLod(result_type, sampled_image, coords,
+    operands.AddDerivatives(ctx, texture.layers_as_depth, derivatives_dx, derivatives_dy);
+    operands.AddOffset(ctx, texture.layers_as_depth, offset);
+    const Id sample = ctx.OpImageSampleExplicitLod(result_type, sampled_image,
+                                                   FixSampleCoords(ctx, texture, image, coords),
                                                    operands.mask, operands.operands);
     return texture.is_integer ? ctx.OpBitcast(ctx.F32[4], sample) : sample;
 }

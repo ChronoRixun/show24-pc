@@ -9,8 +9,10 @@
 #include "common/assert.h"
 #include "common/debug.h"
 #include "common/types.h"
+#include "core/show23_gfx.h"
 #include "imgui/renderer/imgui_core.h"
 #include "sdl_window.h"
+#include "video_core/amdgpu/resource.h"
 #include "video_core/renderer_vulkan/liverpool_to_vk.h"
 #include "video_core/renderer_vulkan/vk_dlss.h"
 #include "video_core/renderer_vulkan/vk_xess.h"
@@ -184,6 +186,13 @@ Instance::Instance(const Frontend::WindowSystemInfo& window_info, s32 physical_d
     format_properties = GetFormatProperties(physical_device);
     properties = physical_device.getProperties();
     memory_properties = physical_device.getMemoryProperties();
+    // show23-gfx (0bded361): arrays deeper than the device allows become 3D images (Show 23 only).
+    if (Show23Gfx::DeepArrays()) {
+        AmdGpu::host_max_array_layers = properties.limits.maxImageArrayLayers;
+        AmdGpu::host_max_volume_depth = properties.limits.maxImageDimension3D;
+        std::printf("Show 23 graphics: arrays over %u layers are kept as 3D images (up to %u)\n",
+                    AmdGpu::host_max_array_layers, AmdGpu::host_max_volume_depth);
+    }
     CollectDeviceParameters();
     ASSERT_MSG(properties.apiVersion >= TargetVulkanApiVersion,
                "Vulkan {}.{} is required, but only {}.{} is supported by device!",
@@ -231,7 +240,8 @@ bool Instance::CreateDevice() {
         vk::PhysicalDeviceWorkgroupMemoryExplicitLayoutFeaturesKHR,
         vk::PhysicalDeviceImage2DViewOf3DFeaturesEXT, vk::PhysicalDeviceShaderClockFeaturesKHR,
         vk::PhysicalDeviceComputeShaderDerivativesFeaturesKHR,
-        vk::PhysicalDeviceShaderMixedFloatDotProductFeaturesVALVE>();
+        vk::PhysicalDeviceShaderMixedFloatDotProductFeaturesVALVE,
+        vk::PhysicalDeviceTransformFeedbackFeaturesEXT>();
     features = feature_chain.get().features;
 
     const vk::StructureChain properties_chain = physical_device.getProperties2<
@@ -370,6 +380,19 @@ bool Instance::CreateDevice() {
                  image_2d_view_of_3d_features.sampler2DViewOf3D);
     }
     image_view_min_lod = add_extension(VK_EXT_IMAGE_VIEW_MIN_LOD_EXTENSION_NAME);
+    // show23-gfx (e0ba17a9): Show 23's vertex shaders declare their position output for
+    // transform feedback (nothing is captured). It kept the in-game cutaway distortion away on
+    // the show23-pc emulator; the cause is not understood. Show 23 only.
+    const bool decorate_vertex_position =
+        Show23Gfx::XfbRequested() &&
+        feature_chain.get<vk::PhysicalDeviceTransformFeedbackFeaturesEXT>().transformFeedback &&
+        add_extension(VK_EXT_TRANSFORM_FEEDBACK_EXTENSION_NAME);
+    if (Show23Gfx::XfbRequested()) {
+        Show23Gfx::g_xfb_position = decorate_vertex_position;
+        std::printf("Show 23 graphics: vertex position declaration %s\n",
+                    decorate_vertex_position ? "on (VK_EXT_transform_feedback)"
+                                             : "off (VK_EXT_transform_feedback unavailable)");
+    }
     supports_memory_budget = add_extension(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
     // bbport: FSR 4 v07 INT8 (vk_temporal_upscaler): quad derivatives in compute shaders.
     compute_shader_derivatives = add_extension(VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME);
@@ -639,6 +662,9 @@ bool Instance::CreateDevice() {
         vk::PhysicalDeviceImageViewMinLodFeaturesEXT{
             .minLod = true,
         },
+        vk::PhysicalDeviceTransformFeedbackFeaturesEXT{
+            .transformFeedback = decorate_vertex_position,
+        },
         vk::PhysicalDeviceShaderClockFeaturesKHR{
             .shaderSubgroupClock = shader_clock_features.shaderSubgroupClock,
         },
@@ -710,6 +736,9 @@ bool Instance::CreateDevice() {
     }
     if (!image_view_min_lod) {
         device_chain.unlink<vk::PhysicalDeviceImageViewMinLodFeaturesEXT>();
+    }
+    if (!decorate_vertex_position) {
+        device_chain.unlink<vk::PhysicalDeviceTransformFeedbackFeaturesEXT>();
     }
     if (!shader_clock) {
         device_chain.unlink<vk::PhysicalDeviceShaderClockFeaturesKHR>();

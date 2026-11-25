@@ -298,7 +298,10 @@ void EmitContext::DefineWorkgroupIndex() {
     const Id workgroup_id_val{OpLoad(U32[3], workgroup_id)};
     const Id workgroup_x{OpCompositeExtract(U32[1], workgroup_id_val, 0)};
     const Id workgroup_y{OpCompositeExtract(U32[1], workgroup_id_val, 1)};
-    const Id workgroup_z{OpCompositeExtract(U32[1], workgroup_id_val, 2)};
+    Id workgroup_z{OpCompositeExtract(U32[1], workgroup_id_val, 2)};
+    if (fold_cube_probe) {
+        workgroup_z = OpUDiv(U32[1], workgroup_z, ConstU32(6u));
+    }
     const Id num_workgroups{OpLoad(U32[3], num_workgroups_id)};
     const Id num_workgroups_x{OpCompositeExtract(U32[1], num_workgroups, 0)};
     const Id num_workgroups_y{OpCompositeExtract(U32[1], num_workgroups, 1)};
@@ -486,9 +489,10 @@ void EmitContext::DefineInputs() {
     }
     case SwStage::Compute:
         workgroup_split = WorkgroupSplit(info.cs_split_eligible, runtime_info.hw.cs);
+        fold_cube_probe = FoldCubeProbe(info.pgm_hash, runtime_info.hw.cs);
         if (info.loads.GetAny(IR::Attribute::WorkgroupIndex) ||
             info.loads.GetAny(IR::Attribute::WorkgroupId) ||
-            (workgroup_split > 1 && (info.loads.GetAny(IR::Attribute::LocalInvocationId) ||
+            ((workgroup_split > 1 || fold_cube_probe) && (info.loads.GetAny(IR::Attribute::LocalInvocationId) ||
                                      info.loads.Get(IR::Attribute::LocalInvocationIndex)))) {
             workgroup_id =
                 DefineVariable(U32[3], spv::BuiltIn::WorkgroupId, spv::StorageClass::Input);
@@ -992,6 +996,10 @@ Id ImageType(EmitContext& ctx, const ImageResource& desc, Id sampled_type) {
     const auto format = desc.is_atomic ? GetFormat(image) : spv::ImageFormat::Unknown;
     const auto type = image.GetViewType(desc.is_array);
     const u32 sampled = desc.is_written ? 2 : 1;
+    if (image.LayersAsDepth(desc.is_array)) {
+        // show23-gfx (0bded361): the array is kept in a 3D image (see ImageInfo).
+        return ctx.TypeImage(sampled_type, spv::Dim::Dim3D, false, false, false, sampled, format);
+    }
     switch (type) {
     case AmdGpu::ImageType::Color1D:
         return ctx.TypeImage(sampled_type, spv::Dim::Dim1D, false, false, false, sampled, format);
@@ -1049,6 +1057,7 @@ void EmitContext::DefineImagesAndSamplers() {
             .view_type = sharp.GetViewType(image_desc.is_array),
             .is_integer = is_integer,
             .is_storage = is_storage,
+            .layers_as_depth = sharp.LayersAsDepth(image_desc.is_array),
             .mip_fallback_mode = mip_fallback_mode,
             .table_index = table_index,
             .table_count = image_desc.is_table ? num_bindings : 0U,

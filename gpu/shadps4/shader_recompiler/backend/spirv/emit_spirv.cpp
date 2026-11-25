@@ -9,6 +9,7 @@
 
 #include "common/assert.h"
 #include "common/func_traits.h"
+#include "core/show23_gfx.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "shader_recompiler/backend/spirv/emit_spirv_instructions.h"
 #include "shader_recompiler/backend/spirv/spirv_emit_context.h"
@@ -396,11 +397,22 @@ void DefineEntryPoint(const Info& info, EmitContext& ctx, Id main) {
         execution_model = spv::ExecutionModel::GLCompute;
         ctx.AddExecutionMode(main, spv::ExecutionMode::LocalSize,
                              workgroup_size[0] / ctx.workgroup_split,
-                             workgroup_size[1], workgroup_size[2]);
+                             workgroup_size[1], ctx.fold_cube_probe ? 1 : workgroup_size[2]);
         break;
     }
     case SwStage::Vertex:
         execution_model = spv::ExecutionModel::Vertex;
+        // show23-gfx (e0ba17a9): Show 23 declares the position output of the vertex shaders that
+        // feed the rasteriser for transform feedback (nothing is captured). It kept the in-game
+        // cutaway distortion away on the show23-pc emulator; the cause is not understood.
+        if (Show23Gfx::XfbPosition() && info.hw_stage == HwStage::Vertex &&
+            Sirit::ValidId(ctx.output_position)) {
+            ctx.AddCapability(spv::Capability::TransformFeedback);
+            ctx.AddExecutionMode(main, spv::ExecutionMode::Xfb);
+            ctx.Decorate(ctx.output_position, spv::Decoration::XfbBuffer, 0U);
+            ctx.Decorate(ctx.output_position, spv::Decoration::XfbStride, 16U);
+            ctx.Decorate(ctx.output_position, spv::Decoration::Offset, 0U);
+        }
         break;
     case SwStage::TessellationControl:
         execution_model = spv::ExecutionModel::TessellationControl;

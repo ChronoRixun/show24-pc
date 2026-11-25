@@ -5,6 +5,7 @@
 #include <limits>
 #include <optional>
 #include <magic_enum/magic_enum.hpp>
+#include "core/show23_gfx.h"
 #include "shader_recompiler/info.h"
 #include "shader_recompiler/ir/basic_block.h"
 #include "shader_recompiler/ir/breadth_first_search.h"
@@ -432,7 +433,8 @@ void PatchImageSharp(const ResourceDiscovery& resource, Info& info, Descriptors&
         image_res.is_table = true;
         image_res.table_base_dw = table->base_dw;
         image_res.table_stride_dw = table->stride_dw;
-        image_res.table_count = ImageTableEntries;
+        // show23-gfx (e6129e40): Show 23's scene-wide table holds up to 1,042 textures.
+        image_res.table_count = Show23Gfx::TableEntries(ImageTableEntries);
         image_res.table_vsharp = table->vsharp;
         image_res.needs_native = true; // no reduced scene proxies for table entries
         LOG_WARNING(Render_Recompiler,

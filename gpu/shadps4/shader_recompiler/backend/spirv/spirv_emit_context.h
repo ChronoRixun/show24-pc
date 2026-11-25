@@ -286,6 +286,7 @@ public:
 
     /// bbport: guest workgroups run as this many host workgroups (WorkgroupSplit).
     u32 workgroup_split{1};
+    bool fold_cube_probe{};
     Id workgroup_id{};
     Id num_workgroups_id{};
     Id workgroup_index_id{};
@@ -321,6 +322,8 @@ public:
         AmdGpu::ImageType view_type;
         bool is_integer = false;
         bool is_storage = false;
+        /// show23-gfx (0bded361): a guest array kept in a 3D image, one depth slice per layer.
+        bool layers_as_depth = false;
         MipStorageFallbackMode mip_fallback_mode{};
         /// bbport: a table image (ImageResource::is_table): id is an array of table_count
         /// images, table_index a Private u32 holding the entry SetImageTableIndex chose.

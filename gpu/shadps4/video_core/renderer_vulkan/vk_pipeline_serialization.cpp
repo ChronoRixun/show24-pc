@@ -15,6 +15,7 @@
 #include "common/serdes.h"
 #include "common/thread.h"
 #include "core/emulator_settings.h"
+#include "core/show23_gfx.h"
 #include "shader_recompiler/frontend/fetch_shader.h"
 #include "shader_recompiler/info.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
@@ -29,6 +30,31 @@ namespace Serialization {
 static constexpr u32 ShaderBinaryVersion = 16u; // 13: table images; 14: same-offset SRT reads share a slot; 15: alpha to mask; 16: ALPHA_TO_MASK_DISABLE // bbport: motion shaders hold address stand-ins (10); scalar instructions split EXEC scopes (11); WorkgroupSplit (12)
 static constexpr u32 ShaderMetaVersion = 8u; // bbport: InfoPersistent::cs_split_eligible
 static constexpr u32 PipelineKeyVersion = 6u; // bbport: Info layout (cs_split_eligible)
+static constexpr u32 BinaryVersionFor(u64 hash) {
+    return hash == Shader::CubeProbeReductionHash ? (ShaderBinaryVersion | 0x80000000u)
+                                                  : ShaderBinaryVersion;
+}
+/// show23-gfx: Show 23 shaders whose SPIR-V a graphics fix changes carry a flag in their binary
+/// version, so the ones cached before the fix (or with it switched off since) are compiled again
+/// and every other cached shader is still used. 0 for other titles.
+static u32 Show23GfxFlags(const Shader::Info& info) {
+    if (!Show23Gfx::Active()) {
+        return 0;
+    }
+    u32 flags = 0;
+    if (Show23Gfx::LargeTables() &&
+        std::ranges::any_of(info.images, [](const auto& image) { return image.is_table; })) {
+        flags |= Show23Gfx::CacheTableFlag; // e6129e40: 1088-entry tables
+    }
+    if (Show23Gfx::XfbPosition() && info.sw_stage == Shader::SwStage::Vertex &&
+        info.hw_stage == Shader::HwStage::Vertex) {
+        flags |= Show23Gfx::CacheXfbFlag; // e0ba17a9: position output declaration
+    }
+    return flags;
+}
+static u32 BinaryVersionFor(const Shader::Info& info) {
+    return BinaryVersionFor(info.pgm_hash) | Show23GfxFlags(info);
+}
 /// bbport (BilalReloaded): the cache name of a shader's SPIR-V. Shaders that gained multi-wave
 /// LDS barriers get a new name, so their binaries cached before the fix are not found and only
 /// those shaders recompile.
@@ -90,7 +116,9 @@ void RegisterShaderMeta(const Shader::Info& info,
     Serialization::Writer meta{ar};
 
     meta.Write(Serialization::ShaderMetaVersion);
-    meta.Write(Serialization::ShaderBinaryVersion);
+    // The folded probe also gains a storage descriptor. Reject its old metadata and
+    // binary together, leaving all other warmed pipelines usable.
+    meta.Write(Serialization::BinaryVersionFor(info));
 
     meta.Write(perm_hash);
     meta.Write(perm_idx);
@@ -125,7 +153,8 @@ bool LoadShaderMeta(Serialization::Archive& ar, Shader::Info& info,
 
     u32 binary_version{};
     meta.Read(binary_version);
-    if (binary_version != Serialization::ShaderBinaryVersion) {
+    // The high bits are flags (the folded probe, show23-gfx); the shader decides them below.
+    if ((binary_version & ~Show23Gfx::CacheFlagMask) != Serialization::ShaderBinaryVersion) {
         return false;
     }
 
@@ -135,6 +164,9 @@ bool LoadShaderMeta(Serialization::Archive& ar, Shader::Info& info,
 
     spec.Deserialize(ar);
     info.Deserialize(ar);
+    if (binary_version != Serialization::BinaryVersionFor(info)) {
+        return false;
+    }
 
     fetch_shader_data = spec.fetch_shader_data;
     return true;

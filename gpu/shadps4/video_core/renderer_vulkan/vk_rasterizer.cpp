@@ -16,6 +16,7 @@
 #include "core/debug_state.h"
 #include "core/emulator_settings.h"
 #include "core/memory.h"
+#include "core/show23_gfx.h"
 #include "shader_recompiler/runtime_info.h"
 #include "video_core/amdgpu/liverpool.h"
 #include "video_core/amdgpu/pm4_cmds.h"
@@ -2594,6 +2595,16 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
         .indirect = false,
     };
     const u32 workgroup_split = Shader::WorkgroupSplit(cs.cs_split_eligible, hw_cs);
+    const bool fold_probe = Shader::FoldCubeProbe(cs.pgm_hash, hw_cs);
+    if (fold_probe) {
+        static std::atomic_flag reported;
+        if (!reported.test_and_set()) {
+            std::printf("Show 23: folding CS %08x 16x16x6; LDS %u, guest groups %ux%ux%u, "
+                        "five faces then face zero after a compute barrier\n", u32(cs.pgm_hash),
+                        cs_program.SharedMemSize(), cs_program.dim_x, cs_program.dim_y,
+                        cs_program.dim_z);
+        }
+    }
     const u32 dim_x = cs_program.dim_x * workgroup_split, dim_y = cs_program.dim_y,
               dim_z = cs_program.dim_z;
     if (FrameCapture::Active()) {
@@ -2625,7 +2636,26 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
             cmdbuf.setCheckpointNV(checkpoint);
         }
         cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, handle);
-        cmdbuf.dispatch(dim_x, dim_y, dim_z);
+        if (fold_probe) {
+            // Only face zero contains the reduction. Running it last means each texel
+            // is written once and the reduction never reads another group's pending writes.
+            for (u32 z = 0; z < dim_z; ++z) {
+                cmdbuf.dispatchBase(0, 0, 6 * z + 1, dim_x, dim_y, 5);
+            }
+            const vk::MemoryBarrier2 face_barrier = {
+                .srcStageMask = vk::PipelineStageFlagBits2::eComputeShader,
+                .srcAccessMask = vk::AccessFlagBits2::eShaderWrite,
+                .dstStageMask = vk::PipelineStageFlagBits2::eComputeShader,
+                .dstAccessMask = vk::AccessFlagBits2::eShaderRead | vk::AccessFlagBits2::eShaderWrite,
+            };
+            cmdbuf.pipelineBarrier2(vk::DependencyInfo{.memoryBarrierCount = 1,
+                                                       .pMemoryBarriers = &face_barrier});
+            for (u32 z = 0; z < dim_z; ++z) {
+                cmdbuf.dispatchBase(0, 0, 6 * z, dim_x, dim_y, 1);
+            }
+        } else {
+            cmdbuf.dispatch(dim_x, dim_y, dim_z);
+        }
         if (full_barrier >= 1) {
             cmdbuf.pipelineBarrier2(dependency);
         }
@@ -3866,13 +3896,21 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
             const VAddr table = vsharp.base_address + image_desc.table_base_dw * 4ull;
             const u64 stride = image_desc.table_stride_dw * 4ull;
             const u32 count = image_desc.table_count;
+            // show23-gfx (e6129e40): only the entries the table's buffer holds (983 to 1,042 in
+            // Show 23, by match-up); the rest bind null instead of reading what follows it.
+            u32 held = count;
+            if (Show23Gfx::LargeTables() && stride != 0) {
+                const u64 bytes = vsharp.GetSize();
+                const u64 base = image_desc.table_base_dw * 4ull;
+                held = bytes > base ? u32(std::min<u64>(count, (bytes - base) / stride)) : 0;
+            }
             const bool table_ok =
-                vsharp.base_address != 0 && memory->IsValidGpuMapping(table, stride * count);
+                vsharp.base_address != 0 && memory->IsValidGpuMapping(table, stride * held);
             u32 bound = 0;
             for (u32 entry = 0; entry < count; ++entry) {
                 AmdGpu::Image entry_sharp{};
                 bool valid = false;
-                if (table_ok) {
+                if (table_ok && entry < held) {
                     std::memcpy(&entry_sharp, reinterpret_cast<const void*>(table + entry * stride),
                                 sizeof(entry_sharp));
                     const auto data_fmt = entry_sharp.GetDataFmt();
@@ -3918,8 +3956,14 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
             }
             static std::atomic<u32> table_reports{0};
             if (table_reports.fetch_add(1, std::memory_order_relaxed) < 8) {
-                LOG_WARNING(Render_Vulkan, "Table image: {} of {} entries bound (table {:#x})",
-                            bound, count, table);
+                if (Show23Gfx::LargeTables()) {
+                    LOG_WARNING(Render_Vulkan,
+                                "Table image: {} of {} entries bound (table {:#x}, {} held)",
+                                bound, count, table, held);
+                } else {
+                    LOG_WARNING(Render_Vulkan, "Table image: {} of {} entries bound (table {:#x})",
+                                bound, count, table);
+                }
             }
             image_descriptor_array_sizes.push_back(count);
             continue;

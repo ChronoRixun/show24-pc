@@ -111,7 +111,8 @@ void SharedMemoryToStoragePass(IR::Program& program, const RuntimeInfo& runtime_
     //   * Workgroup explicit memory is not supported and multiple shared memory types are used.
     const u32 shared_memory_size = runtime_info.hw.cs.shared_memory_size;
     const auto used_types = CalculateSharedMemoryTypes(program);
-    if (used_types == IR::Type::Void || (shared_memory_size <= profile.max_shared_memory_size &&
+    if (used_types == IR::Type::Void || (!FoldCubeProbe(program.info.pgm_hash, runtime_info.hw.cs) &&
+                                         shared_memory_size <= profile.max_shared_memory_size &&
                                          (profile.supports_workgroup_explicit_memory_layout ||
                                           std::popcount(static_cast<u32>(used_types)) == 1))) {
         return;

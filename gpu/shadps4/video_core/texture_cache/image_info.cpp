@@ -134,6 +134,22 @@ ImageInfo::ImageInfo(const AmdGpu::Image& image, const Shader::ImageResource& de
     pitch = image.Pitch();
     resources.levels = image.NumLevels();
     resources.layers = image.NumLayers();
+    if (image.LayersAsDepth(desc.is_array)) {
+        // show23-gfx (0bded361): more layers than a host image can have, one depth slice of a
+        // 3D image per layer. The guest layout is unchanged (thin tile modes store slices one
+        // after another). Being a volume, the image also skips the array clamp below.
+        type = AmdGpu::ImageType::Color3D;
+        props.is_volume = true;
+        size.depth = resources.layers;
+        resources.layers = 1;
+        static std::atomic<int> logged{0};
+        if (logged.fetch_add(1, std::memory_order_relaxed) < 8) {
+            std::printf("Show 23 graphics: %ux%u array at 0x%llx with %u layers is kept as a 3D "
+                        "image\n",
+                        size.width, size.height, static_cast<unsigned long long>(image.Address()),
+                        size.depth);
+        }
+    }
     num_samples = image.NumSamples();
     num_bits = NumBitsPerBlock(image.GetDataFmt());
     bank_swizzle = image.GetBankSwizzle();
