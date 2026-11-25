@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "core/show23_gfx.h"
 #include "shader_recompiler/backend/spirv/emit_spirv_instructions.h"
 #include "shader_recompiler/backend/spirv/spirv_emit_context.h"
 
@@ -243,8 +244,53 @@ Id EmitSharedAtomicDec64(EmitContext& ctx, Id offset) {
     return SharedAtomicU64IncDec(ctx, offset, &Sirit::Module::OpAtomicIDecrement);
 }
 
+// show23 (2026-11-24): the "sweat" surface, compute shader cd1d7dec. Each invocation reserves
+// vertex slots with an atomic add of its own triangle count (a loop counter whose value differs
+// between lanes only by the iteration they left the loop on) and writes at the returned value.
+// On the NVIDIA driver here (subgroup size 32) the returned values and the total behaved as if
+// the add were done once per subgroup for a uniform addend: total = active lanes x one lane's
+// addend, lane r got old + r x its own addend. Reservations overlapped: a quarter of the cells
+// lost their triangles and some counted slots were never written (reports/bbport/distortion/
+// rootcause/REPORT.md: the formula reproduces 18 of 18 counters, 465 of 465 holes). A
+// compare-exchange loop gives every invocation its own exclusive range whatever the driver
+// assumes about the addend. On for that shader in Show 23 (BB_SHOW23_ATOMIC_CAS=0 turns it
+// off).
+static bool AtomicAddAsCas(u64 pgm_hash) {
+    return Show23Gfx::AtomicCas() && u32(pgm_hash) == Show23Gfx::SurfaceShader;
+}
+
 Id EmitBufferAtomicIAdd32(EmitContext& ctx, IR::Inst* inst, u32 handle, Id address, Id value) {
-    return BufferAtomicU32(ctx, inst, handle, address, value, &Sirit::Module::OpAtomicIAdd);
+    if (!AtomicAddAsCas(ctx.info.pgm_hash)) {
+        return BufferAtomicU32(ctx, inst, handle, address, value, &Sirit::Module::OpAtomicIAdd);
+    }
+    const auto& buffer = ctx.buffers[handle];
+    if (const Id offset = buffer.Offset(PointerSize::B32); Sirit::ValidId(offset)) {
+        address = ctx.OpIAdd(ctx.U32[1], address, offset);
+    }
+    const auto [id, pointer_type] = buffer.Alias(PointerType::U32);
+    const Id ptr = ctx.OpAccessChain(pointer_type, id, ctx.u32_zero_value, address);
+    const auto [scope, semantics]{AtomicArgs(ctx)};
+    // header: loop { observed = load; previous = cmpxchg(observed + value, observed);
+    //                if (previous == observed) break; }  -> the old value is `previous`.
+    const Id header{ctx.OpLabel()};
+    const Id body{ctx.OpLabel()};
+    const Id continue_label{ctx.OpLabel()};
+    const Id merge{ctx.OpLabel()};
+    ctx.OpBranch(header);
+    ctx.AddLabel(header);
+    ctx.OpLoopMerge(merge, continue_label, spv::LoopControlMask::MaskNone);
+    ctx.OpBranch(body);
+    ctx.AddLabel(body);
+    const Id observed{ctx.OpAtomicLoad(ctx.U32[1], ptr, scope, semantics)};
+    const Id desired{ctx.OpIAdd(ctx.U32[1], observed, value)};
+    const Id previous{ctx.OpAtomicCompareExchange(ctx.U32[1], ptr, scope, semantics, semantics,
+                                                  desired, observed)};
+    const Id done{ctx.OpIEqual(ctx.U1[1], previous, observed)};
+    ctx.OpBranchConditional(done, merge, continue_label);
+    ctx.AddLabel(continue_label);
+    ctx.OpBranch(header);
+    ctx.AddLabel(merge);
+    return previous;
 }
 
 Id EmitBufferAtomicIAdd64(EmitContext& ctx, IR::Inst* inst, u32 handle, Id address, Id value) {

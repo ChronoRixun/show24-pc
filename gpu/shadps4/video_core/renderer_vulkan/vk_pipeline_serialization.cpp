@@ -50,6 +50,9 @@ static u32 Show23GfxFlags(const Shader::Info& info) {
         info.hw_stage == Shader::HwStage::Vertex) {
         flags |= Show23Gfx::CacheXfbFlag; // e0ba17a9: position output declaration
     }
+    if (Show23Gfx::AtomicCas() && u32(info.pgm_hash) == Show23Gfx::SurfaceShader) {
+        flags |= Show23Gfx::CacheAtomicCasFlag; // cd1d7dec: slot reservation by compare-exchange
+    }
     return flags;
 }
 static u32 BinaryVersionFor(const Shader::Info& info) {

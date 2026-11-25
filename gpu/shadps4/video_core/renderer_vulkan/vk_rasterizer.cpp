@@ -17,6 +17,7 @@
 #include "core/emulator_settings.h"
 #include "core/memory.h"
 #include "core/show23_gfx.h"
+#include <vk_mem_alloc.h>
 #include "shader_recompiler/runtime_info.h"
 #include "video_core/amdgpu/liverpool.h"
 #include "video_core/amdgpu/pm4_cmds.h"
@@ -2618,6 +2619,77 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
         return env ? std::atoi(env) : 0;
     }();
     const void* checkpoint = NoteCheckpoint("dispatch", cs.pgm_hash, 0, dim_x, dim_y, dim_z, 0);
+    // show23 distortion fix (see Show23Gfx::g_surface_zero): the head of the marching-cubes
+    // vertex stream is zeroed before the dispatch. How much: the job's own vertex counts are
+    // copied out after each dispatch (16 bytes, read when the GPU is done, so a frame or two
+    // late); the fill covers twice the largest of the last 64 counts plus 256 KiB, at least
+    // 512 KiB and at most 16 MiB. That room is the stream's by the game's own contract: the
+    // limit it hands the job is the distance to the end of the mapping (about 6.1 million
+    // vertices), and every surface is built and drawn before the next one reuses the memory.
+    struct SurfaceCounts {
+        std::unique_ptr<VideoCore::UniqueBuffer> buffer;
+        const u32* mapped{};
+        u32 next{};
+        std::array<u32, 64> recent{};
+        u32 recent_pos{};
+    };
+    static SurfaceCounts surface_counts;
+    constexpr u32 SurfaceSlots = 256;
+    bool surface_fix = false;
+    vk::Buffer surface_args_src{};
+    u64 surface_args_offset = 0;
+    if (Show23Gfx::SurfaceZero() && u32(cs.pgm_hash) == Show23Gfx::SurfaceShader &&
+        cs.buffers.size() >= 7) {
+        const auto stream = cs.buffers[6].GetSharp(cs);
+        const auto args = cs.buffers[4].GetSharp(cs);
+        const u32 recent_max =
+            *std::max_element(surface_counts.recent.begin(), surface_counts.recent.end());
+        const u64 wanted = u64(std::min<u32>(recent_max, 1u << 20)) * 12 * 2 + (256u << 10);
+        const u32 zero_bytes = u32(std::clamp<u64>(wanted, 512u << 10, 16u << 20)) & ~u32{3};
+        if (stream.base_address != 0 && args.base_address != 0 && stream.GetSize() >= zero_bytes) {
+            if (!surface_counts.buffer) {
+                vk::BufferCreateInfo buffer_ci = {
+                    .size = SurfaceSlots * 16,
+                    .usage = vk::BufferUsageFlagBits::eTransferDst,
+                    .sharingMode = vk::SharingMode::eExclusive,
+                };
+                VmaAllocationInfo alloc_info{};
+                surface_counts.buffer = std::make_unique<VideoCore::UniqueBuffer>(
+                    instance.GetDevice(), instance.GetAllocator());
+                surface_counts.buffer->Create(buffer_ci, VideoCore::MemoryType::HostCached,
+                                              &alloc_info);
+                surface_counts.mapped = static_cast<const u32*>(alloc_info.pMappedData);
+            }
+            const auto [zero_buffer, zero_offset] =
+                buffer_cache.ObtainBuffer(stream.base_address, zero_bytes, true);
+            const auto [args_buffer, args_offset] =
+                buffer_cache.ObtainBuffer(args.base_address, 16, true);
+            surface_args_src = args_buffer->Handle();
+            surface_args_offset = args_offset;
+            surface_fix = surface_counts.mapped != nullptr;
+            const vk::Buffer zero_handle = zero_buffer->Handle();
+            const u64 zero_begin = zero_offset & ~u64{3};
+            scheduler.Record([=](vk::CommandBuffer cmdbuf) {
+                const vk::MemoryBarrier2 before = {
+                    .srcStageMask = vk::PipelineStageFlagBits2::eAllCommands,
+                    .srcAccessMask = vk::AccessFlagBits2::eMemoryWrite | vk::AccessFlagBits2::eMemoryRead,
+                    .dstStageMask = vk::PipelineStageFlagBits2::eTransfer,
+                    .dstAccessMask = vk::AccessFlagBits2::eTransferWrite,
+                };
+                cmdbuf.pipelineBarrier2(
+                    vk::DependencyInfo{.memoryBarrierCount = 1, .pMemoryBarriers = &before});
+                cmdbuf.fillBuffer(zero_handle, zero_begin, zero_bytes, 0);
+                const vk::MemoryBarrier2 after = {
+                    .srcStageMask = vk::PipelineStageFlagBits2::eTransfer,
+                    .srcAccessMask = vk::AccessFlagBits2::eTransferWrite,
+                    .dstStageMask = vk::PipelineStageFlagBits2::eAllCommands,
+                    .dstAccessMask = vk::AccessFlagBits2::eMemoryRead | vk::AccessFlagBits2::eMemoryWrite,
+                };
+                cmdbuf.pipelineBarrier2(
+                    vk::DependencyInfo{.memoryBarrierCount = 1, .pMemoryBarriers = &after});
+            });
+        }
+    }
     scheduler.Record([=](vk::CommandBuffer cmdbuf) {
         const vk::MemoryBarrier2 barrier = {
             .srcStageMask = vk::PipelineStageFlagBits2::eAllCommands,
@@ -2660,6 +2732,28 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
             cmdbuf.pipelineBarrier2(dependency);
         }
     });
+    if (surface_fix) {
+        const u32 slot = surface_counts.next++ % SurfaceSlots;
+        const vk::Buffer count_buffer = surface_counts.buffer->buffer;
+        scheduler.Record([=](vk::CommandBuffer cmdbuf) {
+            const vk::MemoryBarrier2 before = {
+                .srcStageMask = vk::PipelineStageFlagBits2::eComputeShader,
+                .srcAccessMask = vk::AccessFlagBits2::eShaderWrite,
+                .dstStageMask = vk::PipelineStageFlagBits2::eTransfer,
+                .dstAccessMask = vk::AccessFlagBits2::eTransferRead,
+            };
+            cmdbuf.pipelineBarrier2(
+                vk::DependencyInfo{.memoryBarrierCount = 1, .pMemoryBarriers = &before});
+            cmdbuf.copyBuffer(surface_args_src, count_buffer,
+                              vk::BufferCopy{surface_args_offset, u64(slot) * 16, 16});
+        });
+        scheduler.DeferOperation([slot] {
+            vmaInvalidateAllocation(surface_counts.buffer->allocator,
+                                    surface_counts.buffer->allocation, u64(slot) * 16, 16);
+            const u32 count = surface_counts.mapped[slot * 4];
+            surface_counts.recent[surface_counts.recent_pos++ % surface_counts.recent.size()] = count;
+        });
+    }
     DebugState.IncDispatch();
 
     ResetBindings(true);
