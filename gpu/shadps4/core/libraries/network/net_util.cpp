@@ -38,6 +38,7 @@ typedef int net_socket;
 #include <string.h>
 #include "common/assert.h"
 #include "common/logging/log.h"
+#include "core/show23.h"
 #include "core/libraries/error_codes.h"
 #include "net.h"
 #include "net_error.h"
@@ -348,6 +349,10 @@ u32 NetUtilInternal::GetNatType() const {
 
 bool NetUtilInternal::RetrieveIp() {
     std::scoped_lock lock{m_mutex};
+    if (Show23::LocalRequested()) {
+        ip = "127.0.0.1"; // Show 23 local service: no outside probe
+        return true;
+    }
 
     auto sockfd = socket(AF_INET, SOCK_STREAM, 0);
     if (sockfd == -1) {
@@ -388,6 +393,18 @@ bool NetUtilInternal::RetrieveIp() {
 }
 
 int NetUtilInternal::ResolveHostname(const char* hostname, Libraries::Net::OrbisNetInAddr* addr) {
+    if (Show23::LocalRequested()) {
+        // Show 23 local service: only the game's service names and loopback resolve.
+        u32 address{};
+        if (!hostname || !addr || !Show23::ResolveLoopback(hostname, address)) {
+            LOG_INFO(Lib_Net, "Show 23 local: {} not resolved (loopback only)",
+                     hostname ? hostname : "(null)");
+            return ORBIS_NET_ERETURN;
+        }
+        LOG_INFO(Lib_Net, "Show 23 local: {} -> 127.0.0.1", hostname);
+        addr->inaddr_addr = address;
+        return ORBIS_OK;
+    }
     const addrinfo hints = {
         .ai_flags = AI_V4MAPPED | AI_ADDRCONFIG,
         .ai_family = AF_INET,

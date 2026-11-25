@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cctype>
 #include <deque>
 #include <map>
@@ -11,6 +13,7 @@
 #include <core/user_settings.h>
 #include "common/elf_info.h"
 #include "common/logging/log.h"
+#include "core/show23.h"
 #include "core/emulator_settings.h"
 #include "core/libraries/error_codes.h"
 #include "core/libraries/kernel/process.h"
@@ -23,7 +26,10 @@
 
 namespace Libraries::Np::NpManager {
 
-static bool g_shadnet_enabled = false;
+static bool remote_account_service = false;
+static bool HasAccountService() {
+    return remote_account_service || Show23::LocalActive();
+}
 static s32 g_firmware_version = -1;
 static s32 g_active_requests = 0;
 static std::mutex g_request_mutex;
@@ -219,7 +225,7 @@ s32 PS4_SYSV_ABI sceNpCheckNpAvailabilityA(s32 req_id,
     NpRequest* req = GetRequest(req_id, &err);
     if (!req)
         return err;
-    if (!g_shadnet_enabled || !Libraries::Np::NpHandler::GetInstance().IsPsnSignedIn(user_id)) {
+    if (!HasAccountService() || !Libraries::Np::NpHandler::GetInstance().IsPsnSignedIn(user_id)) {
         return CompleteRequest(*req, ORBIS_NP_ERROR_SIGNED_OUT);
     }
     LOG_DEBUG(Lib_NpManager, "req_id = {:#x}, user_id = {}", req_id, user_id);
@@ -236,7 +242,7 @@ s32 PS4_SYSV_ABI sceNpCheckNpReachability(s32 req_id,
     NpRequest* req = GetRequest(req_id, &err);
     if (!req)
         return err;
-    if (!g_shadnet_enabled || !Libraries::Np::NpHandler::GetInstance().IsPsnSignedIn(user_id)) {
+    if (!HasAccountService() || !Libraries::Np::NpHandler::GetInstance().IsPsnSignedIn(user_id)) {
         return CompleteRequest(*req, ORBIS_NP_ERROR_SIGNED_OUT);
     }
     LOG_DEBUG(Lib_NpManager, "req_id = {:#x}, user_id = {}", req_id, user_id);
@@ -270,7 +276,7 @@ s32 PS4_SYSV_ABI sceNpCheckPlus(s32 req_id, const OrbisNpCheckPlusParameter* par
     NpRequest* req = GetRequest(req_id, &err);
     if (!req)
         return err;
-    if (!g_shadnet_enabled ||
+    if (!HasAccountService() ||
         !Libraries::Np::NpHandler::GetInstance().IsPsnSignedIn(param->user_id)) {
         return CompleteRequest(*req, ORBIS_NP_ERROR_SIGNED_OUT);
     }
@@ -304,7 +310,7 @@ s32 PS4_SYSV_ABI sceNpGetAccountLanguageA(s32 req_id,
     NpRequest* req = GetRequest(req_id, &err);
     if (!req)
         return err;
-    if (!g_shadnet_enabled || !Libraries::Np::NpHandler::GetInstance().IsPsnSignedIn(user_id)) {
+    if (!HasAccountService() || !Libraries::Np::NpHandler::GetInstance().IsPsnSignedIn(user_id)) {
         return CompleteRequest(*req, ORBIS_NP_ERROR_SIGNED_OUT);
     }
     LOG_DEBUG(Lib_NpManager, "req_id = {:#x}, user_id = {}", req_id, user_id);
@@ -336,7 +342,7 @@ sceNpGetParentalControlInfoA(s32 req_id, Libraries::UserService::OrbisUserServic
     NpRequest* req = GetRequest(req_id, &err);
     if (!req)
         return err;
-    if (!g_shadnet_enabled || !Libraries::Np::NpHandler::GetInstance().IsPsnSignedIn(user_id)) {
+    if (!HasAccountService() || !Libraries::Np::NpHandler::GetInstance().IsPsnSignedIn(user_id)) {
         return CompleteRequest(*req, ORBIS_NP_ERROR_SIGNED_OUT);
     }
     LOG_DEBUG(Lib_NpManager, "req_id = {:#x}, user_id = {}", req_id, user_id);
@@ -477,7 +483,7 @@ s32 PS4_SYSV_ABI sceNpGetAccountCountry(OrbisNpOnlineId* online_id,
     if (user_id == -1) {
         return ORBIS_NP_ERROR_USER_NOT_FOUND;
     }
-    if (!g_shadnet_enabled || !Libraries::Np::NpHandler::GetInstance().IsPsnSignedIn(user_id)) {
+    if (!HasAccountService() || !Libraries::Np::NpHandler::GetInstance().IsPsnSignedIn(user_id)) {
         return ORBIS_NP_ERROR_SIGNED_OUT;
     }
     FillCountryCodeFromProfile(user_id, country_code);
@@ -493,7 +499,7 @@ s32 PS4_SYSV_ABI sceNpGetAccountCountryA(Libraries::UserService::OrbisUserServic
     if (UserManagement.GetUserByID(user_id) == nullptr) {
         return ORBIS_NP_ERROR_USER_NOT_FOUND;
     }
-    if (!g_shadnet_enabled || !Libraries::Np::NpHandler::GetInstance().IsPsnSignedIn(user_id)) {
+    if (!HasAccountService() || !Libraries::Np::NpHandler::GetInstance().IsPsnSignedIn(user_id)) {
         return ORBIS_NP_ERROR_SIGNED_OUT;
     }
     FillCountryCodeFromProfile(user_id, country_code);
@@ -509,7 +515,7 @@ s32 PS4_SYSV_ABI sceNpGetAccountDateOfBirth(OrbisNpOnlineId* online_id,
     if (user_id == -1) {
         return ORBIS_NP_ERROR_USER_NOT_FOUND;
     }
-    if (!g_shadnet_enabled || !Libraries::Np::NpHandler::GetInstance().IsPsnSignedIn(user_id)) {
+    if (!HasAccountService() || !Libraries::Np::NpHandler::GetInstance().IsPsnSignedIn(user_id)) {
         return ORBIS_NP_ERROR_SIGNED_OUT;
     }
     FillDateOfBirthFromProfile(user_id, date_of_birth);
@@ -525,7 +531,7 @@ s32 PS4_SYSV_ABI sceNpGetAccountDateOfBirthA(Libraries::UserService::OrbisUserSe
     if (UserManagement.GetUserByID(user_id) == nullptr) {
         return ORBIS_NP_ERROR_USER_NOT_FOUND;
     }
-    if (!g_shadnet_enabled || !Libraries::Np::NpHandler::GetInstance().IsPsnSignedIn(user_id)) {
+    if (!HasAccountService() || !Libraries::Np::NpHandler::GetInstance().IsPsnSignedIn(user_id)) {
         return ORBIS_NP_ERROR_SIGNED_OUT;
     }
     FillDateOfBirthFromProfile(user_id, date_of_birth);
@@ -538,7 +544,7 @@ s32 PS4_SYSV_ABI sceNpGetGamePresenceStatus(OrbisNpOnlineId* online_id,
         return ORBIS_NP_ERROR_INVALID_ARGUMENT;
     }
     const s32 user_id = Libraries::Np::NpHandler::GetInstance().GetUserIdByOnlineId(*online_id);
-    *game_status = (g_shadnet_enabled && user_id != -1 &&
+    *game_status = (HasAccountService() && user_id != -1 &&
                     Libraries::Np::NpHandler::GetInstance().IsPsnSignedIn(user_id))
                        ? OrbisNpGamePresenseStatus::Online
                        : OrbisNpGamePresenseStatus::Offline;
@@ -552,7 +558,7 @@ s32 PS4_SYSV_ABI sceNpGetGamePresenceStatusA(Libraries::UserService::OrbisUserSe
         return ORBIS_NP_ERROR_INVALID_ARGUMENT;
     }
     *game_status =
-        (g_shadnet_enabled && Libraries::Np::NpHandler::GetInstance().IsPsnSignedIn(user_id))
+        (HasAccountService() && Libraries::Np::NpHandler::GetInstance().IsPsnSignedIn(user_id))
             ? OrbisNpGamePresenseStatus::Online
             : OrbisNpGamePresenseStatus::Offline;
     return ORBIS_OK;
@@ -568,7 +574,7 @@ s32 PS4_SYSV_ABI sceNpGetAccountId(OrbisNpOnlineId* online_id, u64* account_id) 
         *account_id = 0;
         return ORBIS_NP_ERROR_USER_NOT_FOUND;
     }
-    if (!g_shadnet_enabled || !Libraries::Np::NpHandler::GetInstance().IsPsnSignedIn(user_id)) {
+    if (!HasAccountService() || !Libraries::Np::NpHandler::GetInstance().IsPsnSignedIn(user_id)) {
         *account_id = 0;
         return ORBIS_NP_ERROR_SIGNED_OUT;
     }
@@ -583,7 +589,7 @@ s32 PS4_SYSV_ABI sceNpGetAccountIdA(Libraries::UserService::OrbisUserServiceUser
         user_id == Libraries::UserService::ORBIS_USER_SERVICE_USER_ID_INVALID) {
         return ORBIS_NP_ERROR_INVALID_ARGUMENT;
     }
-    if (!g_shadnet_enabled || !Libraries::Np::NpHandler::GetInstance().IsPsnSignedIn(user_id)) {
+    if (!HasAccountService() || !Libraries::Np::NpHandler::GetInstance().IsPsnSignedIn(user_id)) {
         *account_id = 0;
         return ORBIS_NP_ERROR_SIGNED_OUT;
     }
@@ -602,10 +608,10 @@ s32 PS4_SYSV_ABI sceNpGetNpId(Libraries::UserService::OrbisUserServiceUserId use
     if (np_id == nullptr) {
         return ORBIS_NP_ERROR_INVALID_ARGUMENT;
     }
-    if (!g_shadnet_enabled || !Libraries::Np::NpHandler::GetInstance().IsPsnSignedIn(user_id)) {
+    if (!HasAccountService() || !Libraries::Np::NpHandler::GetInstance().IsPsnSignedIn(user_id)) {
         LOG_WARNING(Lib_NpManager,
                     "sceNpGetNpId: SIGNED_OUT (user_id={} shadnet_enabled={} signed_in={})",
-                    user_id, g_shadnet_enabled,
+                    user_id, HasAccountService(),
                     Libraries::Np::NpHandler::GetInstance().IsPsnSignedIn(user_id));
         return ORBIS_NP_ERROR_SIGNED_OUT;
     }
@@ -627,10 +633,10 @@ s32 PS4_SYSV_ABI sceNpGetOnlineId(Libraries::UserService::OrbisUserServiceUserId
         LOG_ERROR(Lib_NpManager, "invalid argument: online_id is null");
         return ORBIS_NP_ERROR_INVALID_ARGUMENT;
     }
-    if (!g_shadnet_enabled || !Libraries::Np::NpHandler::GetInstance().IsPsnSignedIn(user_id)) {
+    if (!HasAccountService() || !Libraries::Np::NpHandler::GetInstance().IsPsnSignedIn(user_id)) {
         LOG_INFO(Lib_NpManager,
                  "sceNpGetOnlineId: SIGNED_OUT (user_id={} shadnet_enabled={} signed_in={})",
-                 user_id, g_shadnet_enabled,
+                 user_id, HasAccountService(),
                  Libraries::Np::NpHandler::GetInstance().IsPsnSignedIn(user_id));
         return ORBIS_NP_ERROR_SIGNED_OUT;
     }
@@ -648,7 +654,7 @@ s32 PS4_SYSV_ABI sceNpGetNpReachabilityState(Libraries::UserService::OrbisUserSe
             return ORBIS_NP_ERROR_INVALID_ARGUMENT;
         }
     }
-    *state = (g_shadnet_enabled && Libraries::Np::NpHandler::GetInstance().IsPsnSignedIn(user_id))
+    *state = (HasAccountService() && Libraries::Np::NpHandler::GetInstance().IsPsnSignedIn(user_id))
                  ? OrbisNpReachabilityState::Reachable
                  : OrbisNpReachabilityState::Unavailable;
     return ORBIS_OK;
@@ -664,7 +670,7 @@ s32 PS4_SYSV_ABI sceNpGetState(Libraries::UserService::OrbisUserServiceUserId us
             return ORBIS_NP_ERROR_INVALID_ARGUMENT;
         }
     }
-    if (!g_shadnet_enabled) {
+    if (!HasAccountService()) {
         *state = OrbisNpState::SignedOut;
         LOG_DEBUG(Lib_NpManager, "shadNet disabled,SignedOut");
         return ORBIS_OK;
@@ -683,7 +689,7 @@ sceNpGetUserIdByAccountId(u64 account_id, Libraries::UserService::OrbisUserServi
         LOG_ERROR(Lib_NpManager, "invalid argument: account_id={}", account_id);
         return ORBIS_NP_ERROR_INVALID_ARGUMENT;
     }
-    if (!g_shadnet_enabled)
+    if (!HasAccountService())
         return ORBIS_NP_ERROR_SIGNED_OUT;
 
     const s32 found = Libraries::Np::NpHandler::GetInstance().GetUserIdByAccountId(account_id);
@@ -706,7 +712,7 @@ s32 PS4_SYSV_ABI sceNpGetUserIdByOnlineId(const OrbisNpOnlineId* online_id,
         LOG_ERROR(Lib_NpManager, "invalid argument");
         return ORBIS_NP_ERROR_INVALID_ARGUMENT;
     }
-    if (!g_shadnet_enabled)
+    if (!HasAccountService())
         return ORBIS_NP_ERROR_SIGNED_OUT;
 
     const s32 found = Libraries::Np::NpHandler::GetInstance().GetUserIdByOnlineId(*online_id);
@@ -790,7 +796,41 @@ struct NpStateCallbackAEntry {
     OrbisNpStateCallbackA func;
     void* userdata;
     bool in_use;
+    bool initial_pending; // show23-online-spike: signed-in state still owed to this callback
 };
+
+// show23-online-spike: in the Show 23 local mode every state callback, whenever it is
+// registered, is told once (on the next sceNpCheckCallback) that the local user is signed in.
+// The runtime's user service raises no login event, so a single event queued at load would be
+// lost to a callback registered after the first sceNpCheckCallback.
+static bool g_show23_legacy_initial = false;
+static bool g_show23_toolkit_initial = false;
+static bool g_show23_reach_initial = false;
+// Run 4: a SignedIn delivered before the game had read its LOGIN user event was ignored (no
+// Web API user context, no sign-in). As in the fork, the state is told only once the game has
+// taken the LOGIN event from sceUserServiceGetEvent (runtime_services.c user_event).
+static std::atomic<bool> g_show23_login_seen{false};
+// Run 6: told on COnline the instant user_event returned, the state was still lost: the game's
+// main thread had not yet handled its LOGIN event (the fork tells it a frame or more later).
+// The state is told on the first sceNpCheckCallback at least this long after that event.
+static constexpr auto Show23LoginSettle = std::chrono::milliseconds(1500);
+static std::atomic<std::chrono::steady_clock::rep> g_show23_login_time{0};
+static bool Show23LoginSettled() {
+    if (!g_show23_login_seen.load()) {
+        return false;
+    }
+    const auto since = std::chrono::steady_clock::now().time_since_epoch().count() -
+                       g_show23_login_time.load();
+    return since >= std::chrono::duration_cast<std::chrono::steady_clock::duration>(Show23LoginSettle).count();
+}
+static Libraries::UserService::OrbisUserServiceUserId Show23LocalUser() {
+    for (const User* user : UserManagement.GetLoggedInUsers()) {
+        if (user != nullptr) {
+            return user->user_id;
+        }
+    }
+    return Libraries::UserService::ORBIS_USER_SERVICE_USER_ID_INVALID;
+}
 
 static std::array<NpStateCallbackAEntry, ORBIS_NP_STATE_CALLBACK_MAX> g_np_state_callbacks{};
 
@@ -830,11 +870,23 @@ static void QueueNpStateEvent(Libraries::UserService::OrbisUserServiceUserId use
     g_np_state_events.emplace_back(event);
 }
 
+// show23-online-spike: the runtime's user service handed the game its LOGIN event.
+void Show23LocalLoginSeen() {
+    if (Show23::LocalActive() && !g_show23_login_seen.load()) {
+        g_show23_login_time.store(std::chrono::steady_clock::now().time_since_epoch().count());
+        g_show23_login_seen.store(true);
+        LOG_INFO(Lib_NpManager, "Show 23 local: the game read its LOGIN event; SignedIn may be told");
+    }
+}
+
 void NotifyNpStateFromUserServiceEvent(Libraries::UserService::OrbisUserServiceEventType event_type,
                                        Libraries::UserService::OrbisUserServiceUserId user_id) {
     switch (event_type) {
     case Libraries::UserService::OrbisUserServiceEventType::Login:
-        if (g_shadnet_enabled) {
+        if (Show23::LocalActive()) {
+            // the local user counts as signed in at once; no connection is made.
+            QueueNpStateEvent(user_id, OrbisNpState::SignedIn);
+        } else if (HasAccountService()) {
             // Handler connects the user and fires SignedIn via the bridge on success.
             Libraries::Np::NpHandler::GetInstance().OnUserLoggedIn(user_id);
         } else {
@@ -842,7 +894,9 @@ void NotifyNpStateFromUserServiceEvent(Libraries::UserService::OrbisUserServiceE
         }
         break;
     case Libraries::UserService::OrbisUserServiceEventType::Logout:
-        if (g_shadnet_enabled) {
+        if (Show23::LocalActive()) {
+            QueueNpStateEvent(user_id, OrbisNpState::SignedOut);
+        } else if (HasAccountService()) {
             // Handler disconnects the user and fires SignedOut via the bridge.
             Libraries::Np::NpHandler::GetInstance().OnUserLoggedOut(user_id);
         } else {
@@ -878,6 +932,11 @@ static s32 RegisterStateCallbackA(OrbisNpStateCallbackA callback, void* userdata
         entry.func = callback;
         entry.userdata = userdata;
         entry.in_use = true;
+        entry.initial_pending = Show23::LocalActive();
+        if (entry.initial_pending) {
+            LOG_INFO(Lib_NpManager, "Show 23 local: state callback {} will be told SignedIn",
+                     i + 1);
+        }
         return static_cast<s32>(i + 1);
     }
 
@@ -908,6 +967,60 @@ static void DispatchPendingNpStateCallbacks() {
     std::array<NpStateCallbackAEntry, ORBIS_NP_STATE_CALLBACK_MAX> callbacks;
     std::vector<std::pair<Libraries::UserService::OrbisUserServiceUserId, OrbisNpReachabilityState>>
         reachability_changes;
+    // show23-online-spike: callbacks still owed the local signed-in state.
+    std::vector<NpStateCallbackAEntry> initial_a;
+    LegacyNpStateCallback initial_legacy{};
+    NpStateCallbackForNpToolkit initial_toolkit{};
+    NpReachabilityStateCallback initial_reach{};
+    const auto local_user = Show23LocalUser();
+    {
+        std::scoped_lock lk{g_np_state_events_mutex, g_np_state_callbacks_mutex};
+        if (Show23::LocalActive() && Show23LoginSettled() &&
+            local_user != Libraries::UserService::ORBIS_USER_SERVICE_USER_ID_INVALID) {
+            for (auto& entry : g_np_state_callbacks) {
+                if (entry.in_use && entry.initial_pending) {
+                    entry.initial_pending = false;
+                    initial_a.push_back(entry);
+                }
+            }
+            if (g_show23_legacy_initial) {
+                g_show23_legacy_initial = false;
+                initial_legacy = LegacyNpStateCb;
+            }
+            if (g_show23_toolkit_initial) {
+                g_show23_toolkit_initial = false;
+                initial_toolkit = NpStateCbForNp;
+            }
+            if (g_show23_reach_initial) {
+                g_show23_reach_initial = false;
+                initial_reach = NpReachabilityCb;
+                g_np_reachability_last[local_user] = OrbisNpReachabilityState::Reachable;
+            }
+        }
+    }
+    if (!initial_a.empty() || initial_legacy.func || initial_toolkit.func || initial_reach.func) {
+        LOG_INFO(Lib_NpManager,
+                 "Show 23 local: SignedIn delivered to {} state callback(s){}{}{} for user {}",
+                 initial_a.size(), initial_legacy.func ? " + legacy" : "",
+                 initial_toolkit.func ? " + toolkit" : "",
+                 initial_reach.func ? " + reachability" : "", local_user);
+        OrbisNpId np_id = Libraries::Np::NpHandler::GetInstance().GetNpId(local_user);
+        if (initial_legacy.func != nullptr) {
+            initial_legacy.func(local_user, OrbisNpState::SignedIn, &np_id, initial_legacy.userdata);
+        }
+        for (const auto& entry : initial_a) {
+            if (entry.func != nullptr) {
+                entry.func(local_user, OrbisNpState::SignedIn, entry.userdata);
+            }
+        }
+        if (initial_toolkit.func != nullptr) {
+            initial_toolkit.func(local_user, OrbisNpState::SignedIn, initial_toolkit.userdata);
+        }
+        if (initial_reach.func != nullptr) {
+            initial_reach.func(local_user, OrbisNpReachabilityState::Reachable,
+                               initial_reach.userdata);
+        }
+    }
     {
         std::scoped_lock lk{g_np_state_events_mutex, g_np_state_callbacks_mutex};
         if (g_np_state_events.empty()) {
@@ -991,6 +1104,7 @@ s32 PS4_SYSV_ABI sceNpRegisterStateCallback(OrbisNpStateCallback callback, void*
     LOG_INFO(Lib_NpManager, "called, userdata = {}", userdata);
     LegacyNpStateCb.func = callback;
     LegacyNpStateCb.userdata = userdata;
+    g_show23_legacy_initial = Show23::LocalActive(); // show23-online-spike
     return ORBIS_OK;
 }
 
@@ -1031,6 +1145,7 @@ s32 PS4_SYSV_ABI sceNpRegisterNpReachabilityStateCallback(OrbisNpReachabilitySta
     NpReachabilityCb.userdata = userdata;
     // Reset the per-user cache so the next state transition reports fresh.
     g_np_reachability_last.clear();
+    g_show23_reach_initial = Show23::LocalActive(); // show23-online-spike
     return ORBIS_OK;
 }
 
@@ -1052,6 +1167,7 @@ s32 PS4_SYSV_ABI sceNpRegisterStateCallbackForToolkit(OrbisNpStateCallbackForNpT
     std::scoped_lock lk{g_np_state_callbacks_mutex};
     NpStateCbForNp.func = callback;
     NpStateCbForNp.userdata = userdata;
+    g_show23_toolkit_initial = Show23::LocalActive() && callback != nullptr; // show23-online-spike
     return ORBIS_OK;
 }
 
@@ -1205,7 +1321,7 @@ void DeregisterNpCallback(std::string key) {
 void RegisterLib(Core::Loader::SymbolsResolver* sym) {
     ASSERT_MSG(Libraries::Kernel::sceKernelGetCompiledSdkVersion(&g_firmware_version) == ORBIS_OK,
                "Failed to get compiled SDK version.");
-    g_shadnet_enabled = EmulatorSettings.IsShadNetEnabled();
+    remote_account_service = EmulatorSettings.IsShadNetEnabled();
 
     // Route live NP state changes from NpHandler into the dispatch queue so they are
     // delivered on the game's thread during sceNpCheckCallback (single delivery path).

@@ -67,6 +67,7 @@ static ABI int32_t user_event(int32_t *event) {
     pthread_mutex_unlock(&lock);
     if (!pending) return USER_NO_EVENT;
     event[0]=0; event[1]=USER_ID; /* LOGIN */
+    if (show23_local_requested()) show23_local_login_seen(); /* show23-online-spike */
     return 0;
 }
 
@@ -239,6 +240,16 @@ static int32_t dialog_term(int i) {
     static ABI int32_t tag##_status(void) { return dialog_status(i); } \
     static ABI int32_t tag##_term(void) { return dialog_term(i); }
 DIALOG(msg,1) DIALOG(profile,3) DIALOG(commerce,4)
+/* show23-online-spike: Show 23 imports these four; without them the Diamond Dynasty shop
+ * stopped at sceNpCommerceHidePsStoreIcon. The store dialog finishes as cancelled by the user
+ * (nothing is bought; OrbisNpCommerceDialogResult: result, authorized, user data). */
+static ABI int32_t commerce_result(void *result) {
+    if (!result) return (int32_t)0x80551303; /* ARG_NULL */
+    memset(result,0,0x30);
+    *(int32_t *)result=1; /* ORBIS_COMMON_DIALOG_RESULT_USER_CANCELED */
+    return 0;
+}
+static ABI int32_t profile_open_a(const void *p) { (void)p; return dialog_open(3); }
 /* SaveDataDialog. Dialogs that only wait (progress bar, a message without buttons, the
  * "progress" system message) stay running until the game closes them, as on the console;
  * the others are answered OK/Yes when the game next asks for the status.
@@ -625,6 +636,8 @@ static const RuntimeExport exports[]={
     {"sceNpProfileDialogGetResult",profile_result},
     {"sceNpCommerceDialogInitialize",commerce_init}, {"sceNpCommerceDialogOpen",commerce_open},
     {"sceNpCommerceDialogUpdateStatus",commerce_status}, {"sceNpCommerceDialogTerminate",commerce_term},
+    {"sceNpCommerceDialogGetResult",commerce_result}, {"sceNpProfileDialogOpenA",profile_open_a},
+    {"sceNpCommerceShowPsStoreIcon",ok_void}, {"sceNpCommerceHidePsStoreIcon",ok_void},
     {"sceImeDialogInit",ime_init}, {"sceImeDialogGetStatus",ime_status}, {"sceImeDialogGetResult",ime_result},
     {"sceImeDialogTerm",ime_term}, {"sceImeDialogAbort",ime_term},
     {"scePlayGoInitialize",playgo_init}, {"scePlayGoOpen",playgo_open}, {"scePlayGoGetChunkId",playgo_chunk_ids},
@@ -662,7 +675,8 @@ static int online_symbol(const char *symbol) {
 uintptr_t runtime_services_resolve(const char *name) {
     static int online=-1;
     if (online<0) { const char *v=getenv("BB_ONLINE"); online=v && v[0]=='1'; }
-    if (online) {
+    /* show23-online-spike: the Show 23 local service uses the same network and PSN libraries. */
+    if (online || show23_local_requested()) {
         const char *symbol=runtime_symbol(name);
         if (symbol && online_symbol(symbol)) {
             uintptr_t address=bbgpu_resolve(name);

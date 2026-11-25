@@ -9,6 +9,7 @@
  * Every function is logged the first time it is called, so a log shows which ones the game uses. */
 #define _GNU_SOURCE
 #include "runtime.h"
+#include "gpu/bbgpu.h" /* show23-online-spike: show23_local_requested */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -593,6 +594,20 @@ static ABI int32_t dialog_initialize(void) { return 0; }
 static ABI int32_t dialog_open_refused(const void *param) { (void)param; ONCE("a system dialog was refused (browser, sign-in or USB)"); return DIALOG_NOT_SUPPORTED; }
 static ABI int32_t dialog_status_initialized(void) { return 1; }
 static ABI int32_t dialog_result_none(void *result) { (void)result; return DIALOG_NOT_SUPPORTED; }
+/* show23-online-spike: in the Show 23 local mode the sign-in dialog finishes at once as if the
+ * user signed in (the shadPS4 fork's sceSigninDialog does the same); the local user is always
+ * signed in there. Without --show23-local-ca it is refused as before. */
+static atomic_int signin_dialog_open;
+static ABI int32_t signin_dialog_open_local(const void *param) {
+    if (!show23_local_requested()) return dialog_open_refused(param);
+    puts("Show 23 local: sign-in dialog opened; finished as signed in"); fflush(stdout);
+    atomic_store(&signin_dialog_open,1);
+    return 0;
+}
+static ABI int32_t signin_dialog_status_local(void) {
+    return show23_local_requested() && atomic_load(&signin_dialog_open) ? 3 : 1;
+}
+static ABI int32_t signin_dialog_terminate_local(void) { atomic_store(&signin_dialog_open,0); return 0; }
 static ABI int32_t gesture_open(int32_t input, const void *param) { (void)input; (void)param; return 1; }
 static ABI int32_t coredump_register(void *handler, uint64_t stack, void *user) { (void)handler; (void)stack; (void)user; return 0; }
 static ABI int32_t coredump_no_info(void) { return (int32_t)0x81180005; }
@@ -729,8 +744,8 @@ static const RuntimeExport exports[]={
     /* Web browser and PSN sign-in dialogs */
     {"sceWebBrowserDialogInitialize",dialog_initialize}, {"sceWebBrowserDialogOpen",dialog_open_refused},
     {"sceWebBrowserDialogUpdateStatus",dialog_status_initialized}, {"sceWebBrowserDialogTerminate",ok_zero},
-    {"sceSigninDialogInitialize",dialog_initialize}, {"sceSigninDialogOpen",dialog_open_refused},
-    {"sceSigninDialogUpdateStatus",dialog_status_initialized}, {"sceSigninDialogTerminate",ok_zero},
+    {"sceSigninDialogInitialize",dialog_initialize}, {"sceSigninDialogOpen",signin_dialog_open_local},
+    {"sceSigninDialogUpdateStatus",signin_dialog_status_local}, {"sceSigninDialogTerminate",signin_dialog_terminate_local},
     {"sceErrorDialogClose",ok_zero}, {"sceImeDialogGetPanelSizeExtended",ime_panel_size},
     /* Touch pad gestures: no touch events */
     {"sceSystemGestureOpen",gesture_open}, {"sceSystemGestureClose",ok_zero},

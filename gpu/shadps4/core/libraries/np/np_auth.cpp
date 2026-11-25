@@ -4,6 +4,7 @@
 #include <mutex>
 #include "common/logging/log.h"
 #include "core/emulator_settings.h"
+#include "core/show23.h"
 #include "core/libraries/error_codes.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/np/np_auth.h"
@@ -13,6 +14,10 @@
 namespace Libraries::Np::NpAuth {
 
 static bool g_shadnet_enabled = false;
+// Show 23 local service: the verified local session counts as a signed-in account.
+static bool HasAccountService() {
+    return g_shadnet_enabled || Show23::LocalActive();
+}
 static s32 g_active_auth_requests = 0;
 static std::mutex g_auth_request_mutex;
 
@@ -109,6 +114,17 @@ s32 GetAuthorizationCode(s32 req_id, const OrbisNpAuthGetAuthorizationCodeParame
     }
 
     request.state = NpAuthRequestState::Complete;
+    if (Show23::LocalActive()) {
+        // Show 23 local service: a fixed code for the local server; nothing outside is asked.
+        std::memset(auth_code, 0, sizeof(OrbisNpAuthorizationCode));
+        std::strncpy(auth_code->code, Show23::LocalAuthCode, sizeof(auth_code->code) - 1);
+        if (issuer_id != nullptr) {
+            *issuer_id = Show23::LocalIssuerId;
+        }
+        request.result = ORBIS_OK;
+        LOG_INFO(Lib_NpAuth, "Show 23 local sign-in code issued, req_id = {:#x}", req_id);
+        return ORBIS_OK;
+    }
     if (!g_shadnet_enabled) {
         request.result = ORBIS_NP_ERROR_SIGNED_OUT;
         // If the request is processed in some form, and it's an async request, then it returns OK.
@@ -141,7 +157,7 @@ sceNpAuthGetAuthorizationCode(s32 req_id, const OrbisNpAuthGetAuthorizationCodeP
     if (param->online_id == nullptr || param->client_id == nullptr || param->scope == nullptr) {
         return ORBIS_NP_AUTH_ERROR_INVALID_ARGUMENT;
     }
-    if (!g_shadnet_enabled) {
+    if (!HasAccountService()) {
         // Calls sceNpManagerIntGetUserIdByOnlineId to get a user id, returning any errors.
         // This call will not succeed while signed out because games cannot retrieve an online id.
         return ORBIS_NP_ERROR_USER_NOT_FOUND;
@@ -236,7 +252,7 @@ s32 PS4_SYSV_ABI sceNpAuthGetIdToken(s32 req_id, const OrbisNpAuthGetIdTokenPara
         param->client_secret == nullptr || param->scope == nullptr) {
         return ORBIS_NP_AUTH_ERROR_INVALID_ARGUMENT;
     }
-    if (!g_shadnet_enabled) {
+    if (!HasAccountService()) {
         // Calls sceNpManagerIntGetUserIdByOnlineId to get a user id, returning any errors.
         // This call will not succeed while signed out because games cannot retrieve an online id.
         return ORBIS_NP_ERROR_USER_NOT_FOUND;
