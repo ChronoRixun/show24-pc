@@ -81,6 +81,10 @@ constexpr Build Builds[] = {
      "7f3bc0f8368e86a6bc2625639df60119f7e5442bd3859630693a362f3ea067d4", 0x20fa6d5,
      {"production.mlb.mlbtheshow.net", "production.mlb24.mlbtheshow.net"}, "127.0.0.24", 10000,
      10080, {}},
+    {"CUSA43942", "01.21", "MLB The Show 24", 46209529,
+     "c5a832f65a4c4a2bc227a619538b00d7fd75ec13271e7b79b3e7274fb24f1000", 0x2139b75,
+     {"production.mlb.mlbtheshow.net", "production.mlb24.mlbtheshow.net"}, "127.0.0.24", 10000,
+     10080, {}},
 };
 
 constexpr std::string_view Marker = "-----BEGIN CERTIFICATE-----";
