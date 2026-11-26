@@ -9,7 +9,7 @@
 #include "common/elf_info.h"
 #include "common/logging/log.h"
 #include "core/emulator_settings.h"
-#include "core/show23.h"
+#include "core/local_service.h"
 #include "core/libraries/invitation_dialog/invitation_dialog.h"
 #include "core/libraries/network/net_upnp.h"
 #include "core/libraries/np/np_error.h"
@@ -58,8 +58,8 @@ std::pair<std::string, u16> NpHandler::ParseServerAddress() const {
 }
 
 bool NpHandler::ConnectUserById(s32 user_id) {
-    if (Show23::LocalRequested()) {
-        return false; // Show 23 local service: no shadNet connection
+    if (LocalService::LocalRequested()) {
+        return false; // local service: no shadNet connection
     }
     if (!EmulatorSettings.IsShadNetEnabled())
         return false;
@@ -200,8 +200,8 @@ void NpHandler::Shutdown() {
 
 bool NpHandler::ConnectUser(s32 user_id, const std::string& host, u16 port, const std::string& npid,
                             const std::string& password, const std::string& token) {
-    if (Show23::LocalRequested()) {
-        return false; // Show 23 local service: no shadNet connection
+    if (LocalService::LocalRequested()) {
+        return false; // local service: no shadNet connection
     }
     LOG_INFO(NpHandler, "Connecting user_id={} npid='{}' to {}:{} (timeout {}s)", user_id, npid,
              host, port, ShadNet::SHAD_CONNECT_TIMEOUT_MS / 1000);
@@ -420,8 +420,8 @@ void NpHandler::TryReconnect() {
     }
 }
 
-// Show 23 local service: the first logged-in local user, or -1.
-static s32 Show23LocalUserId() {
+// local service: the first logged-in local user, or -1.
+static s32 LocalServiceUserId() {
     for (const User* user : UserManagement.GetLoggedInUsers()) {
         if (user != nullptr) {
             return user->user_id;
@@ -431,7 +431,7 @@ static s32 Show23LocalUserId() {
 }
 
 bool NpHandler::IsPsnSignedIn(s32 user_id) const {
-    if (Show23::LocalActive()) {
+    if (LocalService::LocalActive()) {
         return UserManagement.GetUserByID(user_id) != nullptr;
     }
     std::lock_guard lock(m_mutex_clients);
@@ -440,8 +440,8 @@ bool NpHandler::IsPsnSignedIn(s32 user_id) const {
 }
 
 bool NpHandler::IsAnySignedIn() const {
-    if (Show23::LocalActive()) {
-        return Show23LocalUserId() != -1;
+    if (LocalService::LocalActive()) {
+        return LocalServiceUserId() != -1;
     }
     std::lock_guard lock(m_mutex_clients);
     for (auto& [_, client] : m_clients)
@@ -451,9 +451,9 @@ bool NpHandler::IsAnySignedIn() const {
 }
 
 OrbisNpId NpHandler::GetNpId(s32 user_id) const {
-    if (Show23::LocalActive()) {
+    if (LocalService::LocalActive()) {
         OrbisNpId id{};
-        std::strncpy(id.handle.data, Show23::LocalOnlineId, sizeof(id.handle.data));
+        std::strncpy(id.handle.data, LocalService::LocalOnlineId, sizeof(id.handle.data));
         return id;
     }
     std::lock_guard lock(m_mutex_clients);
@@ -472,8 +472,8 @@ std::string NpHandler::GetAvatarUrl(s32 user_id) const {
 }
 
 OrbisNpAccountId NpHandler::GetAccountId(s32 user_id) const {
-    if (Show23::LocalActive()) {
-        return static_cast<OrbisNpAccountId>(Show23::LocalAccountId);
+    if (LocalService::LocalActive()) {
+        return static_cast<OrbisNpAccountId>(LocalService::LocalAccountId);
     }
     std::lock_guard lock(m_mutex_clients);
     auto it = m_clients.find(user_id);
@@ -524,8 +524,8 @@ std::string JsonEscape(const std::string& in) {
 bool NpHandler::SendSessionInvitation(s32 user_id, const std::string& session_id,
                                       const std::vector<std::string>& to,
                                       const std::string& message) {
-    if (Show23::LocalRequested()) {
-        return false; // Show 23 local service: no invitations
+    if (LocalService::LocalRequested()) {
+        return false; // local service: no invitations
     }
     if (session_id.empty() || to.empty()) {
         LOG_ERROR(NpHandler, "SendSessionInvitation: empty session_id or recipient list");
@@ -712,8 +712,8 @@ u32 NpHandler::GetLocalIpAddr(s32 user_id) const {
 }
 
 s32 NpHandler::GetUserIdByAccountId(u64 account_id) const {
-    if (Show23::LocalActive()) {
-        return account_id == Show23::LocalAccountId ? Show23LocalUserId() : -1;
+    if (LocalService::LocalActive()) {
+        return account_id == LocalService::LocalAccountId ? LocalServiceUserId() : -1;
     }
     std::lock_guard lock(m_mutex_clients);
     for (auto& [uid, client] : m_clients) {
@@ -724,9 +724,9 @@ s32 NpHandler::GetUserIdByAccountId(u64 account_id) const {
 }
 
 s32 NpHandler::GetUserIdByOnlineId(const OrbisNpOnlineId& online_id) const {
-    if (Show23::LocalActive()) {
-        return strncmp(online_id.data, Show23::LocalOnlineId, ORBIS_NP_ONLINEID_MAX_LENGTH) == 0
-                   ? Show23LocalUserId()
+    if (LocalService::LocalActive()) {
+        return strncmp(online_id.data, LocalService::LocalOnlineId, ORBIS_NP_ONLINEID_MAX_LENGTH) == 0
+                   ? LocalServiceUserId()
                    : -1;
     }
     std::lock_guard lock(m_mutex_clients);

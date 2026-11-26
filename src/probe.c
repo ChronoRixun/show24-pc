@@ -1498,9 +1498,13 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--guest-argv") && i+1<argc) guest_argv_file=argv[++i];
         else if (!strcmp(argv[i], "--trophies") && i+1<argc) trophy_dir=argv[++i];
         else if (!strcmp(argv[i], "--timeout") && i+1<argc) timeout_seconds=(unsigned)strtoul(argv[++i],NULL,10);
-        /* show23-online-spike: MLB The Show 23 local service (gpu/bbnet/show23_local.cpp). */
-        else if (!strcmp(argv[i], "--show23-local-ca") && i+1<argc) {
-            if (show23_local_request(argv[++i])) { fprintf(stderr, "--show23-local-ca: CA file not found\n"); return 1; }
+        /* Local service for supported MLB The Show builds (gpu/bbnet/local_service.cpp);
+         * --show23-local-ca is the older spelling that also requires Show 23. */
+        else if ((!strcmp(argv[i], "--local-service-ca") || !strcmp(argv[i], "--show23-local-ca")) && i+1<argc) {
+            const char *option=argv[i];
+            if (local_service_request(argv[++i], strcmp(option,"--show23-local-ca") ? NULL : "CUSA35521")) {
+                fprintf(stderr, "%s: CA file not found\n", option); return 1;
+            }
         }
         else { fprintf(stderr, "Unknown option: %s\n", argv[i]); return 1; }
     }
@@ -1535,10 +1539,10 @@ int main(int argc, char **argv) {
         sfo_value(sfo,"TITLE",title,sizeof(title),NULL);
         sfo_value(sfo,"APP_VER",version,sizeof(version),NULL);
         bbnet_configure(app0,serial,title,version);
-        show23_local_verify(app0,argv[1],serial,version); /* exits unless CUSA35521 1.00 verified */
+        local_service_verify(app0,argv[1],serial,version); /* exits unless a supported build verified */
     }
-    if (show23_local_requested() && (!app0 || patch_file)) {
-        fprintf(stderr, "MLB The Show 23: local mode needs --app0 and cannot use --patches\n");
+    if (local_service_requested() && (!app0 || patch_file)) {
+        fprintf(stderr, "Local service: local mode needs --app0 and cannot use --patches\n");
         return 1;
     }
     if (trophy_dir) runtime_trophy_configure(trophy_dir);
@@ -1765,14 +1769,14 @@ int main(int argc, char **argv) {
 #endif
         cpu_patch_image(image, size, (const uint64_t (*)[2])code, n);
     }
-    if (show23_local_requested()) {
-        /* show23-online-spike: the local CA replaces the game's trust record (main at offset 0). */
-        const uint64_t record=0x1f38703;
+    if (local_service_requested()) {
+        /* the local CA replaces the game's trust record (main at offset 0). */
+        const uint64_t record=local_service_trust_record();
         uint64_t available=0;
         for (uint64_t i=0;i<ns;++i)
             if (segments[i].address<=record && record-segments[i].address<segments[i].size)
                 available=segments[i].address+segments[i].size-record;
-        show23_local_install_trust(image, available);
+        local_service_install_trust(image, available);
     }
     protect(traps, round_page((import_count + 1) * 32), 5);
     protect(image, round_page(size), 0);

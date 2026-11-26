@@ -13,7 +13,7 @@
 #include <core/user_settings.h>
 #include "common/elf_info.h"
 #include "common/logging/log.h"
-#include "core/show23.h"
+#include "core/local_service.h"
 #include "core/emulator_settings.h"
 #include "core/libraries/error_codes.h"
 #include "core/libraries/kernel/process.h"
@@ -28,7 +28,7 @@ namespace Libraries::Np::NpManager {
 
 static bool remote_account_service = false;
 static bool HasAccountService() {
-    return remote_account_service || Show23::LocalActive();
+    return remote_account_service || LocalService::LocalActive();
 }
 static s32 g_firmware_version = -1;
 static s32 g_active_requests = 0;
@@ -796,34 +796,34 @@ struct NpStateCallbackAEntry {
     OrbisNpStateCallbackA func;
     void* userdata;
     bool in_use;
-    bool initial_pending; // show23-online-spike: signed-in state still owed to this callback
+    bool initial_pending; // signed-in state still owed to this callback
 };
 
-// show23-online-spike: in the Show 23 local mode every state callback, whenever it is
+// in local mode every state callback, whenever it is
 // registered, is told once (on the next sceNpCheckCallback) that the local user is signed in.
 // The runtime's user service raises no login event, so a single event queued at load would be
 // lost to a callback registered after the first sceNpCheckCallback.
-static bool g_show23_legacy_initial = false;
-static bool g_show23_toolkit_initial = false;
-static bool g_show23_reach_initial = false;
+static bool g_local_legacy_initial = false;
+static bool g_local_toolkit_initial = false;
+static bool g_local_reach_initial = false;
 // Run 4: a SignedIn delivered before the game had read its LOGIN user event was ignored (no
 // Web API user context, no sign-in). As in the fork, the state is told only once the game has
 // taken the LOGIN event from sceUserServiceGetEvent (runtime_services.c user_event).
-static std::atomic<bool> g_show23_login_seen{false};
+static std::atomic<bool> g_local_login_seen{false};
 // Run 6: told on COnline the instant user_event returned, the state was still lost: the game's
 // main thread had not yet handled its LOGIN event (the fork tells it a frame or more later).
 // The state is told on the first sceNpCheckCallback at least this long after that event.
-static constexpr auto Show23LoginSettle = std::chrono::milliseconds(1500);
-static std::atomic<std::chrono::steady_clock::rep> g_show23_login_time{0};
-static bool Show23LoginSettled() {
-    if (!g_show23_login_seen.load()) {
+static constexpr auto LocalLoginSettle = std::chrono::milliseconds(1500);
+static std::atomic<std::chrono::steady_clock::rep> g_local_login_time{0};
+static bool LocalLoginSettled() {
+    if (!g_local_login_seen.load()) {
         return false;
     }
     const auto since = std::chrono::steady_clock::now().time_since_epoch().count() -
-                       g_show23_login_time.load();
-    return since >= std::chrono::duration_cast<std::chrono::steady_clock::duration>(Show23LoginSettle).count();
+                       g_local_login_time.load();
+    return since >= std::chrono::duration_cast<std::chrono::steady_clock::duration>(LocalLoginSettle).count();
 }
-static Libraries::UserService::OrbisUserServiceUserId Show23LocalUser() {
+static Libraries::UserService::OrbisUserServiceUserId LocalServiceUser() {
     for (const User* user : UserManagement.GetLoggedInUsers()) {
         if (user != nullptr) {
             return user->user_id;
@@ -870,12 +870,12 @@ static void QueueNpStateEvent(Libraries::UserService::OrbisUserServiceUserId use
     g_np_state_events.emplace_back(event);
 }
 
-// show23-online-spike: the runtime's user service handed the game its LOGIN event.
-void Show23LocalLoginSeen() {
-    if (Show23::LocalActive() && !g_show23_login_seen.load()) {
-        g_show23_login_time.store(std::chrono::steady_clock::now().time_since_epoch().count());
-        g_show23_login_seen.store(true);
-        LOG_INFO(Lib_NpManager, "Show 23 local: the game read its LOGIN event; SignedIn may be told");
+// the runtime's user service handed the game its LOGIN event.
+void LocalServiceLoginSeen() {
+    if (LocalService::LocalActive() && !g_local_login_seen.load()) {
+        g_local_login_time.store(std::chrono::steady_clock::now().time_since_epoch().count());
+        g_local_login_seen.store(true);
+        LOG_INFO(Lib_NpManager, "Local service: the game read its LOGIN event; SignedIn may be told");
     }
 }
 
@@ -883,7 +883,7 @@ void NotifyNpStateFromUserServiceEvent(Libraries::UserService::OrbisUserServiceE
                                        Libraries::UserService::OrbisUserServiceUserId user_id) {
     switch (event_type) {
     case Libraries::UserService::OrbisUserServiceEventType::Login:
-        if (Show23::LocalActive()) {
+        if (LocalService::LocalActive()) {
             // the local user counts as signed in at once; no connection is made.
             QueueNpStateEvent(user_id, OrbisNpState::SignedIn);
         } else if (HasAccountService()) {
@@ -894,7 +894,7 @@ void NotifyNpStateFromUserServiceEvent(Libraries::UserService::OrbisUserServiceE
         }
         break;
     case Libraries::UserService::OrbisUserServiceEventType::Logout:
-        if (Show23::LocalActive()) {
+        if (LocalService::LocalActive()) {
             QueueNpStateEvent(user_id, OrbisNpState::SignedOut);
         } else if (HasAccountService()) {
             // Handler disconnects the user and fires SignedOut via the bridge.
@@ -932,9 +932,9 @@ static s32 RegisterStateCallbackA(OrbisNpStateCallbackA callback, void* userdata
         entry.func = callback;
         entry.userdata = userdata;
         entry.in_use = true;
-        entry.initial_pending = Show23::LocalActive();
+        entry.initial_pending = LocalService::LocalActive();
         if (entry.initial_pending) {
-            LOG_INFO(Lib_NpManager, "Show 23 local: state callback {} will be told SignedIn",
+            LOG_INFO(Lib_NpManager, "Local service: state callback {} will be told SignedIn",
                      i + 1);
         }
         return static_cast<s32>(i + 1);
@@ -967,15 +967,15 @@ static void DispatchPendingNpStateCallbacks() {
     std::array<NpStateCallbackAEntry, ORBIS_NP_STATE_CALLBACK_MAX> callbacks;
     std::vector<std::pair<Libraries::UserService::OrbisUserServiceUserId, OrbisNpReachabilityState>>
         reachability_changes;
-    // show23-online-spike: callbacks still owed the local signed-in state.
+    // callbacks still owed the local signed-in state.
     std::vector<NpStateCallbackAEntry> initial_a;
     LegacyNpStateCallback initial_legacy{};
     NpStateCallbackForNpToolkit initial_toolkit{};
     NpReachabilityStateCallback initial_reach{};
-    const auto local_user = Show23LocalUser();
+    const auto local_user = LocalServiceUser();
     {
         std::scoped_lock lk{g_np_state_events_mutex, g_np_state_callbacks_mutex};
-        if (Show23::LocalActive() && Show23LoginSettled() &&
+        if (LocalService::LocalActive() && LocalLoginSettled() &&
             local_user != Libraries::UserService::ORBIS_USER_SERVICE_USER_ID_INVALID) {
             for (auto& entry : g_np_state_callbacks) {
                 if (entry.in_use && entry.initial_pending) {
@@ -983,16 +983,16 @@ static void DispatchPendingNpStateCallbacks() {
                     initial_a.push_back(entry);
                 }
             }
-            if (g_show23_legacy_initial) {
-                g_show23_legacy_initial = false;
+            if (g_local_legacy_initial) {
+                g_local_legacy_initial = false;
                 initial_legacy = LegacyNpStateCb;
             }
-            if (g_show23_toolkit_initial) {
-                g_show23_toolkit_initial = false;
+            if (g_local_toolkit_initial) {
+                g_local_toolkit_initial = false;
                 initial_toolkit = NpStateCbForNp;
             }
-            if (g_show23_reach_initial) {
-                g_show23_reach_initial = false;
+            if (g_local_reach_initial) {
+                g_local_reach_initial = false;
                 initial_reach = NpReachabilityCb;
                 g_np_reachability_last[local_user] = OrbisNpReachabilityState::Reachable;
             }
@@ -1000,7 +1000,7 @@ static void DispatchPendingNpStateCallbacks() {
     }
     if (!initial_a.empty() || initial_legacy.func || initial_toolkit.func || initial_reach.func) {
         LOG_INFO(Lib_NpManager,
-                 "Show 23 local: SignedIn delivered to {} state callback(s){}{}{} for user {}",
+                 "Local service: SignedIn delivered to {} state callback(s){}{}{} for user {}",
                  initial_a.size(), initial_legacy.func ? " + legacy" : "",
                  initial_toolkit.func ? " + toolkit" : "",
                  initial_reach.func ? " + reachability" : "", local_user);
@@ -1104,7 +1104,7 @@ s32 PS4_SYSV_ABI sceNpRegisterStateCallback(OrbisNpStateCallback callback, void*
     LOG_INFO(Lib_NpManager, "called, userdata = {}", userdata);
     LegacyNpStateCb.func = callback;
     LegacyNpStateCb.userdata = userdata;
-    g_show23_legacy_initial = Show23::LocalActive(); // show23-online-spike
+    g_local_legacy_initial = LocalService::LocalActive(); // local service
     return ORBIS_OK;
 }
 
@@ -1145,7 +1145,7 @@ s32 PS4_SYSV_ABI sceNpRegisterNpReachabilityStateCallback(OrbisNpReachabilitySta
     NpReachabilityCb.userdata = userdata;
     // Reset the per-user cache so the next state transition reports fresh.
     g_np_reachability_last.clear();
-    g_show23_reach_initial = Show23::LocalActive(); // show23-online-spike
+    g_local_reach_initial = LocalService::LocalActive(); // local service
     return ORBIS_OK;
 }
 
@@ -1167,7 +1167,7 @@ s32 PS4_SYSV_ABI sceNpRegisterStateCallbackForToolkit(OrbisNpStateCallbackForNpT
     std::scoped_lock lk{g_np_state_callbacks_mutex};
     NpStateCbForNp.func = callback;
     NpStateCbForNp.userdata = userdata;
-    g_show23_toolkit_initial = Show23::LocalActive() && callback != nullptr; // show23-online-spike
+    g_local_toolkit_initial = LocalService::LocalActive() && callback != nullptr; // local service
     return ORBIS_OK;
 }
 

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include "core/show23.h"
+#include "core/local_service.h"
 #include "common/logging/log.h"
 #include "core/libraries/error_codes.h"
 #include "core/libraries/libs.h"
@@ -128,8 +128,8 @@ s32 PS4_SYSV_ABI sceHttp2DeleteRequest(s32 req_id) {
         LOG_ERROR(Lib_Http2, "Failed to delete HTTP request, error = {:#x}", result);
         return result;
     }
-    if (Show23::LocalActive()) {
-        // show23-online-spike: as the fork, only a tracked connection is deleted, and once.
+    if (LocalService::LocalActive()) {
+        // as the fork, only a tracked connection is deleted, and once.
         const auto it = requests_to_connections.find(req_id);
         if (it == requests_to_connections.end()) {
             return ORBIS_OK;
@@ -200,9 +200,9 @@ s32 PS4_SYSV_ABI sceHttp2GetMemoryPoolStats() {
 
 s32 PS4_SYSV_ABI sceHttp2GetResponseContentLength(s32 req_id, s32* result, u64* content_length) {
     LOG_ERROR(Lib_Http2, "(STUBBED) called");
-    // show23-online-spike: the shadPS4 fork answers from the HTTP request (the game sizes its
+    // the shadPS4 fork answers from the HTTP request (the game sizes its
     // roster download buffers from this; 0 left it reading nothing: "Roster download failed").
-    if (!Show23::LocalActive()) {
+    if (!LocalService::LocalActive()) {
         return ORBIS_OK;
     }
     const s32 res = Libraries::Http::sceHttpGetResponseContentLength(
@@ -241,7 +241,7 @@ s32 PS4_SYSV_ABI sceHttp2ReadData(s32 req_id, void* data, u64 size) {
 }
 
 s32 PS4_SYSV_ABI sceHttp2ReadDataAsync(s32 req_id, void* data, u64 size, void* arg4, void* arg5) {
-    if (!Show23::LocalActive()) {
+    if (!LocalService::LocalActive()) {
         LOG_ERROR(Lib_Http2, "(STUBBED) called");
         return ORBIS_OK;
     }
@@ -272,7 +272,7 @@ s32 PS4_SYSV_ABI sceHttp2SendRequest(s32 req_id, const void* data, u64 size) {
 
 s32 PS4_SYSV_ABI sceHttp2SendRequestAsync(s32 req_id, const void* post_data, u64 size, void* arg4,
                                           void* arg5) {
-    if (!Show23::LocalActive()) {
+    if (!LocalService::LocalActive()) {
         LOG_ERROR(Lib_Http2, "(STUBBED) called");
         return ORBIS_OK;
     }
@@ -416,7 +416,7 @@ s32 PS4_SYSV_ABI sceHttp2Term() {
 }
 
 s32 PS4_SYSV_ABI sceHttp2WaitAsync(s32 req_id, LocalHttp2Event* event, s32* count, u32 timeout) {
-    if (!Show23::LocalActive()) {
+    if (!LocalService::LocalActive()) {
         LOG_ERROR(Lib_Http2, "(STUBBED) called");
         return ORBIS_OK;
     }
@@ -494,4 +494,4 @@ void RegisterLib(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("MOp-AUhdfi8", "libSceHttp2", 1, "libSceHttp2", sceHttp2WaitAsync);
 };
 
-} // namespace Libraries::Http2
+} // namespace Libraries::Http2

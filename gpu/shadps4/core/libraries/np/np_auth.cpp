@@ -4,7 +4,7 @@
 #include <mutex>
 #include "common/logging/log.h"
 #include "core/emulator_settings.h"
-#include "core/show23.h"
+#include "core/local_service.h"
 #include "core/libraries/error_codes.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/np/np_auth.h"
@@ -14,9 +14,9 @@
 namespace Libraries::Np::NpAuth {
 
 static bool g_shadnet_enabled = false;
-// Show 23 local service: the verified local session counts as a signed-in account.
+// local service: the verified local session counts as a signed-in account.
 static bool HasAccountService() {
-    return g_shadnet_enabled || Show23::LocalActive();
+    return g_shadnet_enabled || LocalService::LocalActive();
 }
 static s32 g_active_auth_requests = 0;
 static std::mutex g_auth_request_mutex;
@@ -114,15 +114,15 @@ s32 GetAuthorizationCode(s32 req_id, const OrbisNpAuthGetAuthorizationCodeParame
     }
 
     request.state = NpAuthRequestState::Complete;
-    if (Show23::LocalActive()) {
-        // Show 23 local service: a fixed code for the local server; nothing outside is asked.
+    if (LocalService::LocalActive()) {
+        // local service: a fixed code for the local server; nothing outside is asked.
         std::memset(auth_code, 0, sizeof(OrbisNpAuthorizationCode));
-        std::strncpy(auth_code->code, Show23::LocalAuthCode, sizeof(auth_code->code) - 1);
+        std::strncpy(auth_code->code, LocalService::LocalAuthCode, sizeof(auth_code->code) - 1);
         if (issuer_id != nullptr) {
-            *issuer_id = Show23::LocalIssuerId;
+            *issuer_id = LocalService::LocalIssuerId;
         }
         request.result = ORBIS_OK;
-        LOG_INFO(Lib_NpAuth, "Show 23 local sign-in code issued, req_id = {:#x}", req_id);
+        LOG_INFO(Lib_NpAuth, "Local service sign-in code issued, req_id = {:#x}", req_id);
         return ORBIS_OK;
     }
     if (!g_shadnet_enabled) {
@@ -401,4 +401,4 @@ void RegisterLib(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("uaB-LoJqHis", "libSceNpAuthCompat", 1, "libSceNpAuth", sceNpAuthGetIdToken);
 };
 
-} // namespace Libraries::Np::NpAuth
+} // namespace Libraries::Np::NpAuth

@@ -47,14 +47,16 @@ int bbgpu_mouse_sample(float *dx, float *dy, uint32_t *buttons, int *wheel);
 /* In-game trophy notice (the overlay draws it for a few seconds, one at a time): grade 1 platinum,
  * 2 gold, 3 silver, 4 bronze; png is the trophy's icon (a PNG file) or empty. */
 void bbgpu_trophy_notify(int grade, const char *game, const char *name, const void *png, uint64_t png_size);
-/* show23-online-spike: MLB The Show 23 (CUSA35521 1.00) local service (gpu/bbnet/show23_local.cpp).
- * request: --show23-local-ca was given (0 ok). verify: title, eboot.bin and preparation record,
- * exits on mismatch. install_trust: the local CA into the main image's trust record. */
-int show23_local_request(const char *ca_path);
-int show23_local_requested(void);
-void show23_local_login_seen(void);
-void show23_local_verify(const char *app0, const char *boot_file, const char *serial, const char *app_ver);
-void show23_local_install_trust(unsigned char *image, uint64_t bytes_from_record);
+/* Local service for supported MLB The Show builds (gpu/bbnet/local_service.cpp).
+ * request: --local-service-ca (title NULL) or --show23-local-ca (title "CUSA35521") was given
+ * (0 ok). verify: title, eboot.bin and preparation record, exits on mismatch. trust_record: the
+ * verified build's trust record offset. install_trust: the local CA into that record. */
+int local_service_request(const char *ca_path, const char *title);
+uint64_t local_service_trust_record(void);
+int local_service_requested(void);
+void local_service_login_seen(void);
+void local_service_verify(const char *app0, const char *boot_file, const char *serial, const char *app_ver);
+void local_service_install_trust(unsigned char *image, uint64_t bytes_from_record);
 /* Number of symbols registered by the vendored libraries (diagnostics). */
 unsigned bbgpu_symbol_count(void);
 #ifdef __cplusplus

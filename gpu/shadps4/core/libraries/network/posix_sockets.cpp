@@ -10,7 +10,7 @@
 #ifndef _WIN32
 #include <sys/stat.h>
 #endif
-#include "core/show23.h"
+#include "core/local_service.h"
 #include "net_error.h"
 #include "sockets.h"
 
@@ -155,27 +155,27 @@ static void convertPosixSockaddrToOrbis(sockaddr* src, OrbisNetSockaddr* dst) {
     memcpy(&dst_in->sin_addr, &src_in->sin_addr, 4);
 }
 
-// show23-online-spike: in the Show 23 local service every socket stays on IPv4 loopback
+// in the local service every socket stays on IPv4 loopback
 // (ported from the emulator fork's host_net.cpp, commits 523d2739 and 9c46fff3).
-static bool Show23Loopback(const sockaddr* addr) {
+static bool LocalLoopback(const sockaddr* addr) {
     return addr != nullptr && addr->sa_family == AF_INET &&
            (ntohl(reinterpret_cast<const sockaddr_in*>(addr)->sin_addr.s_addr) >> 24) == 127;
 }
 
-static bool Show23LoopbackPeer(net_socket s) {
+static bool LocalLoopbackPeer(net_socket s) {
     sockaddr_storage peer{};
     socklen_t len = sizeof(peer);
     return getpeername(s, reinterpret_cast<sockaddr*>(&peer), &len) == 0 &&
-           Show23Loopback(reinterpret_cast<const sockaddr*>(&peer));
+           LocalLoopback(reinterpret_cast<const sockaddr*>(&peer));
 }
 
-static int Show23Unreachable() {
+static int LocalUnreachable() {
     *Libraries::Kernel::__Error() = ORBIS_NET_ENETUNREACH;
     return -1;
 }
 
 // Winsock can bind an unconnected datagram socket to the wildcard address implicitly.
-static bool Show23LocalDatagramEndpoint(net_socket s) {
+static bool LocalServiceDatagramEndpoint(net_socket s) {
     int type{};
     socklen_t opt_len = sizeof(type);
     if (getsockopt(s, SOL_SOCKET, SO_TYPE, reinterpret_cast<char*>(&type), &opt_len) != 0) {
@@ -188,7 +188,7 @@ static bool Show23LocalDatagramEndpoint(net_socket s) {
     socklen_t len = sizeof(endpoint);
     const auto* raw = reinterpret_cast<const sockaddr*>(&endpoint);
     if (getsockname(s, reinterpret_cast<sockaddr*>(&endpoint), &len) == 0 && endpoint.sin_port) {
-        return Show23Loopback(raw);
+        return LocalLoopback(raw);
     }
     endpoint = {};
     endpoint.sin_family = AF_INET;
@@ -198,7 +198,7 @@ static bool Show23LocalDatagramEndpoint(net_socket s) {
     }
     len = sizeof(endpoint);
     return getsockname(s, reinterpret_cast<sockaddr*>(&endpoint), &len) == 0 &&
-           Show23Loopback(raw);
+           LocalLoopback(raw);
 }
 
 bool PosixSocket::IsValid() const {
@@ -223,10 +223,10 @@ int PosixSocket::Bind(const OrbisNetSockaddr* addr, u32 addrlen) {
     std::scoped_lock lock{m_mutex};
     sockaddr addr2;
     convertOrbisNetSockaddrToPosix(addr, &addr2);
-    if (Show23::LocalRequested() && !Show23Loopback(&addr2)) {
+    if (LocalService::LocalRequested() && !LocalLoopback(&addr2)) {
         auto* in = reinterpret_cast<sockaddr_in*>(&addr2);
         if (addr2.sa_family != AF_INET || in->sin_addr.s_addr != htonl(INADDR_ANY)) {
-            return Show23Unreachable();
+            return LocalUnreachable();
         }
         in->sin_addr.s_addr = htonl(INADDR_LOOPBACK); // wildcard binds become loopback binds
     }
@@ -235,12 +235,12 @@ int PosixSocket::Bind(const OrbisNetSockaddr* addr, u32 addrlen) {
 
 int PosixSocket::Listen(int backlog) {
     std::scoped_lock lock{m_mutex};
-    if (Show23::LocalRequested()) {
+    if (LocalService::LocalRequested()) {
         sockaddr_storage bound{};
         socklen_t len = sizeof(bound);
         if (getsockname(sock, reinterpret_cast<sockaddr*>(&bound), &len) != 0 ||
-            !Show23Loopback(reinterpret_cast<const sockaddr*>(&bound))) {
-            return Show23Unreachable();
+            !LocalLoopback(reinterpret_cast<const sockaddr*>(&bound))) {
+            return LocalUnreachable();
         }
     }
     return ConvertReturnErrorCode(::listen(sock, backlog));
@@ -283,15 +283,15 @@ static int socket_is_ready(int sock, bool is_read = true) {
 
 int PosixSocket::SendMessage(const OrbisNetMsghdr* msg, int flags) {
     std::scoped_lock lock{m_mutex};
-    if (Show23::LocalRequested()) {
+    if (LocalService::LocalRequested()) {
         sockaddr to{};
         if (msg != nullptr && msg->msg_name != nullptr) {
             convertOrbisNetSockaddrToPosix(static_cast<const OrbisNetSockaddr*>(msg->msg_name), &to);
         }
-        if (!(msg != nullptr && msg->msg_name != nullptr ? Show23Loopback(&to)
-                                                         : Show23LoopbackPeer(sock)) ||
-            !Show23LocalDatagramEndpoint(sock)) {
-            return Show23Unreachable();
+        if (!(msg != nullptr && msg->msg_name != nullptr ? LocalLoopback(&to)
+                                                         : LocalLoopbackPeer(sock)) ||
+            !LocalServiceDatagramEndpoint(sock)) {
+            return LocalUnreachable();
         }
     }
 
@@ -371,12 +371,12 @@ int PosixSocket::SendPacket(const void* msg, u32 len, int flags, const OrbisNetS
     }
 #endif
     const auto posix_flags = convertOrbisFlagsToPosix(socket_type, flags);
-    if (Show23::LocalRequested()) {
+    if (LocalService::LocalRequested()) {
         sockaddr dest{};
         convertOrbisNetSockaddrToPosix(to, &dest);
-        if (!(to != nullptr ? Show23Loopback(&dest) : Show23LoopbackPeer(sock)) ||
-            !Show23LocalDatagramEndpoint(sock)) {
-            return Show23Unreachable();
+        if (!(to != nullptr ? LocalLoopback(&dest) : LocalLoopbackPeer(sock)) ||
+            !LocalServiceDatagramEndpoint(sock)) {
+            return LocalUnreachable();
         }
     }
     if (to == nullptr) {
@@ -472,8 +472,8 @@ int PosixSocket::ReceivePacket(void* buf, u32 len, int flags, OrbisNetSockaddr* 
     }
 #endif
     const auto posix_flags = convertOrbisFlagsToPosix(socket_type, flags);
-    if (Show23::LocalRequested() && !Show23LocalDatagramEndpoint(sock)) {
-        return Show23Unreachable();
+    if (LocalService::LocalRequested() && !LocalServiceDatagramEndpoint(sock)) {
+        return LocalUnreachable();
     }
     if (from == nullptr) {
         res = recv(sock, (char*)buf, len, posix_flags);
@@ -499,13 +499,13 @@ SocketPtr PosixSocket::Accept(OrbisNetSockaddr* addr, u32* addrlen) {
 #else
     if (new_socket >= 0) {
 #endif
-        if (Show23::LocalRequested() && !Show23LoopbackPeer(new_socket)) {
+        if (LocalService::LocalRequested() && !LocalLoopbackPeer(new_socket)) {
 #ifdef _WIN32
             closesocket(new_socket);
 #else
             ::close(new_socket);
 #endif
-            Show23Unreachable();
+            LocalUnreachable();
             return nullptr;
         }
         if (addr && addrlen) {
@@ -522,9 +522,9 @@ int PosixSocket::Connect(const OrbisNetSockaddr* addr, u32 namelen) {
     std::scoped_lock lock{m_mutex};
     sockaddr addr2;
     convertOrbisNetSockaddrToPosix(addr, &addr2);
-    if (Show23::LocalRequested() && !Show23Loopback(&addr2)) {
-        LOG_INFO(Lib_Net, "Show 23 local: connect outside loopback refused");
-        return Show23Unreachable();
+    if (LocalService::LocalRequested() && !LocalLoopback(&addr2)) {
+        LOG_INFO(Lib_Net, "Local service: connect outside loopback refused");
+        return LocalUnreachable();
     }
     int result = ::connect(sock, &addr2, sizeof(sockaddr_in));
 #ifdef _WIN32
@@ -806,4 +806,4 @@ int PosixSocket::fstat(Libraries::Kernel::OrbisKernelStat* sb) {
 #endif
 }
 
-} // namespace Libraries::Net
+} // namespace Libraries::Net

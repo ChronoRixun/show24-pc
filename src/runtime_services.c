@@ -67,7 +67,7 @@ static ABI int32_t user_event(int32_t *event) {
     pthread_mutex_unlock(&lock);
     if (!pending) return USER_NO_EVENT;
     event[0]=0; event[1]=USER_ID; /* LOGIN */
-    if (show23_local_requested()) show23_local_login_seen(); /* show23-online-spike */
+    if (local_service_requested()) local_service_login_seen(); /* local service */
     return 0;
 }
 
@@ -240,7 +240,7 @@ static int32_t dialog_term(int i) {
     static ABI int32_t tag##_status(void) { return dialog_status(i); } \
     static ABI int32_t tag##_term(void) { return dialog_term(i); }
 DIALOG(msg,1) DIALOG(profile,3) DIALOG(commerce,4)
-/* show23-online-spike: Show 23 imports these four; without them the Diamond Dynasty shop
+/* Show 23 imports these four; without them the Diamond Dynasty shop
  * stopped at sceNpCommerceHidePsStoreIcon. The store dialog finishes as cancelled by the user
  * (nothing is bought; OrbisNpCommerceDialogResult: result, authorized, user data). */
 static ABI int32_t commerce_result(void *result) {
@@ -675,8 +675,8 @@ static int online_symbol(const char *symbol) {
 uintptr_t runtime_services_resolve(const char *name) {
     static int online=-1;
     if (online<0) { const char *v=getenv("BB_ONLINE"); online=v && v[0]=='1'; }
-    /* show23-online-spike: the Show 23 local service uses the same network and PSN libraries. */
-    if (online || show23_local_requested()) {
+    /* the local service uses the same network and PSN libraries. */
+    if (online || local_service_requested()) {
         const char *symbol=runtime_symbol(name);
         if (symbol && online_symbol(symbol)) {
             uintptr_t address=bbgpu_resolve(name);

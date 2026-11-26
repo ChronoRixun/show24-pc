@@ -6,7 +6,7 @@
 #include <cstdlib>
 #include <string>
 #include "common/types.h"
-#include "core/show23.h"
+#include "core/local_service.h"
 
 u32 BbDisplayRefreshHz(); // bbgpu.cpp: primary display refresh rate, 60 when unknown
 
@@ -78,13 +78,13 @@ public:
         const char* v = std::getenv(name);
         return v && v[0] ? v : fallback;
     }
-    // show23-online-spike: the Show 23 local service needs the network libraries (loopback only).
-    bool IsConnectedToNetwork() { static const auto value = Flag("BB_ONLINE", false); return value || Show23::LocalRequested(); }
+    // the local service needs the network libraries (loopback only).
+    bool IsConnectedToNetwork() { static const auto value = Flag("BB_ONLINE", false); return value || LocalService::LocalRequested(); }
     bool IsShadNetEnabled() { return IsConnectedToNetwork() && !shadnet_session_disabled.load(); }
     void SetShadNetSessionDisabled(bool v) { shadnet_session_disabled.store(v); }
     std::string GetShadNetServer() { return Text("BB_SHADNET_SERVER", "127.0.0.1:31313"); }
     std::string GetShadNetWebApiServer() { return Text("BB_SHADNET_WEBAPI", "http://127.0.0.1:31315"); }
-    bool IsUPnPEnabled() { static const auto value = Flag("BB_UPNP", true); return value && !Show23::LocalRequested(); }
+    bool IsUPnPEnabled() { static const auto value = Flag("BB_UPNP", true); return value && !LocalService::LocalRequested(); }
 
 private:
     std::atomic<bool> shadnet_session_disabled{false};

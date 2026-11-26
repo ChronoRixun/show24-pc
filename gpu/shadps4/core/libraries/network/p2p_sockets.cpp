@@ -22,7 +22,7 @@
 #include "common/assert.h"
 #include "common/logging/log.h"
 #include "common/singleton.h"
-#include "core/show23.h"
+#include "core/local_service.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/network/net_util.h"
 #include "net.h"
@@ -193,8 +193,8 @@ public:
 
         sockaddr_in bind_addr{};
         bind_addr.sin_family = AF_INET;
-        // show23-online-spike: the Show 23 local service keeps the P2P transport on loopback.
-        bind_addr.sin_addr.s_addr = htonl(Show23::LocalRequested() ? INADDR_LOOPBACK : INADDR_ANY);
+        // the local service keeps the P2P transport on loopback.
+        bind_addr.sin_addr.s_addr = htonl(LocalService::LocalRequested() ? INADDR_LOOPBACK : INADDR_ANY);
         bind_addr.sin_port = htons(requested_port);
 
         if (::bind(host_socket, reinterpret_cast<sockaddr*>(&bind_addr), sizeof(bind_addr)) < 0) {
@@ -310,8 +310,8 @@ public:
         dest.sin_family = AF_INET;
         dest.sin_addr.s_addr = dest_addr_nbo;
         dest.sin_port = dest_port_nbo;
-        if (Show23::LocalRequested() && (ntohl(dest_addr_nbo) >> 24) != 127) {
-            return -1; // show23-online-spike: no P2P datagrams leave loopback
+        if (LocalService::LocalRequested() && (ntohl(dest_addr_nbo) >> 24) != 127) {
+            return -1; // no P2P datagrams leave loopback
         }
 
         const auto rc = ::sendto(host_socket, reinterpret_cast<const char*>(framed.data()),

@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// MLB The Show 23 (CUSA35521, version 01.00) local service on this runtime, ported from the
-// show23-pc emulator fork (commits bf0a73ef, 523d2739, 6df702d5, 59ec9c34, 9c46fff3).
+// Local service: a supported game's online services point at a server on this machine.
+// The Show 23 part was ported from the show23-pc emulator fork (commits bf0a73ef, 523d2739,
+// 6df702d5, 59ec9c34, 9c46fff3); the title table below adds MLB The Show 24.
 //
-// Off unless the loader is given --show23-local-ca <ca.pem>. Then the title metadata, the
-// main executable (size and SHA-256) and the preparation record of the boot image must match
-// version 01.00, or the boot stops. The game's own trust record is replaced in memory with the
-// local public CA, service names resolve to loopback, sockets are confined to loopback, and
-// the NP layer reports a fixed local account. Nothing is written to disk.
+// Off unless the loader is given --local-service-ca <ca.pem> (or --show23-local-ca, which also
+// requires Show 23). Then the title metadata, the main executable (size and SHA-256) and the
+// preparation record of the boot image must match a build in the table, or the boot stops. The
+// game's own trust record is replaced in memory with the local public CA, the build's service
+// names resolve to its loopback address, sockets are confined to loopback, and the NP layer
+// reports a fixed local account. Nothing is written to disk.
+//
+// Each title has its own loopback address, so one machine can run a server per title on the
+// game's own ports (the games read port 10000 from FRONTEND/SERVERS.XML).
 
-#include "core/show23.h"
+#include "core/local_service.h"
 
 #include <algorithm>
 #include <array>
@@ -19,6 +24,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -41,34 +47,61 @@
 #include "core/libraries/system/userservice.h"
 
 namespace {
-constexpr const char* Title = "CUSA35521";
-constexpr const char* Version = "01.00";
-constexpr u64 MainSize = 38785273;
-constexpr std::array<u8, 32> MainSha256 = {
-    0x78, 0x85, 0x8c, 0x91, 0xee, 0x74, 0xe6, 0x90, 0x56, 0xc8, 0x00, 0x0c, 0xb5, 0x4d, 0x34, 0x51,
-    0xb2, 0xd7, 0x38, 0xb9, 0xb9, 0xd3, 0xd8, 0x9c, 0x00, 0x6b, 0x70, 0x4b, 0xe3, 0xec, 0x3a, 0xa1,
+// An instruction in the main image that faults on a known unresolved script operand (a read
+// through a near-null pointer); the guard yields zero in the named register and continues.
+struct GuardSite {
+    u64 offset;
+    u8 modrm; // 8b /r: 0x07 eax <- [rdi], 0x09 ecx <- [rcx], 0x1f ebx <- [rdi]
 };
-constexpr const char* MainSha256Hex =
-    "78858c91ee74e69056c8000cb54d3451b2d738b9b9d3d89c006b704be3ec3aa1";
-// The game's embedded trust record (a PEM block) at this main-image offset; the main eboot sits
-// at image offset 0 in a linked boot image (scripts/link_modules.py).
-constexpr u64 TrustRecordOffset = 0x1f38703;
+
+struct Build {
+    const char* title;
+    const char* version;
+    const char* label;
+    u64 main_size;
+    const char* main_sha256; // hex
+    // The game's embedded trust record (a PEM block of CA certificates) at this main-image
+    // offset; the main eboot sits at image offset 0 in a linked boot image (link_modules.py).
+    u64 trust_record;
+    std::array<const char*, 2> hosts; // auth host, session host (FRONTEND/SERVERS.XML)
+    const char* address;              // this title's loopback address
+    u16 game_port;
+    u16 web_port;
+    std::span<const GuardSite> guards;
+};
+
+constexpr GuardSite Show23Guards[] = {{0xa3d1fb, 0x07}, {0xa3d219, 0x09}, {0xa3d23b, 0x1f}};
+
+constexpr Build Builds[] = {
+    {"CUSA35521", "01.00", "MLB The Show 23", 38785273,
+     "78858c91ee74e69056c8000cb54d3451b2d738b9b9d3d89c006b704be3ec3aa1", 0x1f38703,
+     {"production.mlb.mlbtheshow.net", "production.mlb23.mlbtheshow.net"}, "127.0.0.1", 10000,
+     10080, Show23Guards},
+    {"CUSA43942", "01.00", "MLB The Show 24", 45843193,
+     "7f3bc0f8368e86a6bc2625639df60119f7e5442bd3859630693a362f3ea067d4", 0x20fa6d5,
+     {"production.mlb.mlbtheshow.net", "production.mlb24.mlbtheshow.net"}, "127.0.0.24", 10000,
+     10080, {}},
+};
+
 constexpr std::string_view Marker = "-----BEGIN CERTIFICATE-----";
 
 std::filesystem::path local_ca;
+const char* required_title{}; // --show23-local-ca: CUSA35521 only
 std::atomic<bool> requested{};
-std::atomic<bool> verified{};
+std::atomic<const Build*> selected{};
 std::atomic<uintptr_t> local_main{};
 
 [[noreturn]] void Refuse(const char* reason) {
-    std::fprintf(stderr, "MLB The Show 23: %s\n", reason);
-    std::printf("MLB The Show 23: %s\n", reason);
+    const Build* build = selected.load();
+    const char* label = build ? build->label : "Local service";
+    std::fprintf(stderr, "%s: %s\n", label, reason);
+    std::printf("%s: %s\n", label, reason);
     std::fflush(stderr);
     std::fflush(stdout);
     std::quick_exit(EXIT_FAILURE);
 }
 
-bool HashFile(const std::filesystem::path& path, u64 expected_size, std::array<u8, 32>& out) {
+bool HashFile(const std::filesystem::path& path, u64 expected_size, std::string& hex) {
     std::ifstream file(path, std::ios::binary);
     if (!file) {
         return false;
@@ -93,27 +126,41 @@ bool HashFile(const std::filesystem::path& path, u64 expected_size, std::array<u
             }
         }
     }
+    std::array<u8, 32> digest{};
     unsigned length = 0;
-    return total == expected_size && EVP_DigestFinal_ex(ctx.get(), out.data(), &length) == 1 &&
-           length == out.size();
+    if (total != expected_size || EVP_DigestFinal_ex(ctx.get(), digest.data(), &length) != 1 ||
+        length != digest.size()) {
+        return false;
+    }
+    constexpr char digits[] = "0123456789abcdef";
+    hex.clear();
+    for (const u8 byte : digest) {
+        hex += digits[byte >> 4];
+        hex += digits[byte & 15];
+    }
+    return true;
 }
 
 #ifdef _WIN32
-// The known unresolved script operand in the online scripts of 1.00: a read through a small
-// (near-null) pointer at three instructions. The guard checks the faulting offset in the main
-// image and the exact instruction bytes, yields zero and continues (as in the emulator fork).
+// The guard checks the faulting offset in the main image and the exact instruction bytes,
+// yields zero and continues (as in the emulator fork).
 LONG WINAPI ScriptOperandGuard(EXCEPTION_POINTERS* info) {
     const auto* record = info->ExceptionRecord;
     const uintptr_t base = local_main.load();
-    if (!base || record->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || !info->ContextRecord ||
-        record->NumberParameters < 2 || record->ExceptionInformation[0] != 0 ||
-        record->ExceptionInformation[1] >= 0x100000) {
+    const Build* build = selected.load();
+    if (!base || !build || record->ExceptionCode != EXCEPTION_ACCESS_VIOLATION ||
+        !info->ContextRecord || record->NumberParameters < 2 ||
+        record->ExceptionInformation[0] != 0 || record->ExceptionInformation[1] >= 0x100000) {
         return EXCEPTION_CONTINUE_SEARCH;
     }
     auto& ctx = *info->ContextRecord;
     const u64 offset = ctx.Rip - base;
-    const u8 operand = offset == 0xa3d1fb ? 0x07 : offset == 0xa3d219 ? 0x09
-                     : offset == 0xa3d23b ? 0x1f : 0;
+    u8 operand = 0;
+    for (const auto& site : build->guards) {
+        if (site.offset == offset) {
+            operand = site.modrm;
+        }
+    }
     u8 instruction[2]{};
     SIZE_T got{};
     if (!operand ||
@@ -132,7 +179,7 @@ LONG WINAPI ScriptOperandGuard(EXCEPTION_POINTERS* info) {
     ctx.Rip += sizeof(instruction);
     static std::atomic<unsigned> reported{};
     if (reported.fetch_add(1) < 8) {
-        std::printf("Show 23 local: script operand guard at +0x%llx\n",
+        std::printf("Local service: script operand guard at +0x%llx\n",
                     static_cast<unsigned long long>(offset));
     }
     return EXCEPTION_CONTINUE_EXECUTION;
@@ -140,12 +187,20 @@ LONG WINAPI ScriptOperandGuard(EXCEPTION_POINTERS* info) {
 #endif
 } // namespace
 
-namespace Show23 {
+namespace LocalService {
 bool LocalRequested() {
     return requested.load();
 }
 bool LocalActive() {
     return local_main.load() != 0;
+}
+const char* LocalAddress() {
+    const Build* build = selected.load();
+    return build ? build->address : "127.0.0.1";
+}
+u16 WebPort() {
+    const Build* build = selected.load();
+    return build ? build->web_port : 10080;
 }
 
 bool ResolveLoopback(std::string_view host, u32& address) {
@@ -159,9 +214,17 @@ bool ResolveLoopback(std::string_view host, u32& address) {
     std::ranges::transform(name, name.begin(), [](char c) {
         return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c;
     });
-    if (name == "localhost" || name == "production.mlb.mlbtheshow.net" ||
-        name == "production.mlb23.mlbtheshow.net") {
+    const Build* build = selected.load();
+    if (name == "localhost") {
         address = htonl(INADDR_LOOPBACK);
+        return true;
+    }
+    if (build && (name == build->hosts[0] || name == build->hosts[1])) {
+        in_addr ip{};
+        if (inet_pton(AF_INET, build->address, &ip) != 1) {
+            return false;
+        }
+        address = ip.s_addr;
         return true;
     }
     in_addr ip{};
@@ -171,9 +234,10 @@ bool ResolveLoopback(std::string_view host, u32& address) {
     }
     return false;
 }
-} // namespace Show23
+} // namespace LocalService
 
-extern "C" int show23_local_request(const char* ca_path) {
+// title: nullptr for any build in the table, or the one title a legacy option requires.
+extern "C" int local_service_request(const char* ca_path, const char* title) {
     std::error_code ec;
     if (!ca_path || !*ca_path || !std::filesystem::is_regular_file(ca_path, ec)) {
         return -1;
@@ -182,6 +246,7 @@ extern "C" int show23_local_request(const char* ca_path) {
     if (ec) {
         return -1;
     }
+    required_title = title;
     requested = true;
     // No shadNet account session in local mode: no outside server is contacted.
     EmulatorSettings.SetShadNetSessionDisabled(true);
@@ -189,32 +254,51 @@ extern "C" int show23_local_request(const char* ca_path) {
 }
 
 namespace Libraries::Np::NpManager {
-void Show23LocalLoginSeen();
+void LocalServiceLoginSeen();
 }
-// show23-online-spike: runtime_services.c user_event returned the LOGIN event to the game.
-extern "C" void show23_local_login_seen(void) {
-    Libraries::Np::NpManager::Show23LocalLoginSeen();
+// runtime_services.c user_event returned the LOGIN event to the game.
+extern "C" void local_service_login_seen(void) {
+    Libraries::Np::NpManager::LocalServiceLoginSeen();
 }
 
-extern "C" int show23_local_requested(void) {
+extern "C" int local_service_requested(void) {
     return requested.load() ? 1 : 0;
+}
+
+// The verified build's trust record offset in the main image (0 before verification).
+extern "C" uint64_t local_service_trust_record(void) {
+    const Build* build = selected.load();
+    return build ? build->trust_record : 0;
 }
 
 // Before any library or image is loaded: title metadata, the main executable and the boot
 // image's preparation record (written by scripts/prepare.py next to the boot file).
-extern "C" void show23_local_verify(const char* app0, const char* boot_file, const char* serial,
-                                    const char* app_ver) {
+extern "C" void local_service_verify(const char* app0, const char* boot_file, const char* serial,
+                                     const char* app_ver) {
     if (!requested) {
         return;
     }
-    if (!app0 || !boot_file || !serial || !app_ver || std::strcmp(serial, Title) != 0 ||
-        std::strcmp(app_ver, Version) != 0) {
-        Refuse("local mode needs --app0 with CUSA35521 version 01.00");
+    if (!app0 || !boot_file || !serial || !app_ver) {
+        Refuse("local mode needs --app0 with a supported game");
     }
+    const Build* build = nullptr;
+    for (const auto& candidate : Builds) {
+        if (std::strcmp(serial, candidate.title) == 0 &&
+            std::strcmp(app_ver, candidate.version) == 0 &&
+            (!required_title || std::strcmp(serial, required_title) == 0)) {
+            build = &candidate;
+        }
+    }
+    if (!build) {
+        std::fprintf(stderr, "Local service: %s %s is not a supported build\n", serial, app_ver);
+        Refuse(required_title ? "local mode needs --app0 with CUSA35521 version 01.00"
+                              : "this title or version has no local service");
+    }
+    selected = build;
     const std::filesystem::path game{app0};
-    std::array<u8, 32> digest{};
-    if (!HashFile(game / "eboot.bin", MainSize, digest) || digest != MainSha256) {
-        Refuse("unsupported main executable; the version 1.00 eboot.bin is required");
+    std::string digest;
+    if (!HashFile(game / "eboot.bin", build->main_size, digest) || digest != build->main_sha256) {
+        Refuse("unsupported main executable for this version");
     }
     const auto analysis_path = std::filesystem::path{boot_file}.parent_path() / "analysis.json";
     std::ifstream analysis_file(analysis_path);
@@ -223,23 +307,24 @@ extern "C" void show23_local_verify(const char* app0, const char* boot_file, con
     }
     const auto analysis = nlohmann::json::parse(analysis_file, nullptr, false);
     if (analysis.is_discarded() || !analysis.is_object() ||
-        analysis.value("source_sha256", std::string{}) != MainSha256Hex ||
-        analysis.value("source_bytes", u64{0}) != MainSize) {
-        Refuse("the boot image was not prepared from the version 1.00 eboot.bin");
+        analysis.value("source_sha256", std::string{}) != build->main_sha256 ||
+        analysis.value("source_bytes", u64{0}) != build->main_size) {
+        Refuse("the boot image was not prepared from this eboot.bin");
     }
-    verified = true;
-    std::printf("Show 23 local: CUSA35521 01.00 executable verified (size and SHA-256)\n");
+    std::printf("Local service: %s %s executable verified (size and SHA-256)\n", build->title,
+                build->version);
 }
 
 // After the image is read and relocated, before its pages are protected. bytes_from_record is
 // what the segment holding the record maps from the record onward (0 when none does).
-extern "C" void show23_local_install_trust(unsigned char* image, uint64_t bytes_from_record) {
+extern "C" void local_service_install_trust(unsigned char* image, uint64_t bytes_from_record) {
     if (!requested) {
         return;
     }
 #ifdef _WIN32
     constexpr size_t max_record = 64 * 1024;
-    if (!verified || !image || !bytes_from_record) {
+    const Build* build = selected.load();
+    if (!build || !image || !bytes_from_record) {
         Refuse("no verified local trust record is available");
     }
     std::ifstream input(local_ca, std::ios::binary | std::ios::ate);
@@ -265,7 +350,7 @@ extern "C" void show23_local_install_trust(unsigned char* image, uint64_t bytes_
             Refuse("unexpected data after the public CA");
         }
     }
-    auto* target = image + TrustRecordOffset;
+    auto* target = image + build->trust_record;
     const size_t limit = static_cast<size_t>(std::min<u64>(bytes_from_record, max_record));
     std::string original;
     while (original.size() < limit) {
@@ -292,24 +377,24 @@ extern "C" void show23_local_install_trust(unsigned char* image, uint64_t bytes_
         Refuse("could not install the local CA into the verified main image");
     }
     local_main = reinterpret_cast<uintptr_t>(image);
-    AddVectoredExceptionHandler(1, ScriptOperandGuard);
+    if (!build->guards.empty()) {
+        AddVectoredExceptionHandler(1, ScriptOperandGuard);
+    }
     // The loader's code patches (red zone, CPU features) run before this; if one moved a
     // guarded instruction into a thunk, the guard cannot recognise it there.
-    for (const auto& [offset, operand] : {std::pair<u64, u8>{0xa3d1fb, 0x07},
-                                          std::pair<u64, u8>{0xa3d219, 0x09},
-                                          std::pair<u64, u8>{0xa3d23b, 0x1f}}) {
-        if (image[offset] != 0x8b || image[offset + 1] != operand) {
-            std::printf("Show 23 local: warning: guarded instruction at +0x%llx was rewritten by a "
-                        "loader patch; the script operand guard will not see it\n",
-                        static_cast<unsigned long long>(offset));
+    for (const auto& site : build->guards) {
+        if (image[site.offset] != 0x8b || image[site.offset + 1] != site.modrm) {
+            std::printf("Local service: warning: guarded instruction at +0x%llx was rewritten by "
+                        "a loader patch; the script operand guard will not see it\n",
+                        static_cast<unsigned long long>(site.offset));
         }
     }
     // The runtime's user service never raises a login event. np_manager tells every state
     // callback, whenever it is registered, that the local user is signed in (run 2: a single
     // event queued here was consumed before the game registered its callback).
-    std::printf("Show 23 local: local CA installed in the main image (record %zu bytes); "
-                "service hosts resolve to 127.0.0.1:%u/%u\n",
-                original.size(), Show23::LocalGamePort, Show23::LocalWebPort);
+    std::printf("Local service: local CA installed in the main image (record %zu bytes); "
+                "service hosts resolve to %s:%u/%u\n",
+                original.size(), build->address, build->game_port, build->web_port);
     std::fflush(stdout);
 #else
     (void)image;
