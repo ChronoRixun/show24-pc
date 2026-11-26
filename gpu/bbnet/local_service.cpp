@@ -54,6 +54,15 @@ struct GuardSite {
     u8 modrm; // 8b /r: 0x07 eax <- [rdi], 0x09 ecx <- [rcx], 0x1f ebx <- [rdi]
 };
 
+// A fix to one instruction of the verified main image, applied only in local mode. The original
+// bytes are checked first; a mismatch stops the boot.
+struct CodePatch {
+    u64 offset;
+    std::string_view original;
+    std::string_view replacement; // same length
+    const char* reason;
+};
+
 struct Build {
     const char* title;
     const char* version;
@@ -68,23 +77,36 @@ struct Build {
     u16 game_port;
     u16 web_port;
     std::span<const GuardSite> guards;
+    std::span<const CodePatch> patches;
 };
 
 constexpr GuardSite Show23Guards[] = {{0xa3d1fb, 0x07}, {0xa3d219, 0x09}, {0xa3d23b, 0x1f}};
+
+using namespace std::string_view_literals;
+// Show 24 01.00: the roster cache constructor (0x939f..0x93a05e) leaves its pending online-record
+// count at +0xb90 unset, and the Play vs CPU team view waits while it is nonzero (0x93a8f0), so a
+// stale value ends in "Challenge Failed" after 31 s. The final 8-byte zero store at +0xb88 becomes a
+// 16-byte store of xmm0, which the constructor zeroed just before (vxorps at 0x93a02b), covering
+// +0xb88..+0xb97. 01.21 tests its deferred-work queue there instead and needs nothing.
+constexpr CodePatch Show24v100Patches[] = {
+    {0x93a049, "\x48\xc7\x83\x88\x0b\x00\x00\x00\x00\x00\x00"sv,
+     "\xc5\xf8\x11\x83\x88\x0b\x00\x00\x0f\x1f\x00"sv,
+     "roster cache: clear the pending online-record count"},
+};
 
 constexpr Build Builds[] = {
     {"CUSA35521", "01.00", "MLB The Show 23", 38785273,
      "78858c91ee74e69056c8000cb54d3451b2d738b9b9d3d89c006b704be3ec3aa1", 0x1f38703,
      {"production.mlb.mlbtheshow.net", "production.mlb23.mlbtheshow.net"}, "127.0.0.1", 10000,
-     10080, Show23Guards},
+     10080, Show23Guards, {}},
     {"CUSA43942", "01.00", "MLB The Show 24", 45843193,
      "7f3bc0f8368e86a6bc2625639df60119f7e5442bd3859630693a362f3ea067d4", 0x20fa6d5,
      {"production.mlb.mlbtheshow.net", "production.mlb24.mlbtheshow.net"}, "127.0.0.24", 10000,
-     10080, {}},
+     10080, {}, Show24v100Patches},
     {"CUSA43942", "01.21", "MLB The Show 24", 46209529,
      "c5a832f65a4c4a2bc227a619538b00d7fd75ec13271e7b79b3e7274fb24f1000", 0x2139b75,
      {"production.mlb.mlbtheshow.net", "production.mlb24.mlbtheshow.net"}, "127.0.0.24", 10000,
-     10080, {}},
+     10080, {}, {}},
 };
 
 constexpr std::string_view Marker = "-----BEGIN CERTIFICATE-----";
@@ -379,6 +401,19 @@ extern "C" void local_service_install_trust(unsigned char* image, uint64_t bytes
     if (!WriteProcessMemory(GetCurrentProcess(), target, ca.data(), ca.size(), &written) ||
         written != ca.size()) {
         Refuse("could not install the local CA into the verified main image");
+    }
+    for (const auto& patch : build->patches) {
+        if (patch.original.size() != patch.replacement.size() ||
+            std::memcmp(image + patch.offset, patch.original.data(), patch.original.size()) != 0) {
+            Refuse("an instruction to fix does not match this build");
+        }
+        if (!WriteProcessMemory(GetCurrentProcess(), image + patch.offset, patch.replacement.data(),
+                                patch.replacement.size(), &written) ||
+            written != patch.replacement.size()) {
+            Refuse("could not apply a fix to the verified main image");
+        }
+        std::printf("Local service: fix at +0x%llx: %s\n",
+                    static_cast<unsigned long long>(patch.offset), patch.reason);
     }
     local_main = reinterpret_cast<uintptr_t>(image);
     if (!build->guards.empty()) {
