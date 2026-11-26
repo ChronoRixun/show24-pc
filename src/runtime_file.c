@@ -5,9 +5,12 @@
  * Paths containing ".." components are rejected rather than normalized. */
 #define _GNU_SOURCE
 #include "runtime.h"
+#include "show23_preview.h"
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -48,13 +51,26 @@ typedef struct {
 _Static_assert(sizeof(GuestStat)==120,"FreeBSD stat layout");
 
 typedef struct { char *names; size_t count, *offsets; unsigned char *types; } Listing;
-typedef struct { int used, host; Listing *dir; size_t position; char path[512]; } File;
+typedef struct {
+    int used, host;
+    Listing *dir;
+    size_t position;
+    char path[512];
+    _Atomic(unsigned char *) frontend;
+} File;
 typedef struct { char guest[64]; char host[512]; } Mount;
 static File files[MAX_FILES];
 static Mount mounts[MAX_MOUNTS];
 static size_t mount_count, opens, reads, writes, missing;
 static uint64_t bytes_read;
 static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
+static enum { PREVIEW_OFF, PREVIEW_BASE, PREVIEW_OTHER_VERSION } show23_preview;
+
+void runtime_file_set_show23_preview(const char *serial, const char *version) {
+    show23_preview = PREVIEW_OFF;
+    if (!strcmp(serial, "CUSA35521"))
+        show23_preview = !strcmp(version, "01.00") ? PREVIEW_BASE : PREVIEW_OTHER_VERSION;
+}
 
 int runtime_file_mount(const char *guest,const char *host) {
     pthread_mutex_lock(&lock);
@@ -248,6 +264,56 @@ static int game_path(const char *p) {
     return (!strncmp(p,"/app0",5) && (!p[5] || p[5]=='/')) ||
            (!strncmp(p,"/hostapp",8) && (!p[8] || p[8]=='/'));
 }
+
+/* Verify the actual descriptor selected by mount translation, then serve that
+ * same private snapshot to the guest. Other files keep the normal read path. */
+static unsigned char *load_show23_frontend(const char *guest, int host, const HostStat *info) {
+    if (show23_preview == PREVIEW_OFF || !game_path(guest)) return NULL;
+    const char *relative = guest;
+    if (*relative == '/') {
+        relative = strchr(relative + 1, '/');
+        if (!relative) return NULL;
+        while (*relative == '/') ++relative;
+    }
+    while (!strncmp(relative, "./", 2)) relative += 2;
+    const char asset[] = "PS4/UI/FRONTEND/FRONTEND.PS4";
+    char path[sizeof(asset)];
+    if (strlen(relative) != sizeof(path) - 1) return NULL;
+    memcpy(path, relative, sizeof(path));
+#ifdef _WIN32
+    for (char *p = path; *p; ++p) if (*p == '\\') *p = '/';
+#endif
+    if (strcasecmp(path, asset)) return NULL;
+
+    if (show23_preview == PREVIEW_OTHER_VERSION || host < 0 ||
+        !S_ISREG(info->st_mode) || info->st_size != SHOW23_FRONTEND_SIZE) {
+        puts("Show 23 preview: skipped FRONTEND.PS4 (expected CUSA35521 01.00 and 9260384 bytes)");
+        return NULL;
+    }
+
+    const size_t capacity = SHOW23_FRONTEND_SIZE + 1;
+    unsigned char *bytes = malloc(capacity);
+    if (bytes) {
+        size_t size = 0;
+        while (size < capacity) {
+            ssize_t n = pread(host, bytes + size, capacity - size, (int64_t)size);
+            if (n < 0 && errno == EINTR) continue;
+            if (n < 0) break;
+            if (n == 0) {
+                if (show23_preview_patch(bytes, size)) {
+                    puts("Show 23 preview: applied selected-reward lookup to CUSA35521 01.00 FRONTEND.PS4");
+                    return bytes;
+                }
+                break;
+            }
+            size += (size_t)n;
+        }
+        free(bytes);
+    }
+    puts("Show 23 preview: skipped FRONTEND.PS4 (could not verify CUSA35521 01.00 size and SHA-256)");
+    return NULL;
+}
+
 /* All operations return >=0 or -(host errno); wrappers adapt the convention. */
 static int64_t do_open(const char *guest,int flags,int mode) {
     if (game_path(guest) && (flags & (3|0x8|0x400|0x800))) return -EROFS;
@@ -290,16 +356,28 @@ static int64_t do_open(const char *guest,int flags,int mode) {
         if (e==ENOENT) { ++missing; printf("Runtime: open(%s) -> not found\n",guest); }
         return -e;
     }
-    struct stat s;
+    HostStat s = {0};
     Listing *dir=NULL;
     if (!fstat(host,&s) && S_ISDIR(s.st_mode)) dir=list_directory(path);
 #endif
+    unsigned char *frontend = load_show23_frontend(guest, host, &s);
     pthread_mutex_lock(&lock);
     int fd=-1;
     for (int i=3;i<MAX_FILES;++i) if (!files[i].used) { fd=i; break; }
-    if (fd<0) { pthread_mutex_unlock(&lock); if (host>=0) close(host); free_listing(dir); return -EMFILE; }
-    files[fd]=(File){.used=1,.host=host,.dir=dir};
-    snprintf(files[fd].path,sizeof(files[fd].path),"%s",guest);
+    if (fd<0) {
+        pthread_mutex_unlock(&lock);
+        if (host>=0) close(host);
+        free_listing(dir);
+        free(frontend);
+        return -EMFILE;
+    }
+    File *f = &files[fd];
+    f->used = 1;
+    f->host = host;
+    f->dir = dir;
+    f->position = 0;
+    snprintf(f->path,sizeof(f->path),"%s",guest);
+    atomic_store(&f->frontend, frontend);
     ++opens;
     pthread_mutex_unlock(&lock);
     if (audio_trace() && strstr(guest,"sound")) printf("Audio trace: open(%s) -> fd %d, %lld bytes\n",guest,fd,(long long)s.st_size);
@@ -323,7 +401,8 @@ static int64_t do_close(int fd) {
     if (!f) { pthread_mutex_unlock(&lock); return -EBADF; }
     if (f->host>=0) close(f->host);
     free_listing(f->dir);
-    *f=(File){0};
+    free(atomic_exchange(&f->frontend, NULL));
+    f->used = 0;
     pthread_mutex_unlock(&lock);
     return 0;
 }
@@ -397,19 +476,46 @@ static ssize_t read_full(int h,void *buffer,uint64_t size,int64_t offset) {
     return (ssize_t)done;
 }
 #endif
+/* Only the patched asset takes the file table lock. It serializes sequential
+ * reads with seeks and keeps the snapshot alive while copying into guest memory. */
+static ssize_t read_file(int fd, void *buffer, uint64_t size, int64_t offset) {
+    if (fd >= 3 && fd < MAX_FILES && atomic_load(&files[fd].frontend)) {
+        pthread_mutex_lock(&lock);
+        File *f = get(fd);
+        unsigned char *bytes = f ? atomic_load(&f->frontend) : NULL;
+        if (bytes) {
+            int sequential = offset < 0;
+            if (sequential) offset = host_lseek(f->host, 0, SEEK_CUR);
+            ssize_t count = 0;
+            if (offset < 0) {
+                count = -1;
+            } else if (size && offset < SHOW23_FRONTEND_SIZE) {
+                uint64_t remaining = SHOW23_FRONTEND_SIZE - (uint64_t)offset;
+                count = (ssize_t)(size < remaining ? size : remaining);
+                if (sequential && host_lseek(f->host, count, SEEK_CUR) < 0)
+                    count = -1;
+                else
+                    memcpy(buffer, bytes + offset, (size_t)count);
+            }
+            pthread_mutex_unlock(&lock);
+            return count;
+        }
+        pthread_mutex_unlock(&lock);
+    }
+    int h = host_fd(fd);
+    if (h < 0) { errno = EBADF; return -1; }
+    return read_full(h, buffer, size, offset);
+}
+
 static int64_t do_read(int fd,void *buffer,uint64_t size) {
-    int h=host_fd(fd);
-    if (h<0) return -EBADF;
-    ssize_t n=read_full(h,buffer,size,-1);
+    ssize_t n=read_file(fd,buffer,size,-1);
     if (n<0) { if (audio_trace()) printf("Audio trace: read(fd %d, %llu) failed, errno %d\n",fd,(unsigned long long)size,errno); return -errno; }
     trace_bank_read(fd,size,-1,n);
     __atomic_add_fetch(&reads,1,__ATOMIC_RELAXED); __atomic_add_fetch(&bytes_read,(uint64_t)n,__ATOMIC_RELAXED);
     return n;
 }
 static int64_t do_pread(int fd,void *buffer,uint64_t size,int64_t offset) {
-    int h=host_fd(fd);
-    if (h<0) return -EBADF;
-    ssize_t n=read_full(h,buffer,size,offset);
+    ssize_t n=read_file(fd,buffer,size,offset);
     if (n<0) { if (audio_trace()) printf("Audio trace: pread(fd %d, %llu @%lld) failed, errno %d\n",fd,(unsigned long long)size,(long long)offset,errno); return -errno; }
     trace_bank_read(fd,size,offset,n);
     __atomic_add_fetch(&reads,1,__ATOMIC_RELAXED); __atomic_add_fetch(&bytes_read,(uint64_t)n,__ATOMIC_RELAXED);
@@ -433,6 +539,14 @@ static int64_t do_lseek(int fd,int64_t offset,int whence) {
     File *f=get(fd);
     if (!f) return -EBADF;
     if (whence<0 || whence>2) return -EINVAL;
+    if (atomic_load(&f->frontend)) {
+        pthread_mutex_lock(&lock);
+        f = get(fd);
+        int64_t result = f ? host_lseek(f->host, offset, whence) : -1;
+        int error = f ? errno : EBADF;
+        pthread_mutex_unlock(&lock);
+        return result < 0 ? -error : result;
+    }
     if (f->dir) {
         /* Directory offsets are entry indices for getdirentries. */
         if (whence==0 && offset>=0) { f->position=(size_t)offset; return offset; }

@@ -279,7 +279,7 @@ if (WIN32)
     set_target_properties(bb-probe PROPERTIES C_STANDARD 11 C_EXTENSIONS OFF)
     target_compile_options(bb-probe PRIVATE $<$<COMPILE_LANGUAGE:C>:-Wall -Wextra -Werror>)
     target_include_directories(bb-probe PRIVATE .. ../src)
-    target_link_libraries(bb-probe PRIVATE bbgpu atrac9 Zydis::Zydis onecore bcrypt ws2_32 -pthread)
+    target_link_libraries(bb-probe PRIVATE bbgpu atrac9 Zydis::Zydis OpenSSL::Crypto onecore bcrypt ws2_32 -pthread)
     # The PS4 range (64 GiB - 1 TiB) must stay free: no high-entropy ASLR for heaps and stacks.
     # The guest main thread runs on the process stack: 16 MiB, committed (no stack probes).
     target_link_options(bb-probe PRIVATE -Wl,--disable-high-entropy-va "SHELL:-Xlinker --stack -Xlinker 16777216,16777216")
@@ -291,7 +291,17 @@ if (WIN32)
     target_link_options(bb-play PRIVATE -municode)
 endif()
 
-# Explicit test targets; neither launches the game nor needs a Vulkan device.
+# Explicit test targets that run without starting the game.
+add_executable(show23-preview-test EXCLUDE_FROM_ALL
+    ../tests/test_show23_preview.c ../src/runtime_file.c ../src/runtime_show23_preview.c)
+set_target_properties(show23-preview-test PROPERTIES C_STANDARD 11 C_EXTENSIONS OFF)
+target_compile_options(show23-preview-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+target_include_directories(show23-preview-test PRIVATE ../src)
+target_link_libraries(show23-preview-test PRIVATE OpenSSL::Crypto -pthread)
+if (WIN32)
+    target_sources(show23-preview-test PRIVATE ../src/compat_win.c)
+    target_link_libraries(show23-preview-test PRIVATE bcrypt)
+endif()
 add_executable(motion-history-test EXCLUDE_FROM_ALL ../tests/test_motion_history.cpp)
 target_compile_options(motion-history-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 target_include_directories(motion-history-test PRIVATE ..)

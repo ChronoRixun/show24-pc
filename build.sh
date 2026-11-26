@@ -49,14 +49,14 @@ if ! { command -v pkg-config >/dev/null && pkg-config --exists vulkan sdl3 && co
     fi
     echo 'Need pkg-config with vulkan and sdl3, cmake and ninja (see shell.nix).' >&2; exit 1
 fi
-read -r -a includes <<< "$(pkg-config --cflags vulkan sdl3)"
+read -r -a includes <<< "$(pkg-config --cflags vulkan sdl3 libcrypto)"
 # Newer Vulkan headers than distributions ship (third_party/Vulkan-Headers; the video core uses
 # VK_VALVE_shader_mixed_float_dot_product and other recent names).
 [[ -f third_party/Vulkan-Headers/include/vulkan/vulkan.h ]] || git submodule update --init third_party/Vulkan-Headers
 vulkan_headers=$PWD/third_party/Vulkan-Headers/include
 includes=(-I"$vulkan_headers" "${includes[@]}")
 # libbbgpu.so is shared here, so the runtime links what it calls itself (runtime_ajm.c: FFmpeg).
-read -r -a libraries <<< "$(pkg-config --libs vulkan sdl3 libavcodec libavutil)"
+read -r -a libraries <<< "$(pkg-config --libs vulkan sdl3 libavcodec libavutil libcrypto)"
 # GPU library (shadPS4 video core + drivers), built by CMake into out/gpu/libbbgpu.so.
 # BB_PGO: generate (instrumented build that writes pgo/ while the game runs), use, off.
 # Default: use the profile in pgo/ when there is one. BB_LTO=OFF disables link-time optimization.
@@ -102,7 +102,8 @@ if [[ ${1:-} == --test ]]; then
     out/pad-test
     "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -pthread -I. -Isrc tests/test_runtime.c "${runtime[@]}" out/libatrac9.a -lm "${gpu[@]}" "${libraries[@]}" -o out/runtime-test
     out/runtime-test
-    "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -pthread -Isrc tests/test_file_mods.c -o out/file-mods-test
+    read -r -a crypto <<< "$(pkg-config --cflags --libs libcrypto)"
+    "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -pthread -Isrc tests/test_file_mods.c src/runtime_show23_preview.c "${crypto[@]}" -o out/file-mods-test
     out/file-mods-test
     "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -pthread -I. -Isrc tests/test_sema.c "${runtime[@]}" out/libatrac9.a -lm "${gpu[@]}" "${libraries[@]}" -o out/sema-test
     out/sema-test
