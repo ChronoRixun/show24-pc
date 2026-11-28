@@ -51,6 +51,10 @@ python launcher/mlb_launcher.py         # the launcher, from a python.org Python
 bash packaging/windows/package_mlb.sh   # dist/mlb-windows/ and dist/mlb-windows.zip
 ```
 
+`build.sh` records source file names relative to the repository (`./gpu/...`, `./src/...`), so a
+release build carries no paths of the build machine; `BB_PREFIX_MAP=OFF bash build.sh` keeps the
+absolute paths for local debugging.
+
 ### Linux (experimental)
 
 The same `build.sh` builds the Linux binaries with GCC (`out/bb-probe`, `out/gpu/libbbgpu.so`,

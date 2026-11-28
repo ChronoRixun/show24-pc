@@ -17,6 +17,14 @@ if (NOT CMAKE_BUILD_TYPE)
 endif()
 # Frame pointers keep the loader's thread dumps (watchdog, SIGUSR2 sampling) walkable.
 add_compile_options(-fno-omit-frame-pointer)
+# bbport: BB_PREFIX_MAP (default on, as release packages are built) records source paths relative to
+# the repository (./gpu/..., ./src/...) instead of the build machine's folders, in __FILE__ (log and
+# assert locations) and debug information. OFF keeps absolute paths for local debugging.
+option(BB_PREFIX_MAP "Record source paths relative to the repository" ON)
+if (BB_PREFIX_MAP)
+    get_filename_component(BB_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
+    add_compile_options("-ffile-prefix-map=${BB_SOURCE_ROOT}=.")
+endif()
 
 # bbport: link-time optimization (BB_LTO, default on) and profile-guided optimization
 # (BB_PGO: off, generate = instrumented build writing into BB_PGO_DIR, use = build with that
