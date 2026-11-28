@@ -1,34 +1,99 @@
-# MLB The Show 24 for Windows (PC port)
+# show24-pc
 
-A native port of MLB The Show 24 (PS4, CUSA43942): the original game code runs directly on
-Windows 10 (1903+) and 11, 64-bit, with a Vulkan renderer for the PS4 GPU. No game files are
-included: players need their own decrypted dump (the folder with `eboot.bin`, `PS4\`,
-`sce_module\` and `sce_sys\`). The launcher's art comes from that folder at run time.
+MLB The Show 24 on PC, with Diamond Dynasty against a local server.
 
-Players: see [packaging/windows/README-MLB.txt](packaging/windows/README-MLB.txt) (it ships as
-`README.txt` in the package). Port notes, fixes and known gaps: [docs/MLB_PORT.md](docs/MLB_PORT.md).
+This project runs your own copy of the PlayStation 4 game *MLB The Show 24* (`CUSA43942`) on a Windows PC
+through a native engine: the game's own code runs directly on Windows, with a Vulkan renderer for the PS4
+GPU. A small server that runs on your own machine answers the game where its online services used to, so
+Diamond Dynasty can be played offline. No game files are included: you bring your own unpacked copy of the
+game (the folder with `eboot.bin`, `PS4\`, `sce_module\` and `sce_sys\`).
 
-## This fork: Diamond Dynasty on a local server
+**Built on [victorgbd/mlb_pc](https://github.com/victorgbd/mlb_pc) 0.4.5.** This repository is a fork of it.
+The port itself (the loader and runtime, the renderer, the original launcher and the packaging) is
+victorgbd's work and that of the projects listed under [Credits](#credits). What this fork adds is listed
+under [What this fork adds](#what-this-fork-adds). Upstream's own README is kept in
+[docs/upstream-README.md](docs/upstream-README.md).
 
-This repository is a fork of [victorgbd/mlb_pc](https://github.com/victorgbd/mlb_pc), version 0.4.5.
-The port itself (the loader and runtime, the renderer, the launcher, the packaging and everything
-described below this section) is victorgbd's work and that of the projects in [Credits](#credits).
-Report problems with the port itself there.
+**Status:** early. No release has been published yet; the first one comes with the show-pc launcher.
 
-What this fork adds:
+## What you will need
+
+- Windows 10 (1903 or later) or 11, 64-bit, and a graphics card with Vulkan support and current drivers.
+- Your own, legally obtained copy of MLB The Show 24 for PS4 (`CUSA43942`), version 1.00, unpacked. An
+  unpacked 1.21 update can be selected as well, but it is not used to play yet (see below).
+
+## How to play
+
+You play through the **show-pc launcher**, one launcher with a tile for each supported game. It is coming
+soon and is not public yet.
+
+1. In the launcher's MLB The Show 24 tile, choose **Set up**, select your unpacked game folder and pick an
+   install folder. Your game folder is used in place and is not changed.
+2. The launcher downloads the engine and the local server from this repository's releases and checks each
+   download before installing it.
+3. Press **Play**. The first start prepares the game files and compiles shaders, so the title screen can
+   take a couple of minutes to appear. Later starts are quicker.
+
+**Game versions.** The launcher recognises the 1.00 base game and the 1.21 update (it checks the size and
+SHA-256 of `eboot.bin`). Play always runs **1.00** for now: running 1.21 needs a merged base-and-update
+folder, which the launcher does not make yet.
+
+**First start.** A new profile asks four questions: favourite team, gameplay style, difficulty (with dynamic
+difficulty) and Options Explorer. Answer **No** to Options Explorer; Yes leads into a practice game before
+the main menu.
+
+## Diamond Dynasty
+
+Seen working in the game:
+
+- Sign-in against the local server, the roster download ("Live Roster" notice), creating your Diamond
+  Dynasty team and the Diamond Dynasty hub.
+- A card pool of 2,790 Live Series cards built from your game's own roster files; the squad and its edits;
+  buying and opening packs with Stubs.
+- Play vs. CPU, with the result read by the server.
+- Conquest and Mini Seasons games that count: XP on the season path, Stubs and missions.
+- The season path, Programs, the Team Affinity track, the Showdown draft, starting a Moment, Collect and the
+  Exchanges list.
+
+The missions, programs, Moments, Conquest maps, Showdowns and season path are data files written for this
+project, in [`server/content/CUSA43942/r16/`](server/content/CUSA43942/r16/manifest.json): 43 missions,
+11 programs, nine Moments, three Conquest maps, two Showdowns and a 40-tier season path. Their names, prices
+and rewards are this project's own, not the retail game's.
+
+## Known limits
+
+- Tested on one PC so far.
+- Only game version 1.00 runs.
+- Not seen in the game yet: a won Moment, a full Showdown run (its board and final) and an exchange trade.
+- Not available: Storylines, the Moments browser and online play against other people. The Community
+  Market is empty offline.
+- Showdown perk picks: the game has art for only seven perks, all Bronze, so Gold and Diamond picks show
+  Bronze perks and the perk rounds run out after about three tiles.
+- On game 1.00 the hub's season box reads "OBJSTASH99".
+- Trophies are off.
+
+## What this fork adds
 
 - **A local service in the engine** (`gpu/bbnet/local_service.cpp`). When the engine is started with
-  `--local-service-ca <ca.pem>` and the game folder is a supported build (MLB The Show 24 1.00 or
-  1.21), the game's online services resolve to `127.0.0.24` on the same PC and the game accepts that
-  certificate authority. Without the option the engine behaves as upstream. Also: a fix that lets
-  Play vs CPU start on 1.00, buffered log output, and the renderer changes made for MLB The Show 23
-  (from the `show23` branch).
+  `--local-service-ca <ca.pem>` and the game folder is a supported build (MLB The Show 24 1.00 or 1.21),
+  the game's online services resolve to `127.0.0.24` on the same PC and the game accepts that certificate
+  authority. Without the option the engine behaves as upstream. Also: a fix that lets Play vs CPU start on
+  1.00, buffered log output, build paths kept out of release builds, and the renderer changes made for MLB
+  The Show 23 (from the `show23` branch).
 - **A local server** in [`server/`](server/README.md) (MIT licence): a stand-in for the game's online
-  services that runs on the player's own PC, so Diamond Dynasty (rosters, squads, packs, programs,
-  Conquest, Mini Seasons, Showdown, Moments) can be played offline. It never contacts Sony's or MLB's
-  servers, and no game files are included.
-- **Releases for the show-pc launcher.** The show-pc launcher sets up the player's own game folder and
-  downloads the engine and server from this repository's releases (see below).
+  services that runs on the player's own PC and listens on `127.0.0.24` only. It never contacts Sony's or
+  MLB's servers, and no game files are included.
+- **Releases for the show-pc launcher** (see [Release layout](#release-layout)).
+
+## What's in this repository
+
+| Path | What it is |
+|---|---|
+| `gpu/`, `src/`, `third_party/`, `build.sh` | The native engine: upstream's port plus the local service |
+| `scripts/` | The preparation scripts that turn your game folder into what the engine starts |
+| [`server/`](server/README.md) | The local server (MIT) |
+| `launcher/`, `packaging/`, `run.py` | Upstream's own launcher and Windows package. They still build, but their update check points at upstream; this fork's releases are made for the show-pc launcher |
+| [`docs/`](docs/MLB_PORT.md) | Upstream's port notes (fixes, settings, known gaps) and [its README](docs/upstream-README.md) |
 
 Branches:
 
@@ -55,28 +120,11 @@ size and SHA-256 before installing it. A part's version is the set in which its 
 engine ZIP names the branch and commit it was built from in `SOURCE.txt`. Upstream's own `v<VERSION>`
 releases and its launcher's update check stay with `victorgbd/mlb_pc`.
 
-## Disclaimer
+## Building
 
-This is an unofficial fan project. It is not affiliated with, endorsed by or sponsored by Sony
-Interactive Entertainment, San Diego Studio, Major League Baseball, the MLB Players Association
-or any of their partners. "MLB The Show", "MLB" and the related names and logos are trademarks
-of their owners; they appear here only to say which game this port works with.
-
-- No game files are included in this repository or in its packages, and none will be.
-- You need your own legally obtained copy of the game. This project does not provide, link to
-  or explain how to obtain game files, decryption keys or tools that bypass copy protection;
-  requests for them, and links to them, will be removed.
-- Online features are not supported and the port does not connect to Sony's or MLB's servers.
-- The software is provided as is, without any warranty (see LICENSE).
-
-*Proyecto no oficial, sin relación con Sony Interactive Entertainment, San Diego Studio, MLB ni
-la MLBPA. No incluye archivos del juego: necesitas tu propia copia legal. No se facilitan
-archivos del juego, claves ni herramientas para saltarse la protección anticopia.*
-
-## Build
-
-Install [MSYS2](https://www.msys2.org) (`winget install MSYS2.MSYS2`), open the
-**MSYS2 CLANG64** shell and install the toolchain and libraries:
+These are upstream's build instructions, unchanged except for the note on build paths. Install
+[MSYS2](https://www.msys2.org) (`winget install MSYS2.MSYS2`), open the **MSYS2 CLANG64** shell and install
+the toolchain and libraries:
 
 ```bash
 pacman -S --needed git patch \
@@ -102,68 +150,17 @@ bash packaging/windows/package_mlb.sh   # dist/mlb-windows/ and dist/mlb-windows
 release build carries no paths of the build machine; `BB_PREFIX_MAP=OFF bash build.sh` keeps the
 absolute paths for local debugging.
 
-### Linux (experimental)
-
-The same `build.sh` builds the Linux binaries with GCC (`out/bb-probe`, `out/gpu/libbbgpu.so`,
-`out/bb-gpu-capabilities`). It compiles on Ubuntu 26.04; running the game on Linux is not tested yet.
-
-```bash
-sudo apt install build-essential cmake ninja-build pkg-config git rsync \
-  libvulkan-dev glslang-dev glslang-tools libvulkan-memory-allocator-dev \
-  spirv-headers spirv-cross libspirv-cross-c-shared-dev \
-  libsdl3-dev libfmt-dev libboost-dev robin-map-dev libxxhash-dev libzydis-dev libxbyak-dev \
-  libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev \
-  libprotobuf-dev protobuf-compiler nlohmann-json3-dev libssl-dev zlib1g-dev libminiupnpc-dev \
-  libx11-dev libxcb1-dev libwayland-dev python3-tk python3-pil python3-pil.imagetk
-git submodule update --init --recursive
-BB_PGO=off bash build.sh
-```
-
-`run.py` prepares the game (linked image, content profile, trophies) and starts `bb-probe.exe`;
-`BB_*` variables tune it (docs/MLB_PORT.md). The package freezes the launcher with PyInstaller
-(a private venv in `out/pyenv`) into `MLB The Show 24.exe`, which also runs `run.py` (`--run`),
-the preparation scripts (`--script`) and the game without the window (`--play`): players need
-no Python. `Play MLB The Show 24.exe` (`packaging/windows/play.c`) runs
-`MLB The Show 24.exe --play` from its folder and waits for it (shortcuts, Steam).
-
-### Versions and updates
-
-`VERSION` holds the release number (`MAJOR.MINOR.PATCH`). `build.sh` writes it into the native
-executables and `package_mlb.sh` into the launcher (Properties > Details); the packaging stops when
-they disagree. On start the launcher asks GitHub for the latest release of `victorgbd/mlb_pc` and,
-when its `v<VERSION>` tag is newer, shows an Update button. Updating downloads the release's `.zip`,
-closes the launcher, copies the new files over the installation (never `user/`, `art/`,
-`bbport.ini` or `input.ini`) and opens it again. Settings > Updates turns the check off.
-
-To release: change `VERSION`, run `bash build.sh` and `package_mlb.sh`, and publish a GitHub
-release tagged `v<VERSION>` with `dist/mlb-windows.zip` attached.
-
-## Tested on
-
-A gaming laptop, with game version 1.21 and the launcher's default settings (60 FPS display rate,
-Mailbox, 1920x1080 unless noted):
-
-| Part | |
-|---|---|
-| CPU | Intel Core i5-10300H (4 cores, 8 threads, 2.5 GHz) |
-| GPU | NVIDIA GeForce GTX 1650 4 GB (driver 32.0.16.2114) |
-| RAM | 16 GB DDR4-2933 (2 × 8 GB) |
-| OS | Windows 11 Home (build 26200) |
-
-| Where | FPS |
-|---|---|
-| Menus | 60 |
-| Match, 1920x1080 | 30-37 |
-| Match, render resolution 1280x720 (FSR 1) | about 38 |
-| Match, render resolution 960x540 (FSR 1) | about 41 |
-| Match, 21:9 (2176x928) | 37-41 |
-| Match, 32:9 (2688x760) | 35-40; drops to 10-25 while the stadium loads (4 GB of video memory is tight) |
-
-The game is limited by the CPU on this laptop (the thread that processes the GPU command lists
-uses most of a core while the GPU is half idle), so a lower render resolution gains little; a
-weaker graphics card gains more. The 4 GB card runs at the edge of its video memory in a match.
+`run.py` starts the game the way upstream does, without the local service. To play Diamond Dynasty from your
+own build, start the server and the engine as described in
+[server/README.md](server/README.md#running-it-by-hand). The Linux build (experimental), the `BB_*` settings
+of `run.py`, and upstream's packaging and update check are described in
+[docs/upstream-README.md](docs/upstream-README.md#linux-experimental) and [docs/MLB_PORT.md](docs/MLB_PORT.md).
 
 ## Credits
+
+This fork is based on [mlb_pc](https://github.com/victorgbd/mlb_pc) by victorgbd, version 0.4.5: the port
+and everything it builds on is his work and that of the projects below. The local server is derived from
+the local server of the show23-pc project.
 
 This port stands on the work of these projects:
 
@@ -198,5 +195,28 @@ This port stands on the work of these projects:
 
 ## Licence
 
-GPL-2.0-or-later (LICENSE). The renderer is built on shadPS4 (GPL-2.0-or-later); the licences
-of the bundled libraries are in `packaging/windows/licenses/` and ship in the package.
+The engine is GPL-2.0-or-later ([LICENSE](LICENSE)). The renderer is built on shadPS4 (GPL-2.0-or-later); the
+licences of the bundled libraries are in `packaging/windows/licenses/` and ship in the package; each release's
+engine ZIP carries the notices of the libraries it contains. The local server in `server/` is under the MIT licence
+([server/LICENSE](server/LICENSE)).
+
+## Disclaimer
+
+This is an unofficial fan project. It is not affiliated with, endorsed by or sponsored by Sony Interactive
+Entertainment, San Diego Studio, Major League Baseball, the MLB Players Association or any of their partners.
+"MLB The Show", "MLB" and the related names and logos are trademarks of their owners; they appear here only
+to say which game this project works with.
+
+- No game files are included in this repository or in its releases, and none will be.
+- You need your own legally obtained copy of the game. This project does not provide, link to or explain how
+  to obtain game files, decryption keys or tools that bypass copy protection; requests for them, and links
+  to them, will be removed.
+- The project never connects to Sony's or MLB's servers. Diamond Dynasty runs against a local server on your
+  own PC.
+- The software is provided as is, without any warranty (see [LICENSE](LICENSE) and
+  [server/LICENSE](server/LICENSE)).
+
+*Proyecto no oficial, sin relación con Sony Interactive Entertainment, San Diego Studio, MLB ni la MLBPA. No
+incluye archivos del juego: necesitas tu propia copia legal. No se facilitan archivos del juego, claves ni
+herramientas para saltarse la protección anticopia. No se conecta a los servidores de Sony ni de MLB:
+Diamond Dynasty funciona con un servidor local en tu propio PC.*
