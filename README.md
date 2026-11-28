@@ -8,6 +8,53 @@ included: players need their own decrypted dump (the folder with `eboot.bin`, `P
 Players: see [packaging/windows/README-MLB.txt](packaging/windows/README-MLB.txt) (it ships as
 `README.txt` in the package). Port notes, fixes and known gaps: [docs/MLB_PORT.md](docs/MLB_PORT.md).
 
+## This fork: Diamond Dynasty on a local server
+
+This repository is a fork of [victorgbd/mlb_pc](https://github.com/victorgbd/mlb_pc), version 0.4.5.
+The port itself (the loader and runtime, the renderer, the launcher, the packaging and everything
+described below this section) is victorgbd's work and that of the projects in [Credits](#credits).
+Report problems with the port itself there.
+
+What this fork adds:
+
+- **A local service in the engine** (`gpu/bbnet/local_service.cpp`). When the engine is started with
+  `--local-service-ca <ca.pem>` and the game folder is a supported build (MLB The Show 24 1.00 or
+  1.21), the game's online services resolve to `127.0.0.24` on the same PC and the game accepts that
+  certificate authority. Without the option the engine behaves as upstream. Also: a fix that lets
+  Play vs CPU start on 1.00, buffered log output, and the renderer changes made for MLB The Show 23
+  (from the `show23` branch).
+- **A local server** in [`server/`](server/README.md) (MIT licence): a stand-in for the game's online
+  services that runs on the player's own PC, so Diamond Dynasty (rosters, squads, packs, programs,
+  Conquest, Mini Seasons, Showdown, Moments) can be played offline. It never contacts Sony's or MLB's
+  servers, and no game files are included.
+- **Releases for the show-pc launcher.** The show-pc launcher sets up the player's own game folder and
+  downloads the engine and server from this repository's releases (see below).
+
+Branches:
+
+| Branch | What it is |
+|---|---|
+| `show24-local` | MLB The Show 24: upstream's port plus the local service and the server (this README) |
+| `show23` | The same engine prepared for MLB The Show 23 (used by the show23-pc project) |
+| `main` | An unchanged mirror of upstream `victorgbd/mlb_pc` |
+
+### Release layout
+
+A runtime release is tagged `set-v<version>` (for example `set-v0.1.0`) and has these files:
+
+| File | Contents |
+|---|---|
+| `set.json` | The set's description: game (`show24`), version, channel, the lowest launcher version, and for each part its file name, size and SHA-256 |
+| `show24-emulator-<version>.zip` | The engine: `bb-probe.exe` built from this branch, its DLLs, licences, `SOURCE.txt`, default settings and the preparation scripts |
+| `show24-server-<version>.zip` | The local server from `server/`, with an embedded Python |
+| `show24-profile-<version>.zip` | The game profile defaults |
+| `SHA256SUMS.txt` | SHA-256 of every other file in the release |
+
+The launcher reads `set.json`, downloads the parts it does not have yet and checks each against its
+size and SHA-256 before installing it. A part's version is the set in which its ZIP last changed. Each
+engine ZIP names the branch and commit it was built from in `SOURCE.txt`. Upstream's own `v<VERSION>`
+releases and its launcher's update check stay with `victorgbd/mlb_pc`.
+
 ## Disclaimer
 
 This is an unofficial fan project. It is not affiliated with, endorsed by or sponsored by Sony
