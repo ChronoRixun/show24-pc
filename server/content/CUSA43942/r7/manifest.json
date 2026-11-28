@@ -1,0 +1,12 @@
+{
+  "schema_version": 7,
+  "title": "CUSA43942",
+  "revision": "r7",
+  "files": [
+    "missions.json",
+    "programs.json",
+    "moments.json",
+    "conquest.json",
+    "showdowns.json"
+  ]
+}

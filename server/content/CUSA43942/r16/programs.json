@@ -1,0 +1,743 @@
+[
+  {
+    "id": 732001,
+    "list_groups": [
+      10005
+    ],
+    "name": "Opening Series",
+    "subtitle": "Play CPU games, tackle late innings, and earn Live Series choices.",
+    "texture_name": "PRO_PLAYER_STARTER",
+    "texture_name_bkg": "MOM_STARTERPROGRAM_BKG",
+    "repeat": "next_game",
+    "total_points": 30,
+    "stages": [
+      {
+        "id": 732010,
+        "name": "Opening Weekend",
+        "goals": [
+          {
+            "mission_id": 730101,
+            "points": 10
+          }
+        ],
+        "moment_goal": {
+          "group_id": 733020,
+          "moment_id": 733001,
+          "credit_mission_id": 730101
+        }
+      },
+      {
+        "id": 732020,
+        "name": "Series Finale",
+        "goals": [
+          {
+            "mission_id": 730102,
+            "points": 10
+          },
+          {
+            "mission_id": 730103,
+            "points": 10
+          }
+        ]
+      }
+    ],
+    "tiers": [
+      {
+        "threshold": 10,
+        "reward": {
+          "kind": "stubs",
+          "amount": 100
+        }
+      },
+      {
+        "threshold": 20,
+        "reward": {
+          "kind": "pack",
+          "product_id": 515001,
+          "replaces": 510001
+        }
+      },
+      {
+        "threshold": 30,
+        "reward": {
+          "kind": "pack",
+          "product_id": 515002,
+          "replaces": 510002
+        }
+      }
+    ]
+  },
+  {
+    "id": 732002,
+    "list_groups": [
+      10005
+    ],
+    "name": "Monthly Standouts",
+    "subtitle": "Put up extra-base hits and strikeouts with the Live Series roster.",
+    "texture_name": "PRO_MONTHLYAWARDS",
+    "texture_name_bkg": "PRO_MONTHLYAWARDS_BKG",
+    "repeat": "next_game",
+    "total_points": 30,
+    "stages": [
+      {
+        "id": 732110,
+        "name": "Opening Series",
+        "goals": [
+          {
+            "mission_id": 730201,
+            "points": 10
+          }
+        ]
+      },
+      {
+        "id": 732120,
+        "name": "Monthly Leaders",
+        "goals": [
+          {
+            "mission_id": 730202,
+            "points": 10
+          },
+          {
+            "mission_id": 730203,
+            "points": 10
+          }
+        ]
+      }
+    ],
+    "tiers": [
+      {
+        "threshold": 10,
+        "reward": {
+          "kind": "stubs",
+          "amount": 100
+        }
+      },
+      {
+        "threshold": 20,
+        "reward": {
+          "kind": "pack",
+          "product_id": 515004,
+          "replaces": 510001
+        }
+      },
+      {
+        "threshold": 30,
+        "reward": {
+          "kind": "pack",
+          "product_id": 515005,
+          "replaces": 510005
+        }
+      }
+    ]
+  },
+  {
+    "id": 732003,
+    "list_groups": [
+      10005
+    ],
+    "name": "Pennant Chase",
+    "subtitle": "Play vs. CPU, Mini Seasons, and a pennant-race Moment.",
+    "texture_name": "DD_MAINMENU_RS",
+    "texture_name_bkg": "PRO_RANKED_BKG",
+    "repeat": "next_game",
+    "total_points": 30,
+    "stages": [
+      {
+        "id": 732210,
+        "name": "Pennant Race",
+        "goals": [
+          {
+            "mission_id": 730301,
+            "points": 10
+          }
+        ]
+      },
+      {
+        "id": 732220,
+        "name": "Clinch the Pennant",
+        "goals": [
+          {
+            "mission_id": 730302,
+            "points": 10
+          },
+          {
+            "mission_id": 730303,
+            "points": 10
+          }
+        ],
+        "moment_goal": {
+          "group_id": 733040,
+          "moment_id": 733004,
+          "credit_mission_id": 730303
+        }
+      }
+    ],
+    "tiers": [
+      {
+        "threshold": 10,
+        "reward": {
+          "kind": "stubs",
+          "amount": 100
+        }
+      },
+      {
+        "threshold": 20,
+        "reward": {
+          "kind": "pack",
+          "product_id": 510001
+        }
+      },
+      {
+        "threshold": 30,
+        "reward": {
+          "kind": "pack",
+          "product_id": 515003,
+          "replaces": 513003
+        }
+      }
+    ]
+  },
+  {
+    "id": 732004,
+    "list_groups": [
+      10005
+    ],
+    "name": "AL East Rivalries",
+    "subtitle": "Play CPU games or win a walk-off Moment against Toronto.",
+    "texture_name": "PRO_TA_ALEAST_01",
+    "texture_name_bkg": "PRO_TA_ALEAST_01_BKG",
+    "repeat": "next_game",
+    "total_points": 30,
+    "stages": [
+      {
+        "id": 732310,
+        "name": "First Pitch",
+        "goals": [
+          {
+            "mission_id": 730401,
+            "points": 10
+          }
+        ]
+      },
+      {
+        "id": 732320,
+        "name": "Extra Bases",
+        "goals": [
+          {
+            "mission_id": 730402,
+            "points": 10
+          }
+        ]
+      },
+      {
+        "id": 732330,
+        "name": "New York Finale",
+        "goals": [
+          {
+            "mission_id": 730403,
+            "points": 10
+          }
+        ],
+        "moment_goal": {
+          "group_id": 733055,
+          "moment_id": 733005,
+          "credit_mission_id": 730403
+        }
+      }
+    ],
+    "tiers": [
+      {
+        "threshold": 10,
+        "reward": {
+          "kind": "stubs",
+          "amount": 100
+        }
+      },
+      {
+        "threshold": 20,
+        "reward": {
+          "kind": "stubs",
+          "amount": 150
+        }
+      },
+      {
+        "threshold": 30,
+        "reward": {
+          "kind": "pack",
+          "product_id": 515006
+        }
+      }
+    ]
+  },
+  {
+    "id": 735001,
+    "list_groups": [
+      10005
+    ],
+    "name": "Box Score Highlights",
+    "subtitle": "Finish games and put doubles and runs on the back page.",
+    "texture_name": "MOM_TOPPSNOW_BKG",
+    "texture_name_bkg": "MOM_OTHERPROGRAM_BKG",
+    "repeat": "next_game",
+    "total_points": 30,
+    "stages": [
+      {
+        "id": 735111,
+        "name": "First Edition",
+        "goals": [
+          {
+            "mission_id": 730501,
+            "points": 10
+          }
+        ]
+      },
+      {
+        "id": 735112,
+        "name": "Back Page",
+        "goals": [
+          {
+            "mission_id": 730502,
+            "points": 10
+          },
+          {
+            "mission_id": 730503,
+            "points": 10
+          }
+        ]
+      }
+    ],
+    "tiers": [
+      {
+        "threshold": 10,
+        "reward": {
+          "kind": "stubs",
+          "amount": 75
+        }
+      },
+      {
+        "threshold": 20,
+        "reward": {
+          "kind": "pack",
+          "product_id": 510001
+        }
+      },
+      {
+        "threshold": 30,
+        "reward": {
+          "kind": "pack",
+          "product_id": 516001
+        }
+      }
+    ]
+  },
+  {
+    "id": 735002,
+    "list_groups": [
+      10005
+    ],
+    "name": "Power and Pitching",
+    "subtitle": "Hit home runs and strike out batters.",
+    "texture_name": "BKG_SHOWDOWN",
+    "texture_name_bkg": "MOM_OTHERPROGRAM_BKG",
+    "repeat": "next_game",
+    "total_points": 30,
+    "stages": [
+      {
+        "id": 735121,
+        "name": "Power at the Plate",
+        "goals": [
+          {
+            "mission_id": 730511,
+            "points": 10
+          }
+        ]
+      },
+      {
+        "id": 735122,
+        "name": "On the Mound",
+        "goals": [
+          {
+            "mission_id": 730512,
+            "points": 10
+          }
+        ]
+      },
+      {
+        "id": 735123,
+        "name": "Wrigley Finale",
+        "goals": [
+          {
+            "mission_id": 730513,
+            "points": 10
+          }
+        ],
+        "moment_goal": {
+          "group_id": 733062,
+          "moment_id": 733006,
+          "credit_mission_id": 730513
+        }
+      }
+    ],
+    "tiers": [
+      {
+        "threshold": 10,
+        "reward": {
+          "kind": "stubs",
+          "amount": 100
+        }
+      },
+      {
+        "threshold": 20,
+        "reward": {
+          "kind": "pack",
+          "product_id": 510006
+        }
+      },
+      {
+        "threshold": 30,
+        "reward": {
+          "kind": "pack",
+          "product_id": 516002
+        }
+      }
+    ]
+  },
+  {
+    "id": 735003,
+    "list_groups": [
+      10005
+    ],
+    "name": "Rising Stars",
+    "subtitle": "Get hits, steal bases, and finish with two wins.",
+    "texture_name": "PRO_PLAYER_STARTER",
+    "texture_name_bkg": "MOM_OTHERPROGRAM_BKG",
+    "repeat": "next_game",
+    "total_points": 30,
+    "stages": [
+      {
+        "id": 735131,
+        "name": "Opening Audition",
+        "goals": [
+          {
+            "mission_id": 730521,
+            "points": 10
+          }
+        ]
+      },
+      {
+        "id": 735132,
+        "name": "The Show",
+        "goals": [
+          {
+            "mission_id": 730522,
+            "points": 10
+          },
+          {
+            "mission_id": 730523,
+            "points": 10
+          }
+        ]
+      }
+    ],
+    "tiers": [
+      {
+        "threshold": 10,
+        "reward": {
+          "kind": "stubs",
+          "amount": 75
+        }
+      },
+      {
+        "threshold": 20,
+        "reward": {
+          "kind": "pack",
+          "product_id": 510001
+        }
+      },
+      {
+        "threshold": 30,
+        "reward": {
+          "kind": "pack",
+          "product_id": 516003
+        }
+      }
+    ]
+  },
+  {
+    "id": 735004,
+    "list_groups": [
+      10005
+    ],
+    "name": "Late-Inning Lockdown",
+    "subtitle": "Drive in runs, draw walks, and keep the opponent off the scoreboard.",
+    "texture_name": "MOM_OTHERPROGRAM_BKG",
+    "texture_name_bkg": "MOM_OTHERPROGRAM_BKG",
+    "repeat": "next_game",
+    "total_points": 30,
+    "stages": [
+      {
+        "id": 735141,
+        "name": "Run Support",
+        "goals": [
+          {
+            "mission_id": 730531,
+            "points": 10
+          }
+        ]
+      },
+      {
+        "id": 735142,
+        "name": "Work the Count",
+        "goals": [
+          {
+            "mission_id": 730532,
+            "points": 10
+          }
+        ]
+      },
+      {
+        "id": 735143,
+        "name": "Shutout",
+        "goals": [
+          {
+            "mission_id": 730533,
+            "points": 10
+          }
+        ],
+        "moment_goal": {
+          "group_id": 733065,
+          "moment_id": 733007,
+          "credit_mission_id": 730533
+        }
+      }
+    ],
+    "tiers": [
+      {
+        "threshold": 10,
+        "reward": {
+          "kind": "stubs",
+          "amount": 75
+        }
+      },
+      {
+        "threshold": 20,
+        "reward": {
+          "kind": "pack",
+          "product_id": 510005
+        }
+      },
+      {
+        "threshold": 30,
+        "reward": {
+          "kind": "pack",
+          "product_id": 516004
+        }
+      }
+    ]
+  },
+  {
+    "id": 735005,
+    "list_groups": [
+      10005
+    ],
+    "name": "Veteran Leaders",
+    "subtitle": "Put in the games, record extra-base hits, and close out a win.",
+    "texture_name": "DD_MAINMENU_XP_FORMAT",
+    "texture_name_bkg": "MOM_OTHERPROGRAM_BKG",
+    "repeat": "next_game",
+    "total_points": 30,
+    "stages": [
+      {
+        "id": 735151,
+        "name": "Put In the Work",
+        "goals": [
+          {
+            "mission_id": 730541,
+            "points": 10
+          }
+        ]
+      },
+      {
+        "id": 735152,
+        "name": "Extra Bases",
+        "goals": [
+          {
+            "mission_id": 730542,
+            "points": 10
+          }
+        ]
+      },
+      {
+        "id": 735153,
+        "name": "Close It Out",
+        "goals": [
+          {
+            "mission_id": 730543,
+            "points": 10
+          }
+        ],
+        "moment_goal": {
+          "group_id": 733068,
+          "moment_id": 733008,
+          "credit_mission_id": 730543
+        }
+      }
+    ],
+    "tiers": [
+      {
+        "threshold": 10,
+        "reward": {
+          "kind": "stubs",
+          "amount": 100
+        }
+      },
+      {
+        "threshold": 20,
+        "reward": {
+          "kind": "pack",
+          "product_id": 510003
+        }
+      },
+      {
+        "threshold": 30,
+        "reward": {
+          "kind": "pack",
+          "product_id": 516005
+        }
+      }
+    ]
+  },
+  {
+    "id": 735006,
+    "list_groups": [
+      10005
+    ],
+    "name": "Home Run Race",
+    "subtitle": "Supply the power and run support to win by two.",
+    "texture_name": "BKG_SHOWDOWN_BOSS",
+    "texture_name_bkg": "MOM_OTHERPROGRAM_BKG",
+    "repeat": "next_game",
+    "total_points": 30,
+    "stages": [
+      {
+        "id": 735161,
+        "name": "The Home Run Race",
+        "goals": [
+          {
+            "mission_id": 730551,
+            "points": 10
+          }
+        ]
+      },
+      {
+        "id": 735162,
+        "name": "Race to the Finish",
+        "goals": [
+          {
+            "mission_id": 730552,
+            "points": 10
+          },
+          {
+            "mission_id": 730553,
+            "points": 10
+          }
+        ],
+        "moment_goal": {
+          "group_id": 733071,
+          "moment_id": 733009,
+          "credit_mission_id": 730553
+        }
+      }
+    ],
+    "tiers": [
+      {
+        "threshold": 10,
+        "reward": {
+          "kind": "stubs",
+          "amount": 100
+        }
+      },
+      {
+        "threshold": 20,
+        "reward": {
+          "kind": "pack",
+          "product_id": 510003
+        }
+      },
+      {
+        "threshold": 30,
+        "reward": {
+          "kind": "pack",
+          "product_id": 516006
+        }
+      }
+    ]
+  },
+  {
+    "id": 735007,
+    "list_groups": [
+      10005
+    ],
+    "name": "Season Standouts",
+    "subtitle": "Build a margin, work the count, and finish with strikeouts.",
+    "texture_name": "PRO_XP_BKG",
+    "texture_name_bkg": "MOM_OTHERPROGRAM_BKG",
+    "repeat": "next_game",
+    "total_points": 30,
+    "stages": [
+      {
+        "id": 735171,
+        "name": "Build a Margin",
+        "goals": [
+          {
+            "mission_id": 730561,
+            "points": 10
+          }
+        ]
+      },
+      {
+        "id": 735172,
+        "name": "Control the Count",
+        "goals": [
+          {
+            "mission_id": 730562,
+            "points": 10
+          }
+        ]
+      },
+      {
+        "id": 735173,
+        "name": "Finish Through the Zone",
+        "goals": [
+          {
+            "mission_id": 730563,
+            "points": 10
+          }
+        ]
+      }
+    ],
+    "tiers": [
+      {
+        "threshold": 10,
+        "reward": {
+          "kind": "stubs",
+          "amount": 100
+        }
+      },
+      {
+        "threshold": 20,
+        "reward": {
+          "kind": "pack",
+          "product_id": 510001
+        }
+      },
+      {
+        "threshold": 30,
+        "reward": {
+          "kind": "pack",
+          "product_id": 516007
+        }
+      }
+    ]
+  }
+]

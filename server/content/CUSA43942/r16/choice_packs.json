@@ -1,0 +1,1472 @@
+[
+  {
+    "id": 514001,
+    "name": "Live Series Gold Choice Pack",
+    "description": "Choose one of 8 pictured Show 24 Live Series players.",
+    "texture": "CPACK_LIVESERIES_GOLD",
+    "source": "base",
+    "cost": 1500,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1019948,
+          1017290,
+          1017065,
+          1019022,
+          1016360,
+          1014414,
+          1017667,
+          1019821
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514003,
+    "name": "Live Series Player Choice",
+    "description": "Choose one of 8 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1018935,
+          1018603,
+          1015887,
+          1016570,
+          1018527,
+          1015004,
+          1014580,
+          1017131
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514004,
+    "name": "Live Series Diamond Choice Pack",
+    "description": "Choose one of 8 pictured Show 24 Live Series players.",
+    "texture": "CPACK_LIVESERIES_DIAMOND",
+    "source": "base",
+    "cost": 1500,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1018935,
+          1018603,
+          1015887,
+          1016570,
+          1018527,
+          1015004,
+          1014580,
+          1017131
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514005,
+    "name": "Live Series Player Choice",
+    "description": "Choose one of 8 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1018935,
+          1018603,
+          1015887,
+          1016570,
+          1018527,
+          1015004,
+          1014580,
+          1017131
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514006,
+    "name": "90+ Live Series Choice Pack",
+    "description": "Choose one of 8 pictured Show 24 Live Series players.",
+    "texture": "CPACK_LIVESERIES_DIAMOND_HIGH",
+    "source": "base",
+    "cost": 1500,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1015987,
+          1016578,
+          1015532,
+          1018935,
+          1016644,
+          1018564,
+          1015594,
+          1017131
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514007,
+    "name": "Season 1 Stars Choice Pack",
+    "description": "Choose one of 8 pictured Show 24 Live Series players.",
+    "texture": "CPACK_XP_BOSS_S1",
+    "source": "base",
+    "cost": 1500,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1015987,
+          1016578,
+          1017131,
+          1016644,
+          1016802,
+          1015594,
+          1016735,
+          1014580
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514008,
+    "name": "Live Series Player Choice",
+    "description": "Choose one of 8 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1018935,
+          1018603,
+          1015887,
+          1016570,
+          1018527,
+          1015004,
+          1014580,
+          1017131
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514009,
+    "name": "Live Series Player Choice",
+    "description": "Choose one of 8 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1018935,
+          1018603,
+          1015887,
+          1016570,
+          1018527,
+          1015004,
+          1014580,
+          1017131
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514010,
+    "name": "Live Series Player Choice",
+    "description": "Choose one of 8 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1018935,
+          1018603,
+          1015887,
+          1016570,
+          1018527,
+          1015004,
+          1014580,
+          1017131
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514011,
+    "name": "Jump Start Player Choice Pack",
+    "description": "Choose one of 6 pictured Show 24 Live Series players.",
+    "texture": "CPACK_JUMPSTART",
+    "source": "base",
+    "cost": 1500,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1019948,
+          1015499,
+          1016278,
+          1017882,
+          1017290,
+          1016123
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514012,
+    "name": "Power Hitters Choice Pack",
+    "description": "Choose one of 8 pictured Show 24 Live Series players.",
+    "texture": "CPACK_POSITIONAL_TOOL_BATTING_DIAMOND",
+    "source": "base",
+    "cost": 1500,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1015987,
+          1014687,
+          1017131,
+          1016644,
+          1016802,
+          1015594,
+          1016735,
+          1014580
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514013,
+    "name": "Starting Pitchers Choice Pack",
+    "description": "Choose one of 8 pictured Show 24 Live Series players.",
+    "texture": "CPACK_POSITIONAL_TOOL_PITCHING_DIAMOND",
+    "source": "base",
+    "cost": 1500,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1014903,
+          1018564,
+          1015201,
+          1017160,
+          1015173,
+          1015476,
+          1017254,
+          1018785
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514014,
+    "name": "Live Series Player Choice",
+    "description": "Choose one of 8 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1018935,
+          1018603,
+          1015887,
+          1016570,
+          1018527,
+          1015004,
+          1014580,
+          1017131
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514015,
+    "name": "Live Series Player Choice",
+    "description": "Choose one of 8 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1018935,
+          1018603,
+          1015887,
+          1016570,
+          1018527,
+          1015004,
+          1014580,
+          1017131
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514016,
+    "name": "Live Series Player Choice",
+    "description": "Choose one of 8 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1018935,
+          1018603,
+          1015887,
+          1016570,
+          1018527,
+          1015004,
+          1014580,
+          1017131
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514017,
+    "name": "Live Series Player Choice",
+    "description": "Choose one of 8 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1018935,
+          1018603,
+          1015887,
+          1016570,
+          1018527,
+          1015004,
+          1014580,
+          1017131
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514018,
+    "name": "Live Series Player Choice",
+    "description": "Choose one of 8 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1018935,
+          1018603,
+          1015887,
+          1016570,
+          1018527,
+          1015004,
+          1014580,
+          1017131
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514019,
+    "name": "Live Series Player Choice",
+    "description": "Choose one of 8 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1018935,
+          1018603,
+          1015887,
+          1016570,
+          1018527,
+          1015004,
+          1014580,
+          1017131
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514101,
+    "name": "Live Series Diamond Pair 01",
+    "description": "Choose one of 2 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1015987,
+          1016578
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514102,
+    "name": "Live Series Diamond Pair 02",
+    "description": "Choose one of 2 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1016578,
+          1015532
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514103,
+    "name": "Live Series Diamond Pair 03",
+    "description": "Choose one of 2 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1015532,
+          1018935
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514104,
+    "name": "Live Series Diamond Pair 04",
+    "description": "Choose one of 2 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1018935,
+          1016644
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514105,
+    "name": "Live Series Diamond Pair 05",
+    "description": "Choose one of 2 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1016644,
+          1018564
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514106,
+    "name": "Live Series Diamond Pair 06",
+    "description": "Choose one of 2 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1018564,
+          1015594
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514107,
+    "name": "Live Series Diamond Pair 07",
+    "description": "Choose one of 2 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1015594,
+          1017131
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514108,
+    "name": "Live Series Diamond Pair 08",
+    "description": "Choose one of 2 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1017131,
+          1015987
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514109,
+    "name": "Live Series Diamond Pair 09",
+    "description": "Choose one of 2 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1015987,
+          1016578
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514110,
+    "name": "Live Series Diamond Pair 10",
+    "description": "Choose one of 2 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1016578,
+          1015532
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514111,
+    "name": "Live Series Diamond Pair 11",
+    "description": "Choose one of 2 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1015532,
+          1018935
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514112,
+    "name": "Live Series Diamond Pair 12",
+    "description": "Choose one of 2 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1018935,
+          1016644
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514113,
+    "name": "Live Series Diamond Pair 13",
+    "description": "Choose one of 2 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1016644,
+          1018564
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514114,
+    "name": "Live Series Diamond Pair 14",
+    "description": "Choose one of 2 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1018564,
+          1015594
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514115,
+    "name": "Live Series Diamond Pair 15",
+    "description": "Choose one of 2 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1015594,
+          1017131
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514117,
+    "name": "Live Series Diamond Pair 17",
+    "description": "Choose one of 2 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1015987,
+          1016578
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514118,
+    "name": "Live Series Diamond Pair 18",
+    "description": "Choose one of 2 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1016578,
+          1015532
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514119,
+    "name": "Live Series Diamond Pair 19",
+    "description": "Choose one of 2 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1015532,
+          1018935
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514120,
+    "name": "Live Series Diamond Pair 20",
+    "description": "Choose one of 2 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1018935,
+          1016644
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514123,
+    "name": "Live Series Diamond Pair 23",
+    "description": "Choose one of 2 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1015594,
+          1017131
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514124,
+    "name": "Live Series Diamond Pair 24",
+    "description": "Choose one of 2 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1017131,
+          1015987
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514125,
+    "name": "Live Series Diamond Pair 25",
+    "description": "Choose one of 2 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1015987,
+          1016578
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514126,
+    "name": "Live Series Diamond Pair 26",
+    "description": "Choose one of 2 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1016578,
+          1015532
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514127,
+    "name": "Live Series Diamond Pair 27",
+    "description": "Choose one of 2 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1015532,
+          1018935
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514128,
+    "name": "Live Series Diamond Pair 28",
+    "description": "Choose one of 2 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1018935,
+          1016644
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514129,
+    "name": "Live Series Diamond Pair 29",
+    "description": "Choose one of 2 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1016644,
+          1018564
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514130,
+    "name": "Live Series Diamond Pair 30",
+    "description": "Choose one of 2 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1018564,
+          1015594
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514131,
+    "name": "Live Series Diamond Pair 31",
+    "description": "Choose one of 2 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1015594,
+          1017131
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514132,
+    "name": "Live Series Diamond Pair 32",
+    "description": "Choose one of 2 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1017131,
+          1015987
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514133,
+    "name": "Live Series Diamond Pair 33",
+    "description": "Choose one of 2 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1015987,
+          1016578
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514134,
+    "name": "Live Series Diamond Pair 34",
+    "description": "Choose one of 2 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1016578,
+          1015532
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514135,
+    "name": "Live Series Diamond Pair 35",
+    "description": "Choose one of 2 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1015532,
+          1018935
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514136,
+    "name": "Live Series Diamond Pair 36",
+    "description": "Choose one of 2 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1018935,
+          1016644
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514137,
+    "name": "Live Series Diamond Pair 37",
+    "description": "Choose one of 2 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1016644,
+          1018564
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514138,
+    "name": "Live Series Diamond Pair 38",
+    "description": "Choose one of 2 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1018564,
+          1015594
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514139,
+    "name": "Live Series Diamond Pair 39",
+    "description": "Choose one of 2 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1015594,
+          1017131
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514140,
+    "name": "Live Series Diamond Pair 40",
+    "description": "Choose one of 2 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1017131,
+          1015987
+        ]
+      }
+    ]
+  },
+  {
+    "id": 515001,
+    "name": "Opening Series Reward",
+    "description": "Choose two of 12 pictured Show 24 Live Series players.",
+    "texture": "CPACK_JUMPSTART",
+    "source": "base",
+    "cost": 0,
+    "partial_pool": true,
+    "rounds": [
+      {
+        "picks": 2,
+        "options": [
+          1019948,
+          1015499,
+          1016278,
+          1017882,
+          1017290,
+          1016123,
+          1016970,
+          1017069,
+          1017206,
+          1017269,
+          1019282,
+          1015996
+        ]
+      }
+    ]
+  },
+  {
+    "id": 515002,
+    "name": "Opening Series Diamond Choice",
+    "description": "Choose two of 9 pictured Show 24 Live Series players.",
+    "texture": "CPACK_LIVESERIES_DIAMOND",
+    "source": "base",
+    "cost": 0,
+    "partial_pool": true,
+    "rounds": [
+      {
+        "picks": 2,
+        "options": [
+          1018603,
+          1016570,
+          1018527,
+          1015985,
+          1017160,
+          1017254,
+          1018935,
+          1014580,
+          1015594
+        ]
+      }
+    ]
+  },
+  {
+    "id": 515003,
+    "name": "Pennant Chase MVP Choice",
+    "description": "Choose one of 3 pictured Show 24 Live Series players.",
+    "texture": "CPACK_LIVESERIES_DIAMOND_HIGH",
+    "source": "base",
+    "cost": 0,
+    "partial_pool": true,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1015594,
+          1015987,
+          1015532
+        ]
+      }
+    ]
+  },
+  {
+    "id": 515004,
+    "name": "Monthly Standouts Choice",
+    "description": "Choose one of 6 pictured Show 24 Live Series players.",
+    "texture": "CPACK_LIVESERIES_GOLD",
+    "source": "base",
+    "cost": 0,
+    "partial_pool": true,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1019948,
+          1017290,
+          1017065,
+          1019022,
+          1016360,
+          1014414
+        ]
+      }
+    ]
+  },
+  {
+    "id": 515005,
+    "name": "Monthly Standouts Diamond Choice",
+    "description": "Choose one of 6 pictured Show 24 Live Series players.",
+    "texture": "CPACK_LIVESERIES_DIAMOND",
+    "source": "base",
+    "cost": 0,
+    "partial_pool": true,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1017131,
+          1018527,
+          1018564,
+          1018761,
+          1015294,
+          1018935
+        ]
+      }
+    ]
+  },
+  {
+    "id": 515006,
+    "name": "AL East Rivalries Choice",
+    "description": "Choose one of 6 pictured Show 24 Live Series players.",
+    "texture": "CPACK_LIVESERIES_DIAMOND",
+    "source": "base",
+    "cost": 0,
+    "partial_pool": true,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1015987,
+          1018603,
+          1015985,
+          1016570,
+          1017542,
+          1016735
+        ]
+      }
+    ]
+  },
+  {
+    "id": 515010,
+    "name": "AL East Team Affinity Choice",
+    "description": "Choose one of 5 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "partial_pool": true,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1019318,
+          1015985,
+          1015987,
+          1016122,
+          1016570
+        ]
+      }
+    ],
+    "affinity_division": 0
+  },
+  {
+    "id": 515011,
+    "name": "AL Central Team Affinity Choice",
+    "description": "Choose one of 5 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "partial_pool": true,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1018490,
+          1015294,
+          1018564,
+          1018935,
+          1016784
+        ]
+      }
+    ],
+    "affinity_division": 1
+  },
+  {
+    "id": 515012,
+    "name": "AL West Team Affinity Choice",
+    "description": "Choose one of 5 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "partial_pool": true,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1017131,
+          1014687,
+          1017726,
+          1018527,
+          1015476
+        ]
+      }
+    ],
+    "affinity_division": 2
+  },
+  {
+    "id": 515013,
+    "name": "NL East Team Affinity Choice",
+    "description": "Choose one of 5 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "partial_pool": true,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1016644,
+          1019829,
+          1015356,
+          1015201,
+          1017069
+        ]
+      }
+    ],
+    "affinity_division": 3
+  },
+  {
+    "id": 515014,
+    "name": "NL Central Team Affinity Choice",
+    "description": "Choose one of 5 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "partial_pool": true,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1015996,
+          1019821,
+          1017573,
+          1017269,
+          1014728
+        ]
+      }
+    ],
+    "affinity_division": 4
+  },
+  {
+    "id": 515015,
+    "name": "NL West Team Affinity Choice",
+    "description": "Choose one of 5 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "partial_pool": true,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1017160,
+          1017882,
+          1015532,
+          1016802,
+          1017254
+        ]
+      }
+    ],
+    "affinity_division": 5
+  },
+  {
+    "id": 516001,
+    "name": "Box Score Highlights Choice",
+    "description": "Choose one of 6 pictured Show 24 Live Series players.",
+    "texture": "CPACK_LIVESERIES_DIAMOND",
+    "source": "base",
+    "cost": 0,
+    "partial_pool": true,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1015532,
+          1016735,
+          1014580,
+          1015499,
+          1014728,
+          1015887
+        ]
+      }
+    ]
+  },
+  {
+    "id": 516002,
+    "name": "Power and Pitching Choice",
+    "description": "Choose one of 6 pictured Show 24 Live Series players.",
+    "texture": "CPACK_LIVESERIES_DIAMOND_HIGH",
+    "source": "base",
+    "cost": 0,
+    "partial_pool": true,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1016578,
+          1017131,
+          1018564,
+          1015476,
+          1016802,
+          1015594
+        ]
+      }
+    ]
+  },
+  {
+    "id": 516003,
+    "name": "Rising Stars Choice",
+    "description": "Choose one of 10 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "partial_pool": true,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1018935,
+          1018761,
+          1018603,
+          1018527,
+          1019420,
+          1018702,
+          1017882,
+          1019821,
+          1019977,
+          1019885
+        ]
+      }
+    ]
+  },
+  {
+    "id": 516004,
+    "name": "Late-Inning Lockdown Choice",
+    "description": "Choose one of 9 pictured Show 24 Live Series players.",
+    "texture": "CPACK_LIVESERIES_DIAMOND",
+    "source": "base",
+    "cost": 0,
+    "partial_pool": true,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1016116,
+          1017269,
+          1016778,
+          1017704,
+          1017236,
+          1016286,
+          1019376,
+          1017134,
+          1015713
+        ]
+      }
+    ]
+  },
+  {
+    "id": 516005,
+    "name": "Veteran Leaders Choice",
+    "description": "Choose one of 3 pictured Show 24 Live Series players.",
+    "texture": "CPACK_LIVESERIES_DIAMOND_HIGH",
+    "source": "base",
+    "cost": 0,
+    "partial_pool": true,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1014687,
+          1014453,
+          1014903
+        ]
+      }
+    ]
+  },
+  {
+    "id": 516006,
+    "name": "Home Run Race Choice",
+    "description": "Choose one of 8 pictured Show 24 Live Series players.",
+    "texture": "CPACK_LIVESERIES_DIAMOND_HIGH",
+    "source": "base",
+    "cost": 0,
+    "partial_pool": true,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1015987,
+          1016578,
+          1017131,
+          1016644,
+          1016802,
+          1015594,
+          1016735,
+          1014580
+        ]
+      }
+    ]
+  },
+  {
+    "id": 516007,
+    "name": "Season Standouts Choice",
+    "description": "Choose one of 5 pictured Show 24 Live Series players.",
+    "texture": "CPACK_LIVESERIES_DIAMOND_HIGH",
+    "source": "base",
+    "cost": 0,
+    "partial_pool": true,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1015987,
+          1016578,
+          1018935,
+          1015532,
+          1018564
+        ]
+      }
+    ]
+  }
+]
