@@ -55,17 +55,20 @@ Seen working in the game:
 - The season path, Programs, the Team Affinity track, the Showdown draft, starting a Moment, Collect and the
   Exchanges list.
 
-The missions, programs, Moments, Conquest maps, Showdowns and season path are data files written for this
-project, in [`server/content/CUSA43942/r16/`](server/content/CUSA43942/r16/manifest.json): 43 missions,
-11 programs, nine Moments, three Conquest maps, two Showdowns and a 40-tier season path. Their names, prices
-and rewards are this project's own, not the retail game's.
+The missions, programs, Team Affinity, Moments, Conquest maps, Mini Seasons, Showdowns and season path are
+data files written for this project, in [`server/content/CUSA43942/r21/`](server/content/CUSA43942/r21/manifest.json):
+a 35-stop season path with a repeating bonus, Team Affinity chapters for all six divisions, nine Mini
+Seasons, a Moments screen with 13 groups and 58 Moments, three Conquest maps and two seven-tile Showdowns.
+Their layout follows the retail game; the cards, packs and rewards come from your own game's disc.
 
 ## Known limits
 
 - Tested on one PC so far.
 - Only game version 1.00 runs.
-- Not seen in the game yet: a won Moment, a full Showdown run (its board and final) and an exchange trade.
-- Not available: Storylines, the Moments browser and online play against other people. The Community
+- Not seen in the game yet: the content of revisions r17 to r21 (season path, Team Affinity chapters, Mini
+  Seasons, the 11-round Showdown draft, pack odds, the Moments screen), a full Showdown run and an exchange
+  trade.
+- Not available: Storylines and online play against other people. The Community
   Market is empty offline.
 - Showdown perk picks: the game has art for only seven perks, all Bronze, so Gold and Diamond picks show
   Bronze perks and the perk rounds run out after about three tiles.

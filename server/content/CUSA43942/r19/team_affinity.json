@@ -1,0 +1,2507 @@
+{
+  "season": 1,
+  "chapter": 1,
+  "claim_key": "s1c1",
+  "uniform_stand_in": {
+    "kind": "stubs",
+    "amount": 500
+  },
+  "track": [
+    {
+      "threshold": 2500,
+      "reward": {
+        "kind": "division_pack"
+      },
+      "xp": 250
+    },
+    {
+      "threshold": 5000,
+      "reward": {
+        "kind": "uniform_choice"
+      }
+    },
+    {
+      "threshold": 7500,
+      "reward": {
+        "kind": "division_pack"
+      }
+    },
+    {
+      "threshold": 10000,
+      "reward": {
+        "kind": "uniform_choice"
+      }
+    },
+    {
+      "threshold": 15000,
+      "reward": {
+        "kind": "pack",
+        "product_id": 510001
+      }
+    },
+    {
+      "threshold": 20000,
+      "reward": {
+        "kind": "division_pack"
+      }
+    },
+    {
+      "threshold": 30000,
+      "reward": {
+        "kind": "uniform_choice"
+      }
+    },
+    {
+      "threshold": 40000,
+      "reward": {
+        "kind": "pack",
+        "product_id": 510005
+      }
+    },
+    {
+      "threshold": 50000,
+      "reward": {
+        "kind": "uniform_choice"
+      }
+    },
+    {
+      "threshold": 60000,
+      "reward": {
+        "kind": "player_choice"
+      },
+      "xp": 750
+    },
+    {
+      "threshold": 70000,
+      "reward": {
+        "kind": "pack",
+        "product_id": 510001
+      }
+    },
+    {
+      "threshold": 80000,
+      "reward": {
+        "kind": "uniform_choice"
+      }
+    },
+    {
+      "threshold": 90000,
+      "reward": {
+        "kind": "pack",
+        "product_id": 510001
+      }
+    },
+    {
+      "threshold": 100000,
+      "reward": {
+        "kind": "player_choice"
+      },
+      "xp": 750
+    },
+    {
+      "threshold": 110000,
+      "reward": {
+        "kind": "pack",
+        "product_id": 510006
+      }
+    },
+    {
+      "threshold": 120000,
+      "reward": {
+        "kind": "pack",
+        "product_id": 510001
+      }
+    },
+    {
+      "threshold": 130000,
+      "reward": {
+        "kind": "player_choice"
+      }
+    },
+    {
+      "threshold": 140000,
+      "reward": {
+        "kind": "pack",
+        "product_id": 510005
+      }
+    },
+    {
+      "threshold": 150000,
+      "reward": {
+        "kind": "stubs",
+        "amount": 2000
+      }
+    },
+    {
+      "threshold": 160000,
+      "reward": {
+        "kind": "pack",
+        "product_id": 510001
+      }
+    },
+    {
+      "threshold": 170000,
+      "reward": {
+        "kind": "player_choice"
+      },
+      "xp": 750
+    },
+    {
+      "threshold": 180000,
+      "reward": {
+        "kind": "pack",
+        "product_id": 510001
+      }
+    },
+    {
+      "threshold": 190000,
+      "reward": {
+        "kind": "pack",
+        "product_id": 510001,
+        "quantity": 5
+      }
+    },
+    {
+      "threshold": 200000,
+      "reward": {
+        "kind": "player_choice"
+      },
+      "xp": 750
+    }
+  ],
+  "divisions": [
+    {
+      "division": 0,
+      "name": "AL East",
+      "short": "ALE",
+      "division_pack": 510010,
+      "player_choice": 518010,
+      "uniforms": [
+        "Baltimore Orioles Alternate 1",
+        "Boston Red Sox Home 1931",
+        "New York Yankees Home 1913",
+        "Tampa Bay Rays Alternate Home 2007",
+        "Toronto Blue Jays Road 1977"
+      ],
+      "bosses": [
+        {
+          "recorded": "Cedric Mullins",
+          "item_id": 1016903,
+          "role": "hitter"
+        },
+        {
+          "recorded": "Kevin Youkilis",
+          "item_id": 1018704,
+          "role": "hitter"
+        },
+        {
+          "recorded": "Gary S\u00e1nchez",
+          "item_id": 1016769,
+          "role": "hitter"
+        },
+        {
+          "recorded": "Evan Longoria",
+          "item_id": 1018555,
+          "role": "hitter"
+        },
+        {
+          "recorded": "Shawn Green",
+          "item_id": 1015373,
+          "role": "hitter"
+        }
+      ],
+      "tasks": [
+        {
+          "id": 741001,
+          "group": "moments",
+          "name": "Cedric Joins the 30/30 Club",
+          "description": "Win the Cedric Joins the 30/30 Club Moment once on Veteran.",
+          "ta": 3000,
+          "repeatable": false,
+          "evaluator": "moment",
+          "target": 1,
+          "moment_id": 733301
+        },
+        {
+          "id": 741002,
+          "group": "moments",
+          "name": "Youk Gotta Be Kidding Me!",
+          "description": "Win the Youk Gotta Be Kidding Me! Moment once on Veteran.",
+          "ta": 3000,
+          "repeatable": false,
+          "evaluator": "moment",
+          "target": 1,
+          "moment_id": 733302
+        },
+        {
+          "id": 741003,
+          "group": "moments",
+          "name": "Face of the S\u00e1nchize",
+          "description": "Win the Face of the S\u00e1nchize Moment once on Veteran.",
+          "ta": 3000,
+          "repeatable": false,
+          "evaluator": "moment",
+          "target": 1,
+          "moment_id": 733303
+        },
+        {
+          "id": 741004,
+          "group": "moments",
+          "name": "Longo Laces Baseballs",
+          "description": "Win the Longo Laces Baseballs Moment once on Veteran.",
+          "ta": 3000,
+          "repeatable": false,
+          "evaluator": "moment",
+          "target": 1,
+          "moment_id": 733304
+        },
+        {
+          "id": 741005,
+          "group": "moments",
+          "name": "Shawn Has the Green Light",
+          "description": "Win the Shawn Has the Green Light Moment once on Veteran.",
+          "ta": 3000,
+          "repeatable": false,
+          "evaluator": "moment",
+          "target": 1,
+          "moment_id": 733305
+        },
+        {
+          "id": 741011,
+          "group": "pxp",
+          "name": "with Orioles",
+          "description": "REPEATABLE: Tally 1,500 Parallel XP (PXP) with Orioles players.",
+          "ta": 6000,
+          "repeatable": true,
+          "evaluator": "pxp",
+          "target": 1500,
+          "clubs": [
+            0
+          ]
+        },
+        {
+          "id": 741012,
+          "group": "pxp",
+          "name": "with Red Sox",
+          "description": "REPEATABLE: Tally 1,500 Parallel XP (PXP) with Red Sox players.",
+          "ta": 6000,
+          "repeatable": true,
+          "evaluator": "pxp",
+          "target": 1500,
+          "clubs": [
+            1
+          ]
+        },
+        {
+          "id": 741013,
+          "group": "pxp",
+          "name": "with Yankees",
+          "description": "REPEATABLE: Tally 1,500 Parallel XP (PXP) with Yankees players.",
+          "ta": 6000,
+          "repeatable": true,
+          "evaluator": "pxp",
+          "target": 1500,
+          "clubs": [
+            2
+          ]
+        },
+        {
+          "id": 741014,
+          "group": "pxp",
+          "name": "with Rays",
+          "description": "REPEATABLE: Tally 1,500 Parallel XP (PXP) with Rays players.",
+          "ta": 6000,
+          "repeatable": true,
+          "evaluator": "pxp",
+          "target": 1500,
+          "clubs": [
+            3
+          ]
+        },
+        {
+          "id": 741015,
+          "group": "pxp",
+          "name": "with Blue Jays",
+          "description": "REPEATABLE: Tally 1,500 Parallel XP (PXP) with Blue Jays players.",
+          "ta": 6000,
+          "repeatable": true,
+          "evaluator": "pxp",
+          "target": 1500,
+          "clubs": [
+            4
+          ]
+        },
+        {
+          "id": 741016,
+          "group": "pxp",
+          "name": "with ALE Bosses",
+          "description": "REPEATABLE: Tally 500 Parallel XP (PXP) with Mullins, Casas, Trevino, Paredes and Springer.",
+          "ta": 3000,
+          "repeatable": true,
+          "evaluator": "pxp",
+          "target": 500,
+          "bosses": "all"
+        },
+        {
+          "id": 741021,
+          "group": "single_player",
+          "name": "Hits w/ALE Players",
+          "description": "REPEATABLE: Tally 30 hits with AL East players in single player Diamond Dynasty modes.",
+          "ta": 10000,
+          "repeatable": true,
+          "evaluator": "stat",
+          "stat": "hits",
+          "target": 30,
+          "clubs": [
+            0,
+            1,
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "id": 741022,
+          "group": "single_player",
+          "name": "HR w/ALE Players",
+          "description": "REPEATABLE: Tally 20 home runs with AL East players in single player Diamond Dynasty modes.",
+          "ta": 15000,
+          "repeatable": true,
+          "evaluator": "stat",
+          "stat": "home_runs",
+          "target": 20,
+          "clubs": [
+            0,
+            1,
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "id": 741023,
+          "group": "single_player",
+          "name": "Ks w/ALE Players",
+          "description": "REPEATABLE: Tally 30 strikeouts with AL East players in single player Diamond Dynasty modes.",
+          "ta": 10000,
+          "repeatable": true,
+          "evaluator": "stat",
+          "stat": "pitching_strikeouts",
+          "target": 30,
+          "clubs": [
+            0,
+            1,
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "id": 741024,
+          "group": "single_player",
+          "name": "All-Star: RBI w/ALE Players",
+          "description": "Tally 20 runs batted in (RBI) on All-Star difficulty or higher with AL East players in single player Diamond Dynasty modes.",
+          "ta": 10000,
+          "repeatable": false,
+          "evaluator": "stat",
+          "stat": "rbi",
+          "target": 20,
+          "clubs": [
+            0,
+            1,
+            2,
+            3,
+            4
+          ],
+          "min_difficulty": "All-Star"
+        },
+        {
+          "id": 741025,
+          "group": "single_player",
+          "name": "Hall of Fame: XBH w/ALE Players",
+          "description": "Tally 10 extra-base hits on Hall of Fame difficulty or higher with AL East players in single player Diamond Dynasty modes.",
+          "ta": 10000,
+          "repeatable": false,
+          "evaluator": "stat",
+          "stat": "extra_base_hits",
+          "target": 10,
+          "clubs": [
+            0,
+            1,
+            2,
+            3,
+            4
+          ],
+          "min_difficulty": "Hall of Fame"
+        },
+        {
+          "id": 741026,
+          "group": "single_player",
+          "name": "Legend: Get on Base w/ALE Players",
+          "description": "Get on base 6 times on Legend difficulty with AL East players in single player Diamond Dynasty modes.",
+          "ta": 12500,
+          "repeatable": false,
+          "evaluator": "stat",
+          "stat": "on_base",
+          "target": 6,
+          "clubs": [
+            0,
+            1,
+            2,
+            3,
+            4
+          ],
+          "min_difficulty": "Legend"
+        },
+        {
+          "id": 741027,
+          "group": "single_player",
+          "name": "TB w/ALE Bosses",
+          "description": "REPEATABLE: Tally 20 total bases with Mullins, Casas, Trevino, Paredes and Springer in single player Diamond Dynasty modes.",
+          "ta": 15000,
+          "repeatable": true,
+          "evaluator": "stat",
+          "stat": "total_bases",
+          "target": 20,
+          "bosses": "hitters"
+        },
+        {
+          "id": 741031,
+          "group": "exchanges",
+          "name": "AL East Players I",
+          "description": "Exchange Players from the Orioles, Red Sox, Yankees, Rays and Blue Jays.",
+          "ta": 1000,
+          "repeatable": false,
+          "evaluator": "exchange",
+          "target": 5000,
+          "clubs": [
+            0,
+            1,
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "id": 741032,
+          "group": "exchanges",
+          "name": "AL East Players II",
+          "description": "Exchange Players from the Orioles, Red Sox, Yankees, Rays and Blue Jays.",
+          "ta": 2000,
+          "repeatable": false,
+          "evaluator": "exchange",
+          "target": 10000,
+          "clubs": [
+            0,
+            1,
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "id": 741033,
+          "group": "exchanges",
+          "name": "AL East Players III",
+          "description": "Exchange Players from the Orioles, Red Sox, Yankees, Rays and Blue Jays.",
+          "ta": 4000,
+          "repeatable": false,
+          "evaluator": "exchange",
+          "target": 20000,
+          "clubs": [
+            0,
+            1,
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "id": 741034,
+          "group": "exchanges",
+          "name": "AL East Players IV",
+          "description": "Exchange Players from the Orioles, Red Sox, Yankees, Rays and Blue Jays.",
+          "ta": 10000,
+          "repeatable": false,
+          "evaluator": "exchange",
+          "target": 50000,
+          "clubs": [
+            0,
+            1,
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "id": 741035,
+          "group": "exchanges",
+          "name": "AL East Players V",
+          "description": "Exchange Players from the Orioles, Red Sox, Yankees, Rays and Blue Jays.",
+          "ta": 20000,
+          "repeatable": false,
+          "evaluator": "exchange",
+          "target": 100000,
+          "clubs": [
+            0,
+            1,
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "id": 741041,
+          "group": "conquest",
+          "name": "TA EAST - S1: C1 Conquest",
+          "description": "Complete all Batter Up 3: Pennant Chase Conquest goals.",
+          "ta": 30000,
+          "repeatable": false,
+          "evaluator": "conquest",
+          "target": 1,
+          "map_id": 103
+        }
+      ]
+    },
+    {
+      "division": 1,
+      "name": "AL Central",
+      "short": "ALC",
+      "division_pack": 510011,
+      "player_choice": 518011,
+      "uniforms": [
+        "Chicago White Sox Alternate 2",
+        "Cleveland Home 1989",
+        "Detroit Tigers Road 1905",
+        "Kansas City Royals Alternate Home 2003",
+        "Minnesota Twins Road 1978"
+      ],
+      "bosses": [
+        {
+          "recorded": "Jos\u00e9 Abreu",
+          "item_id": 1015324,
+          "role": "hitter"
+        },
+        {
+          "recorded": "Emmanuel Clase",
+          "item_id": 1017227,
+          "role": "pitcher"
+        },
+        {
+          "recorded": "Iv\u00e1n Rodr\u00edguez",
+          "item_id": 1017217,
+          "role": "hitter"
+        },
+        {
+          "recorded": "Zack Greinke",
+          "item_id": 1019727,
+          "role": "pitcher"
+        },
+        {
+          "recorded": "Brian Dozier",
+          "item_id": 1020584,
+          "role": "hitter"
+        }
+      ],
+      "tasks": [
+        {
+          "id": 741101,
+          "group": "moments",
+          "name": "Jos\u00e9 Jumps at the Opportunity",
+          "description": "Win the Jos\u00e9 Jumps at the Opportunity Moment once on Veteran.",
+          "ta": 3000,
+          "repeatable": false,
+          "evaluator": "moment",
+          "target": 1,
+          "moment_id": 733306
+        },
+        {
+          "id": 741102,
+          "group": "moments",
+          "name": "Pudge Puts on a Show",
+          "description": "Win the Pudge Puts on a Show Moment once on Veteran.",
+          "ta": 3000,
+          "repeatable": false,
+          "evaluator": "moment",
+          "target": 1,
+          "moment_id": 733307
+        },
+        {
+          "id": 741103,
+          "group": "moments",
+          "name": "Dozier Delivers",
+          "description": "Win the Dozier Delivers Moment once on Veteran.",
+          "ta": 3000,
+          "repeatable": false,
+          "evaluator": "moment",
+          "target": 1,
+          "moment_id": 733308
+        },
+        {
+          "id": 741111,
+          "group": "pxp",
+          "name": "with White Sox",
+          "description": "REPEATABLE: Tally 1,500 Parallel XP (PXP) with White Sox players.",
+          "ta": 6000,
+          "repeatable": true,
+          "evaluator": "pxp",
+          "target": 1500,
+          "clubs": [
+            5
+          ]
+        },
+        {
+          "id": 741112,
+          "group": "pxp",
+          "name": "with Guardians",
+          "description": "REPEATABLE: Tally 1,500 Parallel XP (PXP) with Guardians players.",
+          "ta": 6000,
+          "repeatable": true,
+          "evaluator": "pxp",
+          "target": 1500,
+          "clubs": [
+            6
+          ]
+        },
+        {
+          "id": 741113,
+          "group": "pxp",
+          "name": "with Tigers",
+          "description": "REPEATABLE: Tally 1,500 Parallel XP (PXP) with Tigers players.",
+          "ta": 6000,
+          "repeatable": true,
+          "evaluator": "pxp",
+          "target": 1500,
+          "clubs": [
+            7
+          ]
+        },
+        {
+          "id": 741114,
+          "group": "pxp",
+          "name": "with Royals",
+          "description": "REPEATABLE: Tally 1,500 Parallel XP (PXP) with Royals players.",
+          "ta": 6000,
+          "repeatable": true,
+          "evaluator": "pxp",
+          "target": 1500,
+          "clubs": [
+            8
+          ]
+        },
+        {
+          "id": 741115,
+          "group": "pxp",
+          "name": "with Twins",
+          "description": "REPEATABLE: Tally 1,500 Parallel XP (PXP) with Twins players.",
+          "ta": 6000,
+          "repeatable": true,
+          "evaluator": "pxp",
+          "target": 1500,
+          "clubs": [
+            9
+          ]
+        },
+        {
+          "id": 741116,
+          "group": "pxp",
+          "name": "with ALC Bosses",
+          "description": "REPEATABLE: Tally 500 Parallel XP (PXP) with Abreu, Clase, Rogers, Ragans and Julien.",
+          "ta": 3000,
+          "repeatable": true,
+          "evaluator": "pxp",
+          "target": 500,
+          "bosses": "all"
+        },
+        {
+          "id": 741121,
+          "group": "single_player",
+          "name": "Hits w/ALC Players",
+          "description": "REPEATABLE: Tally 30 hits with AL Central players in single player Diamond Dynasty modes.",
+          "ta": 10000,
+          "repeatable": true,
+          "evaluator": "stat",
+          "stat": "hits",
+          "target": 30,
+          "clubs": [
+            5,
+            6,
+            7,
+            8,
+            9
+          ]
+        },
+        {
+          "id": 741122,
+          "group": "single_player",
+          "name": "HR w/ALC Players",
+          "description": "REPEATABLE: Tally 20 home runs with AL Central players in single player Diamond Dynasty modes.",
+          "ta": 15000,
+          "repeatable": true,
+          "evaluator": "stat",
+          "stat": "home_runs",
+          "target": 20,
+          "clubs": [
+            5,
+            6,
+            7,
+            8,
+            9
+          ]
+        },
+        {
+          "id": 741123,
+          "group": "single_player",
+          "name": "Ks w/ALC Players",
+          "description": "REPEATABLE: Tally 30 strikeouts with AL Central players in single player Diamond Dynasty modes.",
+          "ta": 10000,
+          "repeatable": true,
+          "evaluator": "stat",
+          "stat": "pitching_strikeouts",
+          "target": 30,
+          "clubs": [
+            5,
+            6,
+            7,
+            8,
+            9
+          ]
+        },
+        {
+          "id": 741124,
+          "group": "single_player",
+          "name": "All-Star: RBI w/ALC Players",
+          "description": "Tally 20 runs batted in (RBI) on All-Star difficulty or higher with AL Central players in single player Diamond Dynasty modes.",
+          "ta": 10000,
+          "repeatable": false,
+          "evaluator": "stat",
+          "stat": "rbi",
+          "target": 20,
+          "clubs": [
+            5,
+            6,
+            7,
+            8,
+            9
+          ],
+          "min_difficulty": "All-Star"
+        },
+        {
+          "id": 741125,
+          "group": "single_player",
+          "name": "Hall of Fame: XBH w/ALC Players",
+          "description": "Tally 10 extra-base hits on Hall of Fame difficulty or higher with AL Central players in single player Diamond Dynasty modes.",
+          "ta": 10000,
+          "repeatable": false,
+          "evaluator": "stat",
+          "stat": "extra_base_hits",
+          "target": 10,
+          "clubs": [
+            5,
+            6,
+            7,
+            8,
+            9
+          ],
+          "min_difficulty": "Hall of Fame"
+        },
+        {
+          "id": 741126,
+          "group": "single_player",
+          "name": "Legend: Get on Base w/ALC Players",
+          "description": "Get on base 6 times on Legend difficulty with AL Central players in single player Diamond Dynasty modes.",
+          "ta": 12500,
+          "repeatable": false,
+          "evaluator": "stat",
+          "stat": "on_base",
+          "target": 6,
+          "clubs": [
+            5,
+            6,
+            7,
+            8,
+            9
+          ],
+          "min_difficulty": "Legend"
+        },
+        {
+          "id": 741127,
+          "group": "single_player",
+          "name": "TB w/ALC Bosses",
+          "description": "REPEATABLE: Tally 20 total bases with Abreu, Rogers and Julien in single player Diamond Dynasty modes.",
+          "ta": 15000,
+          "repeatable": true,
+          "evaluator": "stat",
+          "stat": "total_bases",
+          "target": 20,
+          "bosses": "hitters"
+        },
+        {
+          "id": 741128,
+          "group": "single_player",
+          "name": "IP w/ALC Bosses",
+          "description": "REPEATABLE: Tally 9 innings pitched with Clase and Ragans in single player Diamond Dynasty modes.",
+          "ta": 10000,
+          "repeatable": true,
+          "evaluator": "stat",
+          "stat": "innings_pitched",
+          "target": 9,
+          "bosses": "pitchers"
+        },
+        {
+          "id": 741131,
+          "group": "exchanges",
+          "name": "AL Central Players I",
+          "description": "Exchange Players from the White Sox, Guardians, Tigers, Royals and Twins.",
+          "ta": 1000,
+          "repeatable": false,
+          "evaluator": "exchange",
+          "target": 5000,
+          "clubs": [
+            5,
+            6,
+            7,
+            8,
+            9
+          ]
+        },
+        {
+          "id": 741132,
+          "group": "exchanges",
+          "name": "AL Central Players II",
+          "description": "Exchange Players from the White Sox, Guardians, Tigers, Royals and Twins.",
+          "ta": 2000,
+          "repeatable": false,
+          "evaluator": "exchange",
+          "target": 10000,
+          "clubs": [
+            5,
+            6,
+            7,
+            8,
+            9
+          ]
+        },
+        {
+          "id": 741133,
+          "group": "exchanges",
+          "name": "AL Central Players III",
+          "description": "Exchange Players from the White Sox, Guardians, Tigers, Royals and Twins.",
+          "ta": 4000,
+          "repeatable": false,
+          "evaluator": "exchange",
+          "target": 20000,
+          "clubs": [
+            5,
+            6,
+            7,
+            8,
+            9
+          ]
+        },
+        {
+          "id": 741134,
+          "group": "exchanges",
+          "name": "AL Central Players IV",
+          "description": "Exchange Players from the White Sox, Guardians, Tigers, Royals and Twins.",
+          "ta": 10000,
+          "repeatable": false,
+          "evaluator": "exchange",
+          "target": 50000,
+          "clubs": [
+            5,
+            6,
+            7,
+            8,
+            9
+          ]
+        },
+        {
+          "id": 741135,
+          "group": "exchanges",
+          "name": "AL Central Players V",
+          "description": "Exchange Players from the White Sox, Guardians, Tigers, Royals and Twins.",
+          "ta": 20000,
+          "repeatable": false,
+          "evaluator": "exchange",
+          "target": 100000,
+          "clubs": [
+            5,
+            6,
+            7,
+            8,
+            9
+          ]
+        },
+        {
+          "id": 741141,
+          "group": "conquest",
+          "name": "TA CENTRAL - S1: C1 Conquest",
+          "description": "Complete all Batter Up 2: Opening Series Conquest goals.",
+          "ta": 30000,
+          "repeatable": false,
+          "evaluator": "conquest",
+          "target": 1,
+          "map_id": 102
+        }
+      ],
+      "stop_xp": {
+        "17": 750
+      }
+    },
+    {
+      "division": 2,
+      "name": "AL West",
+      "short": "ALW",
+      "division_pack": 510012,
+      "player_choice": 518012,
+      "uniforms": [
+        "Houston Astros Alternate Road 2001",
+        "Los Angeles Angels Home 2001",
+        "Oakland Athletics Alternate 2",
+        "Seattle Mariners Alternate 1",
+        "Texas Rangers Home 1977"
+      ],
+      "bosses": [
+        {
+          "recorded": "Carlos Correa",
+          "item_id": 1015347,
+          "role": "hitter"
+        },
+        {
+          "recorded": "Raisel Iglesias",
+          "item_id": 1015713,
+          "role": "pitcher"
+        },
+        {
+          "recorded": "Rickey Henderson",
+          "item_id": 1017263,
+          "role": "hitter"
+        },
+        {
+          "recorded": "Mitch Haniger",
+          "item_id": 1016203,
+          "role": "hitter"
+        },
+        {
+          "recorded": "Jos\u00e9 Leclerc",
+          "item_id": 1016153,
+          "role": "pitcher"
+        }
+      ],
+      "tasks": [
+        {
+          "id": 741201,
+          "group": "moments",
+          "name": "Correa's Impressive Start",
+          "description": "Win the Correa's Impressive Start Moment once on Veteran.",
+          "ta": 3000,
+          "repeatable": false,
+          "evaluator": "moment",
+          "target": 1,
+          "moment_id": 733309
+        },
+        {
+          "id": 741202,
+          "group": "moments",
+          "name": "Rickey Does It All",
+          "description": "Win the Rickey Does It All Moment once on Veteran.",
+          "ta": 3000,
+          "repeatable": false,
+          "evaluator": "moment",
+          "target": 1,
+          "moment_id": 733310
+        },
+        {
+          "id": 741203,
+          "group": "moments",
+          "name": "Big Hit Mitch",
+          "description": "Win the Big Hit Mitch Moment once on Veteran.",
+          "ta": 3000,
+          "repeatable": false,
+          "evaluator": "moment",
+          "target": 1,
+          "moment_id": 733311
+        },
+        {
+          "id": 741211,
+          "group": "pxp",
+          "name": "with Astros",
+          "description": "REPEATABLE: Tally 1,500 Parallel XP (PXP) with Astros players.",
+          "ta": 6000,
+          "repeatable": true,
+          "evaluator": "pxp",
+          "target": 1500,
+          "clubs": [
+            10
+          ]
+        },
+        {
+          "id": 741212,
+          "group": "pxp",
+          "name": "with Angels",
+          "description": "REPEATABLE: Tally 1,500 Parallel XP (PXP) with Angels players.",
+          "ta": 6000,
+          "repeatable": true,
+          "evaluator": "pxp",
+          "target": 1500,
+          "clubs": [
+            11
+          ]
+        },
+        {
+          "id": 741213,
+          "group": "pxp",
+          "name": "with Athletics",
+          "description": "REPEATABLE: Tally 1,500 Parallel XP (PXP) with Athletics players.",
+          "ta": 6000,
+          "repeatable": true,
+          "evaluator": "pxp",
+          "target": 1500,
+          "clubs": [
+            12
+          ]
+        },
+        {
+          "id": 741214,
+          "group": "pxp",
+          "name": "with Mariners",
+          "description": "REPEATABLE: Tally 1,500 Parallel XP (PXP) with Mariners players.",
+          "ta": 6000,
+          "repeatable": true,
+          "evaluator": "pxp",
+          "target": 1500,
+          "clubs": [
+            13
+          ]
+        },
+        {
+          "id": 741215,
+          "group": "pxp",
+          "name": "with Rangers",
+          "description": "REPEATABLE: Tally 1,500 Parallel XP (PXP) with Rangers players.",
+          "ta": 6000,
+          "repeatable": true,
+          "evaluator": "pxp",
+          "target": 1500,
+          "clubs": [
+            14
+          ]
+        },
+        {
+          "id": 741216,
+          "group": "pxp",
+          "name": "with ALW Bosses",
+          "description": "REPEATABLE: Tally 500 Parallel XP (PXP) with Correa, Iglesias, Brown, Haniger and Leclerc.",
+          "ta": 3000,
+          "repeatable": true,
+          "evaluator": "pxp",
+          "target": 500,
+          "bosses": "all"
+        },
+        {
+          "id": 741221,
+          "group": "single_player",
+          "name": "Hits w/ALW Players",
+          "description": "REPEATABLE: Tally 30 hits with AL West players in single player Diamond Dynasty modes.",
+          "ta": 10000,
+          "repeatable": true,
+          "evaluator": "stat",
+          "stat": "hits",
+          "target": 30,
+          "clubs": [
+            10,
+            11,
+            12,
+            13,
+            14
+          ]
+        },
+        {
+          "id": 741222,
+          "group": "single_player",
+          "name": "HR w/ALW Players",
+          "description": "REPEATABLE: Tally 20 home runs with AL West players in single player Diamond Dynasty modes.",
+          "ta": 15000,
+          "repeatable": true,
+          "evaluator": "stat",
+          "stat": "home_runs",
+          "target": 20,
+          "clubs": [
+            10,
+            11,
+            12,
+            13,
+            14
+          ]
+        },
+        {
+          "id": 741223,
+          "group": "single_player",
+          "name": "Ks w/ALW Players",
+          "description": "REPEATABLE: Tally 30 strikeouts with AL West players in single player Diamond Dynasty modes.",
+          "ta": 10000,
+          "repeatable": true,
+          "evaluator": "stat",
+          "stat": "pitching_strikeouts",
+          "target": 30,
+          "clubs": [
+            10,
+            11,
+            12,
+            13,
+            14
+          ]
+        },
+        {
+          "id": 741224,
+          "group": "single_player",
+          "name": "All-Star: RBI w/ALW Players",
+          "description": "Tally 20 runs batted in (RBI) on All-Star difficulty or higher with AL West players in single player Diamond Dynasty modes.",
+          "ta": 10000,
+          "repeatable": false,
+          "evaluator": "stat",
+          "stat": "rbi",
+          "target": 20,
+          "clubs": [
+            10,
+            11,
+            12,
+            13,
+            14
+          ],
+          "min_difficulty": "All-Star"
+        },
+        {
+          "id": 741225,
+          "group": "single_player",
+          "name": "Hall of Fame: XBH w/ALW Players",
+          "description": "Tally 10 extra-base hits on Hall of Fame difficulty or higher with AL West players in single player Diamond Dynasty modes.",
+          "ta": 10000,
+          "repeatable": false,
+          "evaluator": "stat",
+          "stat": "extra_base_hits",
+          "target": 10,
+          "clubs": [
+            10,
+            11,
+            12,
+            13,
+            14
+          ],
+          "min_difficulty": "Hall of Fame"
+        },
+        {
+          "id": 741226,
+          "group": "single_player",
+          "name": "Legend: Get on Base w/ALW Players",
+          "description": "Get on base 6 times on Legend difficulty with AL West players in single player Diamond Dynasty modes.",
+          "ta": 12500,
+          "repeatable": false,
+          "evaluator": "stat",
+          "stat": "on_base",
+          "target": 6,
+          "clubs": [
+            10,
+            11,
+            12,
+            13,
+            14
+          ],
+          "min_difficulty": "Legend"
+        },
+        {
+          "id": 741227,
+          "group": "single_player",
+          "name": "TB w/ALW Bosses",
+          "description": "REPEATABLE: Tally 20 total bases with Correa, Brown and Haniger in single player Diamond Dynasty modes.",
+          "ta": 15000,
+          "repeatable": true,
+          "evaluator": "stat",
+          "stat": "total_bases",
+          "target": 20,
+          "bosses": "hitters"
+        },
+        {
+          "id": 741228,
+          "group": "single_player",
+          "name": "IP w/ALW Bosses",
+          "description": "REPEATABLE: Tally 3 innings pitched with Iglesias and Leclerc in single player Diamond Dynasty modes.",
+          "ta": 10000,
+          "repeatable": true,
+          "evaluator": "stat",
+          "stat": "innings_pitched",
+          "target": 3,
+          "bosses": "pitchers"
+        },
+        {
+          "id": 741231,
+          "group": "exchanges",
+          "name": "AL West Players I",
+          "description": "Exchange Players from the Astros, Angels, Athletics, Mariners and Rangers.",
+          "ta": 1000,
+          "repeatable": false,
+          "evaluator": "exchange",
+          "target": 5000,
+          "clubs": [
+            10,
+            11,
+            12,
+            13,
+            14
+          ]
+        },
+        {
+          "id": 741232,
+          "group": "exchanges",
+          "name": "AL West Players II",
+          "description": "Exchange Players from the Astros, Angels, Athletics, Mariners and Rangers.",
+          "ta": 2000,
+          "repeatable": false,
+          "evaluator": "exchange",
+          "target": 10000,
+          "clubs": [
+            10,
+            11,
+            12,
+            13,
+            14
+          ]
+        },
+        {
+          "id": 741233,
+          "group": "exchanges",
+          "name": "AL West Players III",
+          "description": "Exchange Players from the Astros, Angels, Athletics, Mariners and Rangers.",
+          "ta": 4000,
+          "repeatable": false,
+          "evaluator": "exchange",
+          "target": 20000,
+          "clubs": [
+            10,
+            11,
+            12,
+            13,
+            14
+          ]
+        },
+        {
+          "id": 741234,
+          "group": "exchanges",
+          "name": "AL West Players IV",
+          "description": "Exchange Players from the Astros, Angels, Athletics, Mariners and Rangers.",
+          "ta": 10000,
+          "repeatable": false,
+          "evaluator": "exchange",
+          "target": 50000,
+          "clubs": [
+            10,
+            11,
+            12,
+            13,
+            14
+          ]
+        },
+        {
+          "id": 741235,
+          "group": "exchanges",
+          "name": "AL West Players V",
+          "description": "Exchange Players from the Astros, Angels, Athletics, Mariners and Rangers.",
+          "ta": 20000,
+          "repeatable": false,
+          "evaluator": "exchange",
+          "target": 100000,
+          "clubs": [
+            10,
+            11,
+            12,
+            13,
+            14
+          ]
+        },
+        {
+          "id": 741241,
+          "group": "conquest",
+          "name": "TA WEST - S1: C1 Conquest",
+          "description": "Complete all Batter Up 3: Pennant Chase Conquest goals.",
+          "ta": 30000,
+          "repeatable": false,
+          "evaluator": "conquest",
+          "target": 1,
+          "map_id": 103
+        }
+      ]
+    },
+    {
+      "division": 3,
+      "name": "NL East",
+      "short": "NLE",
+      "division_pack": 510013,
+      "player_choice": 518013,
+      "uniforms": [
+        "Atlanta Braves Home 1972",
+        "Miami Marlins Home 2012",
+        "New York Mets Road 1985",
+        "Philadelphia Phillies Home 1974",
+        "Washington Nationals Home 1992"
+      ],
+      "bosses": [
+        {
+          "recorded": "David Justice",
+          "item_id": 1016644,
+          "role": "hitter"
+        },
+        {
+          "recorded": "Giancarlo Stanton",
+          "item_id": 1014854,
+          "role": "hitter"
+        },
+        {
+          "recorded": "David Wright",
+          "item_id": 1018683,
+          "role": "hitter"
+        },
+        {
+          "recorded": "Billy Wagner",
+          "item_id": 1016360,
+          "role": "pitcher"
+        },
+        {
+          "recorded": "Vladimir Guerrero",
+          "item_id": 1017069,
+          "role": "hitter"
+        }
+      ],
+      "tasks": [
+        {
+          "id": 741301,
+          "group": "moments",
+          "name": "Justice for All",
+          "description": "Win the Justice for All Moment once on Veteran.",
+          "ta": 3000,
+          "repeatable": false,
+          "evaluator": "moment",
+          "target": 1,
+          "moment_id": 733312
+        },
+        {
+          "id": 741302,
+          "group": "moments",
+          "name": "Stanton the Slugger",
+          "description": "Win the Stanton the Slugger Moment once on Veteran.",
+          "ta": 3000,
+          "repeatable": false,
+          "evaluator": "moment",
+          "target": 1,
+          "moment_id": 733313
+        },
+        {
+          "id": 741303,
+          "group": "moments",
+          "name": "The Wright One for the Job",
+          "description": "Win the The Wright One for the Job Moment once on Veteran.",
+          "ta": 3000,
+          "repeatable": false,
+          "evaluator": "moment",
+          "target": 1,
+          "moment_id": 733314
+        },
+        {
+          "id": 741304,
+          "group": "moments",
+          "name": "Cover Athlete Sr. Delivers",
+          "description": "Win the Cover Athlete Sr. Delivers Moment once on Veteran.",
+          "ta": 3000,
+          "repeatable": false,
+          "evaluator": "moment",
+          "target": 1,
+          "moment_id": 733315
+        },
+        {
+          "id": 741311,
+          "group": "pxp",
+          "name": "with Braves",
+          "description": "REPEATABLE: Tally 1,500 Parallel XP (PXP) with Braves players.",
+          "ta": 6000,
+          "repeatable": true,
+          "evaluator": "pxp",
+          "target": 1500,
+          "clubs": [
+            15
+          ]
+        },
+        {
+          "id": 741312,
+          "group": "pxp",
+          "name": "with Marlins",
+          "description": "REPEATABLE: Tally 1,500 Parallel XP (PXP) with Marlins players.",
+          "ta": 6000,
+          "repeatable": true,
+          "evaluator": "pxp",
+          "target": 1500,
+          "clubs": [
+            16
+          ]
+        },
+        {
+          "id": 741313,
+          "group": "pxp",
+          "name": "with Mets",
+          "description": "REPEATABLE: Tally 1,500 Parallel XP (PXP) with Mets players.",
+          "ta": 6000,
+          "repeatable": true,
+          "evaluator": "pxp",
+          "target": 1500,
+          "clubs": [
+            17
+          ]
+        },
+        {
+          "id": 741314,
+          "group": "pxp",
+          "name": "with Phillies",
+          "description": "REPEATABLE: Tally 1,500 Parallel XP (PXP) with Phillies players.",
+          "ta": 6000,
+          "repeatable": true,
+          "evaluator": "pxp",
+          "target": 1500,
+          "clubs": [
+            18
+          ]
+        },
+        {
+          "id": 741315,
+          "group": "pxp",
+          "name": "with Nationals",
+          "description": "REPEATABLE: Tally 1,500 Parallel XP (PXP) with Nationals players.",
+          "ta": 6000,
+          "repeatable": true,
+          "evaluator": "pxp",
+          "target": 1500,
+          "clubs": [
+            19
+          ]
+        },
+        {
+          "id": 741316,
+          "group": "pxp",
+          "name": "with NLE Bosses",
+          "description": "REPEATABLE: Tally 500 Parallel XP (PXP) with Acu\u00f1a Jr., Stanton, Baty, Alvarado and Thomas.",
+          "ta": 3000,
+          "repeatable": true,
+          "evaluator": "pxp",
+          "target": 500,
+          "bosses": "all"
+        },
+        {
+          "id": 741321,
+          "group": "single_player",
+          "name": "Hits w/NLE Players",
+          "description": "REPEATABLE: Tally 30 hits with NL East players in single player Diamond Dynasty modes.",
+          "ta": 10000,
+          "repeatable": true,
+          "evaluator": "stat",
+          "stat": "hits",
+          "target": 30,
+          "clubs": [
+            15,
+            16,
+            17,
+            18,
+            19
+          ]
+        },
+        {
+          "id": 741322,
+          "group": "single_player",
+          "name": "HR w/NLE Players",
+          "description": "REPEATABLE: Tally 20 home runs with NL East players in single player Diamond Dynasty modes.",
+          "ta": 15000,
+          "repeatable": true,
+          "evaluator": "stat",
+          "stat": "home_runs",
+          "target": 20,
+          "clubs": [
+            15,
+            16,
+            17,
+            18,
+            19
+          ]
+        },
+        {
+          "id": 741323,
+          "group": "single_player",
+          "name": "Ks w/NLE Players",
+          "description": "REPEATABLE: Tally 30 strikeouts with NL East players in single player Diamond Dynasty modes.",
+          "ta": 10000,
+          "repeatable": true,
+          "evaluator": "stat",
+          "stat": "pitching_strikeouts",
+          "target": 30,
+          "clubs": [
+            15,
+            16,
+            17,
+            18,
+            19
+          ]
+        },
+        {
+          "id": 741324,
+          "group": "single_player",
+          "name": "All-Star: RBI w/NLE Players",
+          "description": "Tally 20 runs batted in (RBI) on All-Star difficulty or higher with NL East players in single player Diamond Dynasty modes.",
+          "ta": 10000,
+          "repeatable": false,
+          "evaluator": "stat",
+          "stat": "rbi",
+          "target": 20,
+          "clubs": [
+            15,
+            16,
+            17,
+            18,
+            19
+          ],
+          "min_difficulty": "All-Star"
+        },
+        {
+          "id": 741325,
+          "group": "single_player",
+          "name": "Hall of Fame: XBH w/NLE Players",
+          "description": "Tally 10 extra-base hits on Hall of Fame difficulty or higher with NL East players in single player Diamond Dynasty modes.",
+          "ta": 10000,
+          "repeatable": false,
+          "evaluator": "stat",
+          "stat": "extra_base_hits",
+          "target": 10,
+          "clubs": [
+            15,
+            16,
+            17,
+            18,
+            19
+          ],
+          "min_difficulty": "Hall of Fame"
+        },
+        {
+          "id": 741326,
+          "group": "single_player",
+          "name": "Legend: Get on Base w/NLE Players",
+          "description": "Get on base 6 times on Legend difficulty with NL East players in single player Diamond Dynasty modes.",
+          "ta": 12500,
+          "repeatable": false,
+          "evaluator": "stat",
+          "stat": "on_base",
+          "target": 6,
+          "clubs": [
+            15,
+            16,
+            17,
+            18,
+            19
+          ],
+          "min_difficulty": "Legend"
+        },
+        {
+          "id": 741327,
+          "group": "single_player",
+          "name": "TB w/NLE Bosses",
+          "description": "REPEATABLE: Tally 20 total bases with Acu\u00f1a Jr., Stanton, Baty and Thomas in single player Diamond Dynasty modes.",
+          "ta": 15000,
+          "repeatable": true,
+          "evaluator": "stat",
+          "stat": "total_bases",
+          "target": 20,
+          "bosses": "hitters"
+        },
+        {
+          "id": 741328,
+          "group": "single_player",
+          "name": "IP w/NLE Boss",
+          "description": "REPEATABLE: Tally 3 innings pitched with Alvarado in single player Diamond Dynasty modes.",
+          "ta": 10000,
+          "repeatable": true,
+          "evaluator": "stat",
+          "stat": "innings_pitched",
+          "target": 3,
+          "bosses": "pitchers"
+        },
+        {
+          "id": 741331,
+          "group": "exchanges",
+          "name": "NL East Players I",
+          "description": "Exchange Players from the Braves, Marlins, Mets, Phillies and Nationals.",
+          "ta": 1000,
+          "repeatable": false,
+          "evaluator": "exchange",
+          "target": 5000,
+          "clubs": [
+            15,
+            16,
+            17,
+            18,
+            19
+          ]
+        },
+        {
+          "id": 741332,
+          "group": "exchanges",
+          "name": "NL East Players II",
+          "description": "Exchange Players from the Braves, Marlins, Mets, Phillies and Nationals.",
+          "ta": 2000,
+          "repeatable": false,
+          "evaluator": "exchange",
+          "target": 10000,
+          "clubs": [
+            15,
+            16,
+            17,
+            18,
+            19
+          ]
+        },
+        {
+          "id": 741333,
+          "group": "exchanges",
+          "name": "NL East Players III",
+          "description": "Exchange Players from the Braves, Marlins, Mets, Phillies and Nationals.",
+          "ta": 4000,
+          "repeatable": false,
+          "evaluator": "exchange",
+          "target": 20000,
+          "clubs": [
+            15,
+            16,
+            17,
+            18,
+            19
+          ]
+        },
+        {
+          "id": 741334,
+          "group": "exchanges",
+          "name": "NL East Players IV",
+          "description": "Exchange Players from the Braves, Marlins, Mets, Phillies and Nationals.",
+          "ta": 10000,
+          "repeatable": false,
+          "evaluator": "exchange",
+          "target": 50000,
+          "clubs": [
+            15,
+            16,
+            17,
+            18,
+            19
+          ]
+        },
+        {
+          "id": 741335,
+          "group": "exchanges",
+          "name": "NL East Players V",
+          "description": "Exchange Players from the Braves, Marlins, Mets, Phillies and Nationals.",
+          "ta": 20000,
+          "repeatable": false,
+          "evaluator": "exchange",
+          "target": 100000,
+          "clubs": [
+            15,
+            16,
+            17,
+            18,
+            19
+          ]
+        },
+        {
+          "id": 741341,
+          "group": "conquest",
+          "name": "TA EAST - S1: C1 Conquest",
+          "description": "Complete all Batter Up 3: Pennant Chase Conquest goals.",
+          "ta": 30000,
+          "repeatable": false,
+          "evaluator": "conquest",
+          "target": 1,
+          "map_id": 103
+        }
+      ]
+    },
+    {
+      "division": 4,
+      "name": "NL Central",
+      "short": "NLC",
+      "division_pack": 510014,
+      "player_choice": 518014,
+      "uniforms": [
+        "Chicago Cubs Road 1902",
+        "Cincinnati Reds Road 1999",
+        "Milwaukee Brewers Alternate 2",
+        "Pittsburgh Pirates Road 1978",
+        "St. Louis Cardinals Road 1927"
+      ],
+      "bosses": [
+        {
+          "recorded": "Sammy Sosa",
+          "item_id": 1019948,
+          "role": "hitter"
+        },
+        {
+          "recorded": "Joey Votto",
+          "item_id": 1019964,
+          "role": "hitter"
+        },
+        {
+          "recorded": "Yasmani Grandal",
+          "item_id": 1017573,
+          "role": "hitter"
+        },
+        {
+          "recorded": "A.J. Burnett",
+          "item_id": 1016580,
+          "role": "pitcher"
+        },
+        {
+          "recorded": "Jack Flaherty",
+          "item_id": 1016516,
+          "role": "pitcher"
+        }
+      ],
+      "tasks": [
+        {
+          "id": 741401,
+          "group": "moments",
+          "name": "Sammy Swings for the Fences",
+          "description": "Win the Sammy Swings for the Fences Moment once on Veteran.",
+          "ta": 3000,
+          "repeatable": false,
+          "evaluator": "moment",
+          "target": 1,
+          "moment_id": 733316
+        },
+        {
+          "id": 741402,
+          "group": "moments",
+          "name": "Votto Brings Victory",
+          "description": "Win the Votto Brings Victory Moment once on Veteran.",
+          "ta": 3000,
+          "repeatable": false,
+          "evaluator": "moment",
+          "target": 1,
+          "moment_id": 733317
+        },
+        {
+          "id": 741403,
+          "group": "moments",
+          "name": "Golden Grandal",
+          "description": "Win the Golden Grandal Moment once on Veteran.",
+          "ta": 3000,
+          "repeatable": false,
+          "evaluator": "moment",
+          "target": 1,
+          "moment_id": 733318
+        },
+        {
+          "id": 741411,
+          "group": "pxp",
+          "name": "with Cubs",
+          "description": "REPEATABLE: Tally 1,500 Parallel XP (PXP) with Cubs players.",
+          "ta": 6000,
+          "repeatable": true,
+          "evaluator": "pxp",
+          "target": 1500,
+          "clubs": [
+            20
+          ]
+        },
+        {
+          "id": 741412,
+          "group": "pxp",
+          "name": "with Reds",
+          "description": "REPEATABLE: Tally 1,500 Parallel XP (PXP) with Reds players.",
+          "ta": 6000,
+          "repeatable": true,
+          "evaluator": "pxp",
+          "target": 1500,
+          "clubs": [
+            21
+          ]
+        },
+        {
+          "id": 741413,
+          "group": "pxp",
+          "name": "with Brewers",
+          "description": "REPEATABLE: Tally 1,500 Parallel XP (PXP) with Brewers players.",
+          "ta": 6000,
+          "repeatable": true,
+          "evaluator": "pxp",
+          "target": 1500,
+          "clubs": [
+            22
+          ]
+        },
+        {
+          "id": 741414,
+          "group": "pxp",
+          "name": "with Pirates",
+          "description": "REPEATABLE: Tally 1,500 Parallel XP (PXP) with Pirates players.",
+          "ta": 6000,
+          "repeatable": true,
+          "evaluator": "pxp",
+          "target": 1500,
+          "clubs": [
+            23
+          ]
+        },
+        {
+          "id": 741415,
+          "group": "pxp",
+          "name": "with Cardinals",
+          "description": "REPEATABLE: Tally 1,500 Parallel XP (PXP) with Cardinals players.",
+          "ta": 6000,
+          "repeatable": true,
+          "evaluator": "pxp",
+          "target": 1500,
+          "clubs": [
+            24
+          ]
+        },
+        {
+          "id": 741416,
+          "group": "pxp",
+          "name": "with NLC Bosses",
+          "description": "REPEATABLE: Tally 500 Parallel XP (PXP) with Suzuki, Steer, Contreras, Keller and Flaherty.",
+          "ta": 3000,
+          "repeatable": true,
+          "evaluator": "pxp",
+          "target": 500,
+          "bosses": "all"
+        },
+        {
+          "id": 741421,
+          "group": "single_player",
+          "name": "Hits w/NLC Players",
+          "description": "REPEATABLE: Tally 30 hits with NL Central players in single player Diamond Dynasty modes.",
+          "ta": 10000,
+          "repeatable": true,
+          "evaluator": "stat",
+          "stat": "hits",
+          "target": 30,
+          "clubs": [
+            20,
+            21,
+            22,
+            23,
+            24
+          ]
+        },
+        {
+          "id": 741422,
+          "group": "single_player",
+          "name": "HR w/NLC Players",
+          "description": "REPEATABLE: Tally 20 home runs with NL Central players in single player Diamond Dynasty modes.",
+          "ta": 15000,
+          "repeatable": true,
+          "evaluator": "stat",
+          "stat": "home_runs",
+          "target": 20,
+          "clubs": [
+            20,
+            21,
+            22,
+            23,
+            24
+          ]
+        },
+        {
+          "id": 741423,
+          "group": "single_player",
+          "name": "Ks w/NLC Players",
+          "description": "REPEATABLE: Tally 30 strikeouts with NL Central players in single player Diamond Dynasty modes.",
+          "ta": 10000,
+          "repeatable": true,
+          "evaluator": "stat",
+          "stat": "pitching_strikeouts",
+          "target": 30,
+          "clubs": [
+            20,
+            21,
+            22,
+            23,
+            24
+          ]
+        },
+        {
+          "id": 741424,
+          "group": "single_player",
+          "name": "All-Star: RBI w/NLC Players",
+          "description": "Tally 20 runs batted in (RBI) on All-Star difficulty or higher with NL Central players in single player Diamond Dynasty modes.",
+          "ta": 10000,
+          "repeatable": false,
+          "evaluator": "stat",
+          "stat": "rbi",
+          "target": 20,
+          "clubs": [
+            20,
+            21,
+            22,
+            23,
+            24
+          ],
+          "min_difficulty": "All-Star"
+        },
+        {
+          "id": 741425,
+          "group": "single_player",
+          "name": "Hall of Fame: XBH w/NLC Players",
+          "description": "Tally 10 extra-base hits on Hall of Fame difficulty or higher with NL Central players in single player Diamond Dynasty modes.",
+          "ta": 10000,
+          "repeatable": false,
+          "evaluator": "stat",
+          "stat": "extra_base_hits",
+          "target": 10,
+          "clubs": [
+            20,
+            21,
+            22,
+            23,
+            24
+          ],
+          "min_difficulty": "Hall of Fame"
+        },
+        {
+          "id": 741426,
+          "group": "single_player",
+          "name": "Legend: Get on Base w/NLC Players",
+          "description": "Get on base 6 times on Legend difficulty with NL Central players in single player Diamond Dynasty modes.",
+          "ta": 12500,
+          "repeatable": false,
+          "evaluator": "stat",
+          "stat": "on_base",
+          "target": 6,
+          "clubs": [
+            20,
+            21,
+            22,
+            23,
+            24
+          ],
+          "min_difficulty": "Legend"
+        },
+        {
+          "id": 741427,
+          "group": "single_player",
+          "name": "TB w/NLC Bosses",
+          "description": "REPEATABLE: Tally 20 total bases with Suzuki, Steer and Contreras in single player Diamond Dynasty modes.",
+          "ta": 15000,
+          "repeatable": true,
+          "evaluator": "stat",
+          "stat": "total_bases",
+          "target": 20,
+          "bosses": "hitters"
+        },
+        {
+          "id": 741428,
+          "group": "single_player",
+          "name": "IP w/NLC Bosses",
+          "description": "REPEATABLE: Tally 9 innings pitched with Keller and Flaherty in single player Diamond Dynasty modes.",
+          "ta": 10000,
+          "repeatable": true,
+          "evaluator": "stat",
+          "stat": "innings_pitched",
+          "target": 9,
+          "bosses": "pitchers"
+        },
+        {
+          "id": 741431,
+          "group": "exchanges",
+          "name": "NL Central Players I",
+          "description": "Exchange Players from the Cubs, Reds, Brewers, Pirates and Cardinals.",
+          "ta": 1000,
+          "repeatable": false,
+          "evaluator": "exchange",
+          "target": 5000,
+          "clubs": [
+            20,
+            21,
+            22,
+            23,
+            24
+          ]
+        },
+        {
+          "id": 741432,
+          "group": "exchanges",
+          "name": "NL Central Players II",
+          "description": "Exchange Players from the Cubs, Reds, Brewers, Pirates and Cardinals.",
+          "ta": 2000,
+          "repeatable": false,
+          "evaluator": "exchange",
+          "target": 10000,
+          "clubs": [
+            20,
+            21,
+            22,
+            23,
+            24
+          ]
+        },
+        {
+          "id": 741433,
+          "group": "exchanges",
+          "name": "NL Central Players III",
+          "description": "Exchange Players from the Cubs, Reds, Brewers, Pirates and Cardinals.",
+          "ta": 4000,
+          "repeatable": false,
+          "evaluator": "exchange",
+          "target": 20000,
+          "clubs": [
+            20,
+            21,
+            22,
+            23,
+            24
+          ]
+        },
+        {
+          "id": 741434,
+          "group": "exchanges",
+          "name": "NL Central Players IV",
+          "description": "Exchange Players from the Cubs, Reds, Brewers, Pirates and Cardinals.",
+          "ta": 10000,
+          "repeatable": false,
+          "evaluator": "exchange",
+          "target": 50000,
+          "clubs": [
+            20,
+            21,
+            22,
+            23,
+            24
+          ]
+        },
+        {
+          "id": 741435,
+          "group": "exchanges",
+          "name": "NL Central Players V",
+          "description": "Exchange Players from the Cubs, Reds, Brewers, Pirates and Cardinals.",
+          "ta": 20000,
+          "repeatable": false,
+          "evaluator": "exchange",
+          "target": 100000,
+          "clubs": [
+            20,
+            21,
+            22,
+            23,
+            24
+          ]
+        },
+        {
+          "id": 741441,
+          "group": "conquest",
+          "name": "TA CENTRAL - S1: C1 Conquest",
+          "description": "Complete all Batter Up 2: Opening Series Conquest goals.",
+          "ta": 30000,
+          "repeatable": false,
+          "evaluator": "conquest",
+          "target": 1,
+          "map_id": 102
+        }
+      ]
+    },
+    {
+      "division": 5,
+      "name": "NL West",
+      "short": "NLW",
+      "division_pack": 510015,
+      "player_choice": 518015,
+      "uniforms": [
+        "Arizona Diamondbacks Alternate Home 2 1998",
+        "Colorado Rockies Alternate 1",
+        "Los Angeles Dodgers Alternate Road 1944",
+        "San Diego Padres Home 1998",
+        "San Francisco Giants Alternate 2"
+      ],
+      "bosses": [
+        {
+          "recorded": "Brandon Webb",
+          "item_id": 1017160,
+          "role": "pitcher"
+        },
+        {
+          "recorded": "Charlie Blackmon",
+          "item_id": 1014659,
+          "role": "hitter"
+        },
+        {
+          "recorded": "Justin Turner",
+          "item_id": 1014232,
+          "role": "hitter"
+        },
+        {
+          "recorded": "Tony Gwynn",
+          "item_id": 1016802,
+          "role": "hitter"
+        },
+        {
+          "recorded": "Brandon Crawford",
+          "item_id": 1020453,
+          "role": "hitter"
+        }
+      ],
+      "tasks": [
+        {
+          "id": 741501,
+          "group": "moments",
+          "name": "Turner Stays Red Hot",
+          "description": "Win the Turner Stays Red Hot Moment once on Veteran.",
+          "ta": 3000,
+          "repeatable": false,
+          "evaluator": "moment",
+          "target": 1,
+          "moment_id": 733319
+        },
+        {
+          "id": 741502,
+          "group": "moments",
+          "name": "All I Do Is Gwynn",
+          "description": "Win the All I Do Is Gwynn Moment once on Veteran.",
+          "ta": 3000,
+          "repeatable": false,
+          "evaluator": "moment",
+          "target": 1,
+          "moment_id": 733320
+        },
+        {
+          "id": 741503,
+          "group": "moments",
+          "name": "B-Craw is Back!",
+          "description": "Win the B-Craw is Back! Moment once on Veteran.",
+          "ta": 3000,
+          "repeatable": false,
+          "evaluator": "moment",
+          "target": 1,
+          "moment_id": 733321
+        },
+        {
+          "id": 741504,
+          "group": "moments",
+          "name": "Chuck is Nasty",
+          "description": "Win the Chuck is Nasty Moment once on Veteran.",
+          "ta": 3000,
+          "repeatable": false,
+          "evaluator": "moment",
+          "target": 1,
+          "moment_id": 733322
+        },
+        {
+          "id": 741511,
+          "group": "pxp",
+          "name": "with Giants",
+          "description": "REPEATABLE: Tally 1,500 Parallel XP (PXP) with Giants players.",
+          "ta": 6000,
+          "repeatable": true,
+          "evaluator": "pxp",
+          "target": 1500,
+          "clubs": [
+            29
+          ]
+        },
+        {
+          "id": 741512,
+          "group": "pxp",
+          "name": "with Dodgers",
+          "description": "REPEATABLE: Tally 1,500 Parallel XP (PXP) with Dodgers players.",
+          "ta": 6000,
+          "repeatable": true,
+          "evaluator": "pxp",
+          "target": 1500,
+          "clubs": [
+            27
+          ]
+        },
+        {
+          "id": 741513,
+          "group": "pxp",
+          "name": "with Diamondbacks",
+          "description": "REPEATABLE: Tally 1,500 Parallel XP (PXP) with Diamondbacks players.",
+          "ta": 6000,
+          "repeatable": true,
+          "evaluator": "pxp",
+          "target": 1500,
+          "clubs": [
+            25
+          ]
+        },
+        {
+          "id": 741514,
+          "group": "pxp",
+          "name": "with Padres",
+          "description": "REPEATABLE: Tally 1,500 Parallel XP (PXP) with Padres players.",
+          "ta": 6000,
+          "repeatable": true,
+          "evaluator": "pxp",
+          "target": 1500,
+          "clubs": [
+            28
+          ]
+        },
+        {
+          "id": 741515,
+          "group": "pxp",
+          "name": "with Rockies",
+          "description": "REPEATABLE: Tally 1,500 Parallel XP (PXP) with Rockies players.",
+          "ta": 6000,
+          "repeatable": true,
+          "evaluator": "pxp",
+          "target": 1500,
+          "clubs": [
+            26
+          ]
+        },
+        {
+          "id": 741516,
+          "group": "pxp",
+          "name": "with NLW Bosses",
+          "description": "REPEATABLE: Tally 500 Parallel XP (PXP) with Gallen, Blackmon, Turner, Tatis Jr. and Fitzgerald.",
+          "ta": 3000,
+          "repeatable": true,
+          "evaluator": "pxp",
+          "target": 500,
+          "bosses": "all"
+        },
+        {
+          "id": 741521,
+          "group": "single_player",
+          "name": "Hits w/NLW Players",
+          "description": "REPEATABLE: Tally 30 hits with NL West players in single player Diamond Dynasty modes.",
+          "ta": 10000,
+          "repeatable": true,
+          "evaluator": "stat",
+          "stat": "hits",
+          "target": 30,
+          "clubs": [
+            25,
+            26,
+            27,
+            28,
+            29
+          ]
+        },
+        {
+          "id": 741522,
+          "group": "single_player",
+          "name": "HR w/NLW Players",
+          "description": "REPEATABLE: Tally 20 home runs with NL West players in single player Diamond Dynasty modes.",
+          "ta": 15000,
+          "repeatable": true,
+          "evaluator": "stat",
+          "stat": "home_runs",
+          "target": 20,
+          "clubs": [
+            25,
+            26,
+            27,
+            28,
+            29
+          ]
+        },
+        {
+          "id": 741523,
+          "group": "single_player",
+          "name": "Ks w/NLW Players",
+          "description": "REPEATABLE: Tally 30 strikeouts with NL West players in single player Diamond Dynasty modes.",
+          "ta": 10000,
+          "repeatable": true,
+          "evaluator": "stat",
+          "stat": "pitching_strikeouts",
+          "target": 30,
+          "clubs": [
+            25,
+            26,
+            27,
+            28,
+            29
+          ]
+        },
+        {
+          "id": 741524,
+          "group": "single_player",
+          "name": "All-Star: RBI w/NLW Players",
+          "description": "Tally 20 runs batted in (RBI) on All-Star difficulty or higher with NL West players in single player Diamond Dynasty modes.",
+          "ta": 10000,
+          "repeatable": false,
+          "evaluator": "stat",
+          "stat": "rbi",
+          "target": 20,
+          "clubs": [
+            25,
+            26,
+            27,
+            28,
+            29
+          ],
+          "min_difficulty": "All-Star"
+        },
+        {
+          "id": 741525,
+          "group": "single_player",
+          "name": "Hall of Fame: XBH w/NLW Players",
+          "description": "Tally 10 extra-base hits on Hall of Fame difficulty or higher with NL West players in single player Diamond Dynasty modes.",
+          "ta": 10000,
+          "repeatable": false,
+          "evaluator": "stat",
+          "stat": "extra_base_hits",
+          "target": 10,
+          "clubs": [
+            25,
+            26,
+            27,
+            28,
+            29
+          ],
+          "min_difficulty": "Hall of Fame"
+        },
+        {
+          "id": 741526,
+          "group": "single_player",
+          "name": "Legend: Get on Base w/NLW Players",
+          "description": "Get on base 6 times on Legend difficulty with NL West players in single player Diamond Dynasty modes.",
+          "ta": 12500,
+          "repeatable": false,
+          "evaluator": "stat",
+          "stat": "on_base",
+          "target": 6,
+          "clubs": [
+            25,
+            26,
+            27,
+            28,
+            29
+          ],
+          "min_difficulty": "Legend"
+        },
+        {
+          "id": 741527,
+          "group": "single_player",
+          "name": "TB w/NLW Bosses",
+          "description": "REPEATABLE: Tally 20 total bases with Blackmon, Turner, Tatis Jr. and Fitzgerald in single player Diamond Dynasty modes.",
+          "ta": 15000,
+          "repeatable": true,
+          "evaluator": "stat",
+          "stat": "total_bases",
+          "target": 20,
+          "bosses": "hitters"
+        },
+        {
+          "id": 741528,
+          "group": "single_player",
+          "name": "IP w/NLW Boss",
+          "description": "REPEATABLE: Tally 9 innings pitched with Gallen in single player Diamond Dynasty modes.",
+          "ta": 10000,
+          "repeatable": true,
+          "evaluator": "stat",
+          "stat": "innings_pitched",
+          "target": 9,
+          "bosses": "pitchers"
+        },
+        {
+          "id": 741531,
+          "group": "exchanges",
+          "name": "NL West Players I",
+          "description": "Exchange Players from the Giants, Dodgers, Diamondbacks, Padres and Rockies.",
+          "ta": 1000,
+          "repeatable": false,
+          "evaluator": "exchange",
+          "target": 5000,
+          "clubs": [
+            25,
+            26,
+            27,
+            28,
+            29
+          ]
+        },
+        {
+          "id": 741532,
+          "group": "exchanges",
+          "name": "NL West Players II",
+          "description": "Exchange Players from the Giants, Dodgers, Diamondbacks, Padres and Rockies.",
+          "ta": 2000,
+          "repeatable": false,
+          "evaluator": "exchange",
+          "target": 10000,
+          "clubs": [
+            25,
+            26,
+            27,
+            28,
+            29
+          ]
+        },
+        {
+          "id": 741533,
+          "group": "exchanges",
+          "name": "NL West Players III",
+          "description": "Exchange Players from the Giants, Dodgers, Diamondbacks, Padres and Rockies.",
+          "ta": 4000,
+          "repeatable": false,
+          "evaluator": "exchange",
+          "target": 20000,
+          "clubs": [
+            25,
+            26,
+            27,
+            28,
+            29
+          ]
+        },
+        {
+          "id": 741534,
+          "group": "exchanges",
+          "name": "NL West Players IV",
+          "description": "Exchange Players from the Giants, Dodgers, Diamondbacks, Padres and Rockies.",
+          "ta": 10000,
+          "repeatable": false,
+          "evaluator": "exchange",
+          "target": 50000,
+          "clubs": [
+            25,
+            26,
+            27,
+            28,
+            29
+          ]
+        },
+        {
+          "id": 741535,
+          "group": "exchanges",
+          "name": "NL West Players V",
+          "description": "Exchange Players from the Giants, Dodgers, Diamondbacks, Padres and Rockies.",
+          "ta": 20000,
+          "repeatable": false,
+          "evaluator": "exchange",
+          "target": 100000,
+          "clubs": [
+            25,
+            26,
+            27,
+            28,
+            29
+          ]
+        },
+        {
+          "id": 741541,
+          "group": "conquest",
+          "name": "TA WEST - S1: C1 Conquest",
+          "description": "Complete all Batter Up 3: Pennant Chase Conquest goals.",
+          "ta": 30000,
+          "repeatable": false,
+          "evaluator": "conquest",
+          "target": 1,
+          "map_id": 103
+        }
+      ]
+    }
+  ]
+}

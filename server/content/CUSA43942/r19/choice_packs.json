@@ -1468,5 +1468,156 @@
         ]
       }
     ]
+  },
+  {
+    "id": 517001,
+    "name": "Season XP Diamond Choice",
+    "description": "Choose one of 2 pictured Show 24 Live Series players in each of two rounds.",
+    "cost": 0,
+    "texture": "CPACK_LIVESERIES_DIAMOND_HIGH",
+    "source": "base",
+    "partial_pool": true,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1015987,
+          1014687
+        ]
+      },
+      {
+        "picks": 1,
+        "options": [
+          1015476,
+          1016644
+        ]
+      }
+    ]
+  },
+  {
+    "id": 518010,
+    "name": "S1: Chapter 1 AL East Choice",
+    "description": "Choose one of 5 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "partial_pool": true,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1016903,
+          1018704,
+          1016769,
+          1018555,
+          1015373
+        ]
+      }
+    ]
+  },
+  {
+    "id": 518011,
+    "name": "S1: Chapter 1 AL Central Choice",
+    "description": "Choose one of 5 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "partial_pool": true,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1015324,
+          1017227,
+          1017217,
+          1019727,
+          1020584
+        ]
+      }
+    ]
+  },
+  {
+    "id": 518012,
+    "name": "S1: Chapter 1 AL West Choice",
+    "description": "Choose one of 5 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "partial_pool": true,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1015347,
+          1015713,
+          1017263,
+          1016203,
+          1016153
+        ]
+      }
+    ]
+  },
+  {
+    "id": 518013,
+    "name": "S1: Chapter 1 NL East Choice",
+    "description": "Choose one of 5 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "partial_pool": true,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1016644,
+          1014854,
+          1018683,
+          1016360,
+          1017069
+        ]
+      }
+    ]
+  },
+  {
+    "id": 518014,
+    "name": "S1: Chapter 1 NL Central Choice",
+    "description": "Choose one of 5 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "partial_pool": true,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1019948,
+          1019964,
+          1017573,
+          1016580,
+          1016516
+        ]
+      }
+    ]
+  },
+  {
+    "id": 518015,
+    "name": "S1: Chapter 1 NL West Choice",
+    "description": "Choose one of 5 pictured Show 24 Live Series players.",
+    "texture": "CPACK_DIAMOND_PLAYER",
+    "source": "base",
+    "cost": 0,
+    "partial_pool": true,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1017160,
+          1014659,
+          1014232,
+          1016802,
+          1020453
+        ]
+      }
+    ]
   }
 ]

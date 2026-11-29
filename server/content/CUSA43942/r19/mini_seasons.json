@@ -1,0 +1,2812 @@
+{
+  "seasons": [
+    {
+      "id": 1,
+      "name": "Classic Mode",
+      "texture": "MINISEASONS_CLASSIC",
+      "classic": true,
+      "roster_rule": "No Roster Limit | CPU Controlled Real Life Gamer DD Rosters",
+      "squad_filter": null,
+      "xp": 30000,
+      "reward_packs": 23,
+      "goals": [
+        {
+          "id": 1,
+          "name": "Win 3 Games",
+          "description": "Win three games on any difficulty.",
+          "metric": "wins",
+          "target": 3,
+          "repeat": "season",
+          "reward": {
+            "xp": 2000,
+            "stubs": 200,
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "The Show Pack"
+          }
+        },
+        {
+          "id": 2,
+          "name": "Win 8 Games",
+          "description": "Win eight games on any difficulty.",
+          "metric": "wins",
+          "target": 8,
+          "repeat": "season",
+          "reward": {
+            "xp": 2500,
+            "stubs": 300,
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "The Show Pack"
+          }
+        },
+        {
+          "id": 3,
+          "name": "Win 13 Games",
+          "description": "Win 13 games on any difficulty.",
+          "metric": "wins",
+          "target": 13,
+          "repeat": "season",
+          "reward": {
+            "xp": 2500,
+            "stubs": 500,
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "The Show Pack"
+          }
+        },
+        {
+          "id": 4,
+          "name": "Win 18 Games",
+          "description": "Win 18 games on any difficulty.",
+          "metric": "wins",
+          "target": 18,
+          "repeat": "season",
+          "reward": {
+            "xp": 4000,
+            "stubs": 1000,
+            "pack": 510001,
+            "quantity": 5,
+            "recorded": "5 The Show Packs"
+          }
+        },
+        {
+          "id": 5,
+          "name": "Win 23 Games",
+          "description": "Win 23 games on any difficulty.",
+          "metric": "wins",
+          "target": 23,
+          "repeat": "season",
+          "reward": {
+            "xp": 6000,
+            "stubs": 2000,
+            "pack": 510001,
+            "quantity": 5,
+            "recorded": "5 The Show Packs"
+          }
+        },
+        {
+          "id": 6,
+          "name": "Season 1 (PXP)",
+          "description": "Tally 2000 PXP with Season 1 players.",
+          "metric": "pxp",
+          "target": 2000,
+          "repeat": "season",
+          "unchecked": "Season 1 players",
+          "reward": {
+            "pack": 510001,
+            "quantity": 10,
+            "recorded": "10 The Show Packs Bundle"
+          }
+        },
+        {
+          "id": 7,
+          "name": "Season 2 (PXP)",
+          "description": "Tally 2000 PXP with Season 2 players.",
+          "metric": "pxp",
+          "target": 2000,
+          "repeat": "season",
+          "unchecked": "Season 2 players",
+          "reward": {
+            "pack": 510001,
+            "quantity": 10,
+            "recorded": "10 The Show Packs Bundle"
+          }
+        },
+        {
+          "id": 8,
+          "name": "Season 3 (PXP)",
+          "description": "Tally 2000 PXP with Season 3 players.",
+          "metric": "pxp",
+          "target": 2000,
+          "repeat": "season",
+          "unchecked": "Season 3 players",
+          "reward": {
+            "pack": 510001,
+            "quantity": 10,
+            "recorded": "10 The Show Packs Bundle"
+          }
+        },
+        {
+          "id": 9,
+          "name": "Season 4 (PXP)",
+          "description": "Tally 2000 PXP with Season 4 players.",
+          "metric": "pxp",
+          "target": 2000,
+          "repeat": "season",
+          "unchecked": "Season 4 players",
+          "reward": {
+            "pack": 510001,
+            "quantity": 10,
+            "recorded": "10 The Show Packs Bundle"
+          }
+        },
+        {
+          "id": 10,
+          "name": "Hit Parade",
+          "description": "In a single season, tally 40 hits.",
+          "metric": "hits",
+          "target": 40,
+          "repeat": "season",
+          "reward": {
+            "pack": 510005,
+            "quantity": 1,
+            "recorded": "Ballin' is a Habit Pack"
+          }
+        },
+        {
+          "id": 11,
+          "name": "There He Goes!",
+          "description": "In a single season, record 20 stolen bases to earn three Ballin' is a Habit packs!",
+          "metric": "stolen_bases",
+          "target": 20,
+          "repeat": "season",
+          "reward": {
+            "pack": 510005,
+            "quantity": 3,
+            "recorded": "Ballin' is a Habit Pack"
+          }
+        },
+        {
+          "id": 12,
+          "name": "Be a Legend",
+          "description": "Win three games on Legend difficulty.",
+          "metric": "wins",
+          "target": 3,
+          "repeat": "season",
+          "unchecked": "Legend difficulty",
+          "reward": {
+            "pack": 510005,
+            "quantity": 5,
+            "recorded": "Ballin' 5 Pack Bundle"
+          }
+        },
+        {
+          "id": 13,
+          "name": "Old Timers Day",
+          "description": "Tally 2000 PXP with Legend players.",
+          "metric": "pxp",
+          "target": 2000,
+          "repeat": "season",
+          "unchecked": "Legend players",
+          "reward": {
+            "pack": 510003,
+            "quantity": 1,
+            "recorded": "Headliners Pack"
+          }
+        },
+        {
+          "id": 14,
+          "name": "Johnny Wholestaff",
+          "description": "Pitch 28 innings with relievers.",
+          "metric": "innings",
+          "target": 28,
+          "repeat": "season",
+          "filter": {
+            "role": "reliever"
+          },
+          "reward": {
+            "pack": 510003,
+            "quantity": 1,
+            "recorded": "Headliners Pack"
+          }
+        },
+        {
+          "id": 15,
+          "name": "Grab Some Pine",
+          "description": "In a single season, tally 45 strikeouts with Starting Pitchers.",
+          "metric": "strikeouts",
+          "target": 45,
+          "repeat": "season",
+          "filter": {
+            "role": "starter"
+          },
+          "reward": {
+            "pack": 510003,
+            "quantity": 1,
+            "recorded": "Headliners Pack"
+          }
+        },
+        {
+          "id": 16,
+          "name": "Hall of Fame Strikeout Artist",
+          "description": "In a single season, strike out 30 batters while playing on Hall of Fame difficulty or higher to earn five Millionaire packs!",
+          "metric": "strikeouts",
+          "target": 30,
+          "repeat": "season",
+          "unchecked": "Hall of Fame difficulty or higher",
+          "reward": {
+            "pack": 510006,
+            "quantity": 5,
+            "recorded": "Millionaire Pack"
+          }
+        },
+        {
+          "id": 17,
+          "name": "Sometimes It Is Easy",
+          "description": "In a single season, tally 30 hits on rookie difficulty.",
+          "metric": "hits",
+          "target": 30,
+          "repeat": "season",
+          "unchecked": "Rookie difficulty",
+          "reward": {
+            "pack": 510003,
+            "quantity": 1,
+            "recorded": "Headliners Pack"
+          }
+        },
+        {
+          "id": 18,
+          "name": "That's a Lot of Steaks",
+          "description": "Tally 30 RBI with any batters.",
+          "metric": "rbi",
+          "target": 30,
+          "repeat": "season",
+          "reward": {
+            "pack": 510001,
+            "quantity": 5,
+            "recorded": "5 The Show Packs"
+          }
+        },
+        {
+          "id": 19,
+          "name": "Playoff Pool",
+          "description": "Make the playoffs to earn 6000 XP, 3000 Stubs, and a Ballin' is a Habit Pack!",
+          "metric": "playoffs",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "xp": 6000,
+            "stubs": 3000,
+            "pack": 510005,
+            "quantity": 1,
+            "recorded": "Ballin' is a Habit Pack"
+          }
+        },
+        {
+          "id": 20,
+          "name": "Playoff Bound",
+          "description": "Finish the regular season as a top four team to make the playoffs and continue your quest for the Mini Seasons Championship.",
+          "metric": "playoffs",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "stubs": 500,
+            "stand_in": "Mini Seasons Team Icons",
+            "recorded": "Mini Seasons Team Icons"
+          }
+        },
+        {
+          "id": 21,
+          "name": "The World Is Watching",
+          "description": "Win the semi-finals to reach the Mini Seasons Championship!",
+          "metric": "semifinal",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "stubs": 500,
+            "stand_in": "Mini Seasons Team Uniforms",
+            "recorded": "Mini Seasons Team Uniforms"
+          }
+        },
+        {
+          "id": 22,
+          "name": "We Are the Champions!",
+          "description": "Win the Mini Seasons Championship!",
+          "metric": "champion",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "stubs": 1000,
+            "stand_in": "Mini Seasons Championship Bundle",
+            "recorded": "Mini Seasons Championship Bundle"
+          }
+        },
+        {
+          "id": 23,
+          "name": "Core Champion",
+          "description": "Win the Mini Seasons Championship to earn Core 88 OVR 2nd Half Heroes Salvador Perez! (Player item can not be sold.)",
+          "metric": "champion",
+          "target": 1,
+          "repeat": "once",
+          "reward": {
+            "card": 1014736,
+            "uuid": "disc-player-14736",
+            "fallback": 5000,
+            "recorded": "88 OVR 2nd Half Heroes Salvador Perez"
+          }
+        },
+        {
+          "id": 24,
+          "name": "Championship Pool",
+          "description": "Win the Championship to earn 7000 XP, 3000 Stubs, and a Ballin' is a Habit Pack!",
+          "metric": "champion",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "xp": 7000,
+            "stubs": 3000,
+            "pack": 510005,
+            "quantity": 1,
+            "recorded": "Ballin' is a Habit Pack"
+          }
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Team Affinity Season 3",
+      "texture": "MINISEASONS_TA3",
+      "classic": false,
+      "roster_rule": "",
+      "squad_filter": null,
+      "xp": 30000,
+      "reward_packs": 21,
+      "goals": [
+        {
+          "id": 1,
+          "name": "Season 3: Chapter 1 Dubs for Vouchers",
+          "description": "Win two Mini Seasons games to earn one pack containing one voucher good for progress in any Team Affinity Season 3 Chapter 1 program!",
+          "metric": "wins",
+          "target": 2,
+          "repeat": "each",
+          "reward": {
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "Team Affinity Season 3: Chapter 1 Voucher Pack"
+          }
+        },
+        {
+          "id": 2,
+          "name": "Season 3: Chapter 2 Dubs for Vouchers",
+          "description": "Win two Mini Seasons games to earn one pack containing one voucher good for progress in any Team Affinity Season 3 Chapter 2 program!",
+          "metric": "wins",
+          "target": 2,
+          "repeat": "each",
+          "reward": {
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "Team Affinity Season 3: Chapter 2 Voucher Pack"
+          }
+        },
+        {
+          "id": 3,
+          "name": "Win 3 Games",
+          "description": "Win three games on any difficulty.",
+          "metric": "wins",
+          "target": 3,
+          "repeat": "season",
+          "reward": {
+            "xp": 2000,
+            "stubs": 100,
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "The Show Pack"
+          }
+        },
+        {
+          "id": 4,
+          "name": "Win 8 Games",
+          "description": "Win eight games on any difficulty.",
+          "metric": "wins",
+          "target": 8,
+          "repeat": "season",
+          "reward": {
+            "xp": 2000,
+            "stubs": 150,
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "The Show Pack"
+          }
+        },
+        {
+          "id": 5,
+          "name": "Win 13 Games",
+          "description": "Win 13 games on any difficulty.",
+          "metric": "wins",
+          "target": 13,
+          "repeat": "season",
+          "reward": {
+            "xp": 3000,
+            "stubs": 250,
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "The Show Pack"
+          }
+        },
+        {
+          "id": 6,
+          "name": "Win 18 Games",
+          "description": "Win 18 games on any difficulty.",
+          "metric": "wins",
+          "target": 18,
+          "repeat": "season",
+          "reward": {
+            "xp": 3000,
+            "stubs": 500,
+            "pack": 510001,
+            "quantity": 5,
+            "recorded": "5 The Show Packs"
+          }
+        },
+        {
+          "id": 7,
+          "name": "Win 23 Games",
+          "description": "Win 23 games on any difficulty.",
+          "metric": "wins",
+          "target": 23,
+          "repeat": "season",
+          "reward": {
+            "xp": 4000,
+            "stubs": 1000,
+            "pack": 510001,
+            "quantity": 5,
+            "recorded": "5 The Show Packs"
+          }
+        },
+        {
+          "id": 8,
+          "name": "Now That's a Hitter",
+          "description": "Tally 1,000 PXP with Team Affinity Season 3 hitter bosses.",
+          "metric": "pxp",
+          "target": 1000,
+          "repeat": "season",
+          "unchecked": "Team Affinity Season 3 hitter bosses",
+          "reward": {
+            "pack": 510001,
+            "quantity": 10,
+            "recorded": "10 The Show Packs"
+          }
+        },
+        {
+          "id": 9,
+          "name": "Ace Material",
+          "description": "Tally 1,500 PXP with Team Affinity Season 3 pitcher bosses.",
+          "metric": "pxp",
+          "target": 1500,
+          "repeat": "season",
+          "unchecked": "Team Affinity Season 3 pitcher bosses",
+          "reward": {
+            "pack": 510001,
+            "quantity": 10,
+            "recorded": "10 The Show Packs"
+          }
+        },
+        {
+          "id": 10,
+          "name": "All-Star Caliber",
+          "description": "Tally 15 homeruns on All-Star difficulty or higher to earn two Headliners packs!",
+          "metric": "home_runs",
+          "target": 15,
+          "repeat": "season",
+          "unchecked": "All-Star difficulty or higher",
+          "reward": {
+            "pack": 510003,
+            "quantity": 2,
+            "recorded": "Headliners Pack"
+          }
+        },
+        {
+          "id": 11,
+          "name": "Sometimes It Is Easy",
+          "description": "In a single season, tally 20 hits on rookie difficulty.",
+          "metric": "hits",
+          "target": 20,
+          "repeat": "season",
+          "unchecked": "Rookie difficulty",
+          "reward": {
+            "pack": 510003,
+            "quantity": 1,
+            "recorded": "Headliners Pack"
+          }
+        },
+        {
+          "id": 12,
+          "name": "Veteran Presence",
+          "description": "Tally 25 strikeouts on Veteran difficulty or higher to earn three Show packs!",
+          "metric": "strikeouts",
+          "target": 25,
+          "repeat": "season",
+          "unchecked": "Veteran difficulty or higher",
+          "reward": {
+            "pack": 510001,
+            "quantity": 3,
+            "recorded": "The Show Pack"
+          }
+        },
+        {
+          "id": 13,
+          "name": "Sights on Cooperstown",
+          "description": "Win three games on Hall of Fame difficulty or higher.",
+          "metric": "wins",
+          "target": 3,
+          "repeat": "season",
+          "unchecked": "Hall of Fame difficulty or higher",
+          "reward": {
+            "pack": 510001,
+            "quantity": 5,
+            "recorded": "5 The Show Packs"
+          }
+        },
+        {
+          "id": 14,
+          "name": "Icy Veins",
+          "description": "Tally 35 RBI with any players to earn two Ballin' is a Habit packs!",
+          "metric": "rbi",
+          "target": 35,
+          "repeat": "season",
+          "reward": {
+            "pack": 510005,
+            "quantity": 2,
+            "recorded": "Ballin' is a Habit Pack"
+          }
+        },
+        {
+          "id": 15,
+          "name": "Workhorse",
+          "description": "In a single season, tally 24 innings pitched with Starting Pitchers.",
+          "metric": "innings",
+          "target": 24,
+          "repeat": "season",
+          "filter": {
+            "role": "starter"
+          },
+          "reward": {
+            "pack": 510001,
+            "quantity": 5,
+            "recorded": "5 The Show Packs"
+          }
+        },
+        {
+          "id": 16,
+          "name": "Elevated Cheese",
+          "description": "Tally 40 extra-base hits with any players to earn three Ballin' is a Habit packs!",
+          "metric": "extra_base_hits",
+          "target": 40,
+          "repeat": "season",
+          "reward": {
+            "pack": 510005,
+            "quantity": 3,
+            "recorded": "Ballin' is a Habit Pack"
+          }
+        },
+        {
+          "id": 17,
+          "name": "Playoff Bound",
+          "description": "Make the playoffs to earn the Mini Seasons Team Icons bundle, including three vouchers good for progress in any Team Affinity Season 3 Ch. 2 program!",
+          "metric": "playoffs",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "stubs": 500,
+            "stand_in": "Team Affinity 3 Mini Seasons Team Icons Bundle",
+            "recorded": "Team Affinity 3 Mini Seasons Team Icons Bundle"
+          }
+        },
+        {
+          "id": 18,
+          "name": "The World Is Watching",
+          "description": "Win the semi-finals to earn the Mini Seasons Uniforms bundle, including three vouchers good for progress in any Team Affinity Season 3 Ch. 2 program!",
+          "metric": "semifinal",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "stubs": 500,
+            "stand_in": "Team Affinity 3 Mini Seasons Uniform Bundle",
+            "recorded": "Team Affinity 3 Mini Seasons Uniform Bundle"
+          }
+        },
+        {
+          "id": 19,
+          "name": "We Are the Champions!",
+          "description": "Win the Championship to earn the Championship bundle, including four vouchers good for progress in any Team Affinity Season 3 Ch. 2 program!",
+          "metric": "champion",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "stubs": 1000,
+            "stand_in": "Team Affinity 3 Mini Seasons Championship Bundle",
+            "recorded": "Team Affinity 3 Mini Seasons Championship Bundle"
+          }
+        },
+        {
+          "id": 20,
+          "name": "Playoff Pool",
+          "description": "Make the playoffs to earn 6000 XP, 1500 Stubs, and a Ballin' is a Habit Pack!",
+          "metric": "playoffs",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "xp": 6000,
+            "stubs": 1500,
+            "pack": 510005,
+            "quantity": 1,
+            "recorded": "Ballin' is a Habit Pack"
+          }
+        },
+        {
+          "id": 21,
+          "name": "Championship Pool",
+          "description": "Win the Championship to earn 10000 XP, 1500 Stubs, and a Ballin' is a Habit Pack!",
+          "metric": "champion",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "xp": 10000,
+            "stubs": 1500,
+            "pack": 510005,
+            "quantity": 1,
+            "recorded": "Ballin' is a Habit Pack"
+          }
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Legends & Live Series",
+      "texture": "MINISEASONS_CLASSIC",
+      "classic": false,
+      "roster_rule": "Build a squad comprised of Legends and Live Series!",
+      "squad_filter": {
+        "series": [
+          "Live",
+          "Legend"
+        ]
+      },
+      "xp": 15000,
+      "reward_packs": 20,
+      "goals": [
+        {
+          "id": 1,
+          "name": "Win 3 Games",
+          "description": "Win three games on any difficulty.",
+          "metric": "wins",
+          "target": 3,
+          "repeat": "season",
+          "reward": {
+            "xp": 2000,
+            "stubs": 200,
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "The Show Pack"
+          }
+        },
+        {
+          "id": 2,
+          "name": "Legends and Live Series Booster Pack 1",
+          "description": "In a single season, win five Mini Seasons games.",
+          "metric": "wins",
+          "target": 5,
+          "repeat": "once",
+          "reward": {
+            "pack": 510006,
+            "quantity": 1,
+            "recorded": "Mini Seasons Legends and Live Series Booster Choice Pack"
+          }
+        },
+        {
+          "id": 3,
+          "name": "Win 8 Games",
+          "description": "Win eight games on any difficulty.",
+          "metric": "wins",
+          "target": 8,
+          "repeat": "season",
+          "reward": {
+            "xp": 2000,
+            "stubs": 300,
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "The Show Pack"
+          }
+        },
+        {
+          "id": 4,
+          "name": "Legends and Live Series Booster Pack 2",
+          "description": "In a single season, win 10 Mini Seasons games.",
+          "metric": "wins",
+          "target": 10,
+          "repeat": "once",
+          "reward": {
+            "pack": 510006,
+            "quantity": 1,
+            "recorded": "Mini Seasons Legends and Live Series Booster Choice Pack"
+          }
+        },
+        {
+          "id": 5,
+          "name": "Win 13 Games",
+          "description": "Win 13 games on any difficulty.",
+          "metric": "wins",
+          "target": 13,
+          "repeat": "season",
+          "reward": {
+            "xp": 2000,
+            "stubs": 1000,
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "The Show Pack"
+          }
+        },
+        {
+          "id": 6,
+          "name": "Legends and Live Series Booster Pack 3",
+          "description": "In a single season, win 15 Mini Seasons games.",
+          "metric": "wins",
+          "target": 15,
+          "repeat": "once",
+          "reward": {
+            "pack": 510006,
+            "quantity": 1,
+            "recorded": "Mini Seasons Legends and Live Series Booster Choice Pack"
+          }
+        },
+        {
+          "id": 7,
+          "name": "Win 18 Games",
+          "description": "Win 18 games on any difficulty.",
+          "metric": "wins",
+          "target": 18,
+          "repeat": "season",
+          "reward": {
+            "xp": 2000,
+            "stubs": 1000,
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "The Show Pack"
+          }
+        },
+        {
+          "id": 8,
+          "name": "Win 23 Games",
+          "description": "Win 23 games on any difficulty.",
+          "metric": "wins",
+          "target": 23,
+          "repeat": "season",
+          "reward": {
+            "xp": 2000,
+            "stubs": 2000,
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "The Show Pack"
+          }
+        },
+        {
+          "id": 9,
+          "name": "Live Action",
+          "description": "In a single season, get on base 20 times with Live Series players.",
+          "metric": "on_base",
+          "target": 20,
+          "repeat": "season",
+          "filter": {
+            "series": "Live"
+          },
+          "reward": {
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "The Show Pack"
+          }
+        },
+        {
+          "id": 10,
+          "name": "Punchin' Tickets",
+          "description": "In a single season, tally 50 strikeouts with Live Series pitchers.",
+          "metric": "strikeouts",
+          "target": 50,
+          "repeat": "season",
+          "filter": {
+            "series": "Live"
+          },
+          "reward": {
+            "pack": 510001,
+            "quantity": 5,
+            "recorded": "5 The Show Packs"
+          }
+        },
+        {
+          "id": 11,
+          "name": "Let's Bring 'Em Home",
+          "description": "In a single season, tally 35 RBIs.",
+          "metric": "rbi",
+          "target": 35,
+          "repeat": "season",
+          "reward": {
+            "pack": 510001,
+            "quantity": 5,
+            "recorded": "5 The Show Packs"
+          }
+        },
+        {
+          "id": 12,
+          "name": "Long Ball Legend",
+          "description": "In a single season, hit 15 Home Runs with Legend players to earn two Ballin' is a Habit Packs.",
+          "metric": "home_runs",
+          "target": 15,
+          "repeat": "season",
+          "unchecked": "Legend players",
+          "reward": {
+            "pack": 510005,
+            "quantity": 2,
+            "recorded": "Ballin' is a Habit Pack"
+          }
+        },
+        {
+          "id": 13,
+          "name": "Lively Hitting",
+          "description": "In a single season, tally 40 hits with Live Series players.",
+          "metric": "hits",
+          "target": 40,
+          "repeat": "season",
+          "filter": {
+            "series": "Live"
+          },
+          "reward": {
+            "pack": 510005,
+            "quantity": 1,
+            "recorded": "Ballin' is a Habit Pack"
+          }
+        },
+        {
+          "id": 14,
+          "name": "Stealing Is Allowed",
+          "description": "In a single season, steal 10 bases.",
+          "metric": "stolen_bases",
+          "target": 10,
+          "repeat": "season",
+          "reward": {
+            "pack": 510003,
+            "quantity": 1,
+            "recorded": "Headliners Pack"
+          }
+        },
+        {
+          "id": 15,
+          "name": "Past and Present on the Basepaths",
+          "description": "In a single season, tally 75 total bases.",
+          "metric": "total_bases",
+          "target": 75,
+          "repeat": "season",
+          "reward": {
+            "pack": 510001,
+            "quantity": 10,
+            "recorded": "10 The Show Packs"
+          }
+        },
+        {
+          "id": 16,
+          "name": "Playoff Bound",
+          "description": "Finish the regular season as a top four team to make the playoffs and continue your quest for the Mini Seasons Championship.",
+          "metric": "playoffs",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "stubs": 500,
+            "stand_in": "Mini Seasons Team Icons",
+            "recorded": "Mini Seasons Team Icons"
+          }
+        },
+        {
+          "id": 17,
+          "name": "Playoff Pool",
+          "description": "Make the playoffs to earn 11000 XP, 2500 Stubs, and a Ballin' is a Habit Pack!",
+          "metric": "playoffs",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "xp": 2500,
+            "stubs": 2500,
+            "pack": 510005,
+            "quantity": 1,
+            "recorded": "Ballin' is a Habit Pack"
+          }
+        },
+        {
+          "id": 18,
+          "name": "The World Is Watching",
+          "description": "Win the semi-finals to reach the Mini Seasons Championship!",
+          "metric": "semifinal",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "stubs": 500,
+            "stand_in": "Mini Seasons Team Uniforms",
+            "recorded": "Mini Seasons Team Uniforms"
+          }
+        },
+        {
+          "id": 19,
+          "name": "We Are the Champions!",
+          "description": "Win the Mini Seasons Championship!",
+          "metric": "champion",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "stubs": 1000,
+            "stand_in": "Mini Seasons Championship Bundle",
+            "recorded": "Mini Seasons Championship Bundle"
+          }
+        },
+        {
+          "id": 20,
+          "name": "Championship Pool",
+          "description": "Win the Championship to earn 13500 XP, 3000 Stubs, and a Ballin' is a Habit Pack!",
+          "metric": "champion",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "xp": 2500,
+            "stubs": 3000,
+            "pack": 510005,
+            "quantity": 1,
+            "recorded": "Ballin' is a Habit Pack"
+          }
+        },
+        {
+          "id": 21,
+          "name": "Legendary Champion",
+          "description": "Win the Legends and Live Series Mini Seasons Championship to earn 95 OVR Takashi Bob Feller! Note: This goal can be completed once only. Player item cannot be sold.",
+          "metric": "champion",
+          "target": 1,
+          "repeat": "once",
+          "reward": {
+            "card": 1016988,
+            "uuid": "disc-player-16988",
+            "fallback": 5000,
+            "recorded": "95 OVR Takashi Bob Feller"
+          }
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "name": "Career Achievement",
+      "texture": "MINISEASONS_CLASSIC",
+      "classic": false,
+      "roster_rule": "Build a squad of Season Awards, Topps Now, All-Star, All-Star Game, Ho... Draft, Awards, Milestone, Hall of Fame, and Live Series!",
+      "squad_filter": null,
+      "xp": 15000,
+      "reward_packs": 23,
+      "goals": [
+        {
+          "id": 1,
+          "name": "Win 3 Games",
+          "description": "Win three games on any difficulty.",
+          "metric": "wins",
+          "target": 3,
+          "repeat": "season",
+          "reward": {
+            "xp": 1000,
+            "stubs": 200,
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "The Show Pack"
+          }
+        },
+        {
+          "id": 2,
+          "name": "Win 8 Games",
+          "description": "Win eight games on any difficulty.",
+          "metric": "wins",
+          "target": 8,
+          "repeat": "season",
+          "reward": {
+            "xp": 1000,
+            "stubs": 300,
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "The Show Pack"
+          }
+        },
+        {
+          "id": 3,
+          "name": "Career Achievement Booster Pack 1",
+          "description": "In a single season, win 10 Mini Seasons games.",
+          "metric": "wins",
+          "target": 10,
+          "repeat": "once",
+          "reward": {
+            "pack": 510006,
+            "quantity": 1,
+            "recorded": "Mini Seasons Career Achievement Booster Choice Pack"
+          }
+        },
+        {
+          "id": 4,
+          "name": "Win 13 Games",
+          "description": "Win 13 games on any difficulty.",
+          "metric": "wins",
+          "target": 13,
+          "repeat": "season",
+          "reward": {
+            "xp": 1500,
+            "stubs": 1000,
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "The Show Pack"
+          }
+        },
+        {
+          "id": 5,
+          "name": "Career Achievement Booster Pack 2",
+          "description": "In a single season, win 15 Mini Seasons games.",
+          "metric": "wins",
+          "target": 15,
+          "repeat": "once",
+          "reward": {
+            "pack": 510006,
+            "quantity": 1,
+            "recorded": "Mini Seasons Career Achievement Booster Choice Pack"
+          }
+        },
+        {
+          "id": 6,
+          "name": "Win 18 Games",
+          "description": "Win 18 games on any difficulty.",
+          "metric": "wins",
+          "target": 18,
+          "repeat": "season",
+          "reward": {
+            "xp": 1500,
+            "stubs": 500,
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "The Show Pack"
+          }
+        },
+        {
+          "id": 7,
+          "name": "Win 23 Games",
+          "description": "Win 23 games on any difficulty.",
+          "metric": "wins",
+          "target": 23,
+          "repeat": "season",
+          "reward": {
+            "xp": 2000,
+            "stubs": 500,
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "The Show Pack"
+          }
+        },
+        {
+          "id": 8,
+          "name": "Seasonal Knocks",
+          "description": "In a single season, tally 30 hits with Season Awards series players.",
+          "metric": "hits",
+          "target": 30,
+          "repeat": "season",
+          "unchecked": "Season Awards series players",
+          "reward": {
+            "pack": 510001,
+            "quantity": 5,
+            "recorded": "5 The Show Packs"
+          }
+        },
+        {
+          "id": 9,
+          "name": "Now That's Pitching",
+          "description": "In a single season, tally 12 innings pitched with Topps Now series players.",
+          "metric": "innings",
+          "target": 12,
+          "repeat": "season",
+          "unchecked": "Topps Now series players",
+          "reward": {
+            "pack": 510003,
+            "quantity": 1,
+            "recorded": "Headliners Pack"
+          }
+        },
+        {
+          "id": 10,
+          "name": "He Was Made for This",
+          "description": "In a single season, hit 20 home runs with Home Run Derby series players to earn three Ballin' is a Habit packs!",
+          "metric": "home_runs",
+          "target": 20,
+          "repeat": "season",
+          "unchecked": "Home Run Derby series players",
+          "reward": {
+            "pack": 510005,
+            "quantity": 3,
+            "recorded": "Ballin' is a Habit Pack"
+          }
+        },
+        {
+          "id": 11,
+          "name": "Stars Bring Them In",
+          "description": "In a single season, tally 20 RBI with any All-Star Game series player for two Headliners packs!",
+          "metric": "rbi",
+          "target": 20,
+          "repeat": "season",
+          "unchecked": "All-Star Game series players",
+          "reward": {
+            "pack": 510003,
+            "quantity": 2,
+            "recorded": "Headliners Pack"
+          }
+        },
+        {
+          "id": 12,
+          "name": "Shining on the Mound",
+          "description": "In a single season, tally 15 strikeouts with any All-Star Game series player.",
+          "metric": "strikeouts",
+          "target": 15,
+          "repeat": "season",
+          "unchecked": "All-Star Game series players",
+          "reward": {
+            "pack": 510003,
+            "quantity": 1,
+            "recorded": "Headliners Pack"
+          }
+        },
+        {
+          "id": 13,
+          "name": "The New Kids",
+          "description": "In a single season, tally 750 PXP with 2024 Draft series players.",
+          "metric": "pxp",
+          "target": 750,
+          "repeat": "season",
+          "unchecked": "2024 Draft series players",
+          "reward": {
+            "pack": 510001,
+            "quantity": 5,
+            "recorded": "5 The Show Packs"
+          }
+        },
+        {
+          "id": 14,
+          "name": "The Enshrined",
+          "description": "In a single season, tally 750 PXP with Hall of Fame series players.",
+          "metric": "pxp",
+          "target": 750,
+          "repeat": "season",
+          "unchecked": "Hall of Fame series players",
+          "reward": {
+            "pack": 510001,
+            "quantity": 5,
+            "recorded": "5 The Show Packs"
+          }
+        },
+        {
+          "id": 15,
+          "name": "Award Winners",
+          "description": "In a single season, tally 750 PXP with Awards series players.",
+          "metric": "pxp",
+          "target": 750,
+          "repeat": "season",
+          "unchecked": "Awards series players",
+          "reward": {
+            "pack": 510001,
+            "quantity": 5,
+            "recorded": "5 The Show Packs"
+          }
+        },
+        {
+          "id": 16,
+          "name": "He Really Did That",
+          "description": "In a single season, tally 750 PXP with Milestone series players.",
+          "metric": "pxp",
+          "target": 750,
+          "repeat": "season",
+          "unchecked": "Milestone series players",
+          "reward": {
+            "pack": 510001,
+            "quantity": 5,
+            "recorded": "5 The Show Packs"
+          }
+        },
+        {
+          "id": 17,
+          "name": "Legendary Achievements",
+          "description": "In a single season, tally 2500 PXP with Legend players for three Ballin' is a Habit packs!",
+          "metric": "pxp",
+          "target": 2500,
+          "repeat": "season",
+          "unchecked": "Legend players",
+          "reward": {
+            "pack": 510005,
+            "quantity": 3,
+            "recorded": "Ballin' is a Habit Pack"
+          }
+        },
+        {
+          "id": 18,
+          "name": "Modern Day History",
+          "description": "In a single season, tally 2500 PXP with Flashback players for three Ballin' is a Habit packs!",
+          "metric": "pxp",
+          "target": 2500,
+          "repeat": "season",
+          "unchecked": "Flashback players",
+          "reward": {
+            "pack": 510005,
+            "quantity": 3,
+            "recorded": "Ballin' is a Habit Pack"
+          }
+        },
+        {
+          "id": 19,
+          "name": "Playoff Bound",
+          "description": "Finish the regular season as a top four team to make the playoffs and continue your quest for the Mini Seasons Championship.",
+          "metric": "playoffs",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "stubs": 500,
+            "stand_in": "Mini Seasons Team Icons",
+            "recorded": "Mini Seasons Team Icons"
+          }
+        },
+        {
+          "id": 20,
+          "name": "Playoff Pool",
+          "description": "Make the playoffs to earn 16000 XP, 1000 Stubs, and a Ballin' is a Habit Pack!",
+          "metric": "playoffs",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "xp": 3000,
+            "stubs": 1000,
+            "pack": 510005,
+            "quantity": 1,
+            "recorded": "Ballin' is a Habit Pack"
+          }
+        },
+        {
+          "id": 21,
+          "name": "The World Is Watching",
+          "description": "Win the semi-finals to reach the Mini Seasons Championship!",
+          "metric": "semifinal",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "stubs": 500,
+            "stand_in": "Mini Seasons Team Uniforms",
+            "recorded": "Mini Seasons Team Uniforms"
+          }
+        },
+        {
+          "id": 22,
+          "name": "We Are the Champions!",
+          "description": "Win the Mini Seasons Championship!",
+          "metric": "champion",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "stubs": 1000,
+            "stand_in": "Mini Seasons Championship Bundle",
+            "recorded": "Mini Seasons Championship Bundle"
+          }
+        },
+        {
+          "id": 23,
+          "name": "Championship Pool",
+          "description": "Win the Championship to earn 18000 XP, 1000 Stubs, and a Ballin' is a Habit Pack!",
+          "metric": "champion",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "xp": 5000,
+            "stubs": 1000,
+            "pack": 510005,
+            "quantity": 1,
+            "recorded": "Ballin' is a Habit Pack"
+          }
+        },
+        {
+          "id": 24,
+          "name": "For the Record Books",
+          "description": "Win the Mini Seasons Championship to earn 96 OVR Awards Jason Heyward! Note: This goal can be completed once only. Player item cannot be sold.",
+          "metric": "champion",
+          "target": 1,
+          "repeat": "once",
+          "reward": {
+            "card": 1014154,
+            "uuid": "disc-player-14154",
+            "fallback": 5000,
+            "recorded": "96 OVR Awards Jason Heyward"
+          }
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "name": "Moonshot",
+      "texture": "MINISEASONS_CLASSIC",
+      "classic": false,
+      "roster_rule": "Build a squad with any hitters and Common pitchers!",
+      "squad_filter": {
+        "pitcher_rarity": [
+          "Common"
+        ]
+      },
+      "xp": 30000,
+      "reward_packs": 16,
+      "goals": [
+        {
+          "id": 1,
+          "name": "Win 3 Games",
+          "description": "Win three games on any difficulty.",
+          "metric": "wins",
+          "target": 3,
+          "repeat": "season",
+          "reward": {
+            "xp": 2000,
+            "stubs": 100,
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "The Show Pack"
+          }
+        },
+        {
+          "id": 2,
+          "name": "Win 8 Games",
+          "description": "Win eight games on any difficulty.",
+          "metric": "wins",
+          "target": 8,
+          "repeat": "season",
+          "reward": {
+            "xp": 2000,
+            "stubs": 150,
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "The Show Pack"
+          }
+        },
+        {
+          "id": 3,
+          "name": "Win 12 Games",
+          "description": "Win 12 games on any difficulty to earn Prime J.D. Martinez!",
+          "metric": "wins",
+          "target": 12,
+          "repeat": "once",
+          "reward": {
+            "card": 1021004,
+            "uuid": "disc-player-21004",
+            "fallback": 5000,
+            "recorded": "Prime J.D. Martinez"
+          }
+        },
+        {
+          "id": 4,
+          "name": "Win 13 Games",
+          "description": "Win 13 games on any difficulty.",
+          "metric": "wins",
+          "target": 13,
+          "repeat": "season",
+          "reward": {
+            "xp": 3000,
+            "stubs": 250,
+            "pack": 510001,
+            "quantity": 5,
+            "recorded": "5 The Show Packs"
+          }
+        },
+        {
+          "id": 5,
+          "name": "Win 18 Games",
+          "description": "Win 18 games on any difficulty.",
+          "metric": "wins",
+          "target": 18,
+          "repeat": "season",
+          "reward": {
+            "xp": 3000,
+            "stubs": 500,
+            "pack": 510001,
+            "quantity": 10,
+            "recorded": "10 The Show Packs"
+          }
+        },
+        {
+          "id": 6,
+          "name": "Win 23 Games",
+          "description": "Win 23 games on any difficulty.",
+          "metric": "wins",
+          "target": 23,
+          "repeat": "season",
+          "reward": {
+            "xp": 4000,
+            "stubs": 1000,
+            "pack": 510001,
+            "quantity": 10,
+            "recorded": "10 The Show Packs Bundle"
+          }
+        },
+        {
+          "id": 7,
+          "name": "Hit Some Long Balls",
+          "description": "In a single season, hit 20 homeruns.",
+          "metric": "home_runs",
+          "target": 20,
+          "repeat": "season",
+          "reward": {
+            "pack": 510003,
+            "quantity": 1,
+            "recorded": "Headliners Pack"
+          }
+        },
+        {
+          "id": 8,
+          "name": "Swing for the Fences",
+          "description": "In a single season, hit 35 homeruns to earn two Headliners bundles!",
+          "metric": "home_runs",
+          "target": 35,
+          "repeat": "season",
+          "reward": {
+            "pack": 510003,
+            "quantity": 2,
+            "recorded": "Headliners Pack"
+          }
+        },
+        {
+          "id": 9,
+          "name": "Common Ks",
+          "description": "In a single season, tally 10 strikeouts.",
+          "metric": "strikeouts",
+          "target": 10,
+          "repeat": "season",
+          "reward": {
+            "pack": 510005,
+            "quantity": 1,
+            "recorded": "Ballin' is a Habit Pack"
+          }
+        },
+        {
+          "id": 10,
+          "name": "Even More Punch Outs",
+          "description": "Tally 15 strikeouts with any pitchers to earn two Ballin' is a Habit packs!",
+          "metric": "strikeouts",
+          "target": 15,
+          "repeat": "season",
+          "reward": {
+            "pack": 510005,
+            "quantity": 2,
+            "recorded": "Ballin' is a Habit Pack"
+          }
+        },
+        {
+          "id": 11,
+          "name": "Ring Em' All Up",
+          "description": "Tally 15 strikeouts with any pitchers to earn two Ballin' is a Habit packs!",
+          "metric": "strikeouts",
+          "target": 15,
+          "repeat": "season",
+          "reward": {
+            "pack": 510005,
+            "quantity": 2,
+            "recorded": "Ballin' is a Habit Pack"
+          }
+        },
+        {
+          "id": 12,
+          "name": "No Doubters",
+          "description": "In a single season, hit 50 homeruns to earn 10 Millionaire packs!",
+          "metric": "home_runs",
+          "target": 50,
+          "repeat": "season",
+          "reward": {
+            "pack": 510006,
+            "quantity": 10,
+            "recorded": "Millionaire Pack"
+          }
+        },
+        {
+          "id": 13,
+          "name": "That's a Lot of Tanks",
+          "description": "In a single season, hit 75 homeruns.",
+          "metric": "home_runs",
+          "target": 75,
+          "repeat": "season",
+          "reward": {
+            "pack": 510003,
+            "quantity": 1,
+            "recorded": "Season 4 Vault Choice Pack"
+          }
+        },
+        {
+          "id": 14,
+          "name": "Crushing Moonshots",
+          "description": "In a single season, hit 100 homeruns.",
+          "metric": "home_runs",
+          "target": 100,
+          "repeat": "season",
+          "reward": {
+            "pack": 510041,
+            "quantity": 1,
+            "recorded": "The Chase Pack"
+          }
+        },
+        {
+          "id": 15,
+          "name": "Playoff Bound",
+          "description": "Finish the regular season as a top four team to make the playoffs and continue your quest for the Mini Seasons Championship.",
+          "metric": "playoffs",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "stubs": 500,
+            "stand_in": "Mini Seasons Team Icons",
+            "recorded": "Mini Seasons Team Icons"
+          }
+        },
+        {
+          "id": 16,
+          "name": "Playoff Pool",
+          "description": "Make the playoffs to earn 6000 XP, 1500 Stubs, and Awards Gary Sanchez!",
+          "metric": "playoffs",
+          "target": 1,
+          "repeat": "once",
+          "reward": {
+            "xp": 6000,
+            "stubs": 1500,
+            "card": 1016769,
+            "uuid": "disc-player-16769",
+            "fallback": 5000,
+            "recorded": "Awards Gary Sanchez"
+          }
+        },
+        {
+          "id": 17,
+          "name": "The World Is Watching",
+          "description": "Win the semi-finals to reach the Mini Seasons Championship!",
+          "metric": "semifinal",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "stubs": 500,
+            "stand_in": "Mini Seasons Team Uniforms",
+            "recorded": "Mini Seasons Team Uniforms"
+          }
+        },
+        {
+          "id": 18,
+          "name": "Lunar Champions!",
+          "description": "Win the Moonshot Mini Seasons Championship!",
+          "metric": "champion",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "stubs": 1000,
+            "stand_in": "Moonshot Mini Seasons Championship Bundle",
+            "recorded": "Moonshot Mini Seasons Championship Bundle"
+          }
+        },
+        {
+          "id": 19,
+          "name": "Championship Pool",
+          "description": "Win the Championship to earn 10000 XP, 1500 Stubs, and Action Figure Eddie Matthews!",
+          "metric": "champion",
+          "target": 1,
+          "repeat": "once",
+          "reward": {
+            "xp": 10000,
+            "stubs": 1500,
+            "card": 1016801,
+            "uuid": "disc-player-16801",
+            "fallback": 5000,
+            "recorded": "Action Figure Eddie Mathews"
+          }
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "name": "Team Affinity Season 4",
+      "texture": "MINISEASONS_TA4",
+      "classic": false,
+      "roster_rule": "Build a squad comprised of any players!",
+      "squad_filter": null,
+      "xp": 30000,
+      "reward_packs": 20,
+      "goals": [
+        {
+          "id": 1,
+          "name": "Season 4 Dubs for Vouchers",
+          "description": "Win two Mini Seasons games to earn one pack containing one voucher good for progress in any Team Affinity Season 4: Final Chapter program!",
+          "metric": "wins",
+          "target": 2,
+          "repeat": "each",
+          "reward": {
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "Team Affinity Season 4: Final Chapter Voucher Pack"
+          }
+        },
+        {
+          "id": 2,
+          "name": "Win 3 Games",
+          "description": "Win three games on any difficulty.",
+          "metric": "wins",
+          "target": 3,
+          "repeat": "season",
+          "reward": {
+            "xp": 2000,
+            "stubs": 100,
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "The Show Pack"
+          }
+        },
+        {
+          "id": 3,
+          "name": "Win 8 Games",
+          "description": "Win eight games on any difficulty.",
+          "metric": "wins",
+          "target": 8,
+          "repeat": "season",
+          "reward": {
+            "xp": 2000,
+            "stubs": 150,
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "The Show Pack"
+          }
+        },
+        {
+          "id": 4,
+          "name": "Win 13 Games",
+          "description": "Win 13 games on any difficulty.",
+          "metric": "wins",
+          "target": 13,
+          "repeat": "season",
+          "reward": {
+            "xp": 3000,
+            "stubs": 250,
+            "pack": 510001,
+            "quantity": 5,
+            "recorded": "5 The Show Packs"
+          }
+        },
+        {
+          "id": 5,
+          "name": "Win 18 Games",
+          "description": "Win 18 games on any difficulty.",
+          "metric": "wins",
+          "target": 18,
+          "repeat": "season",
+          "reward": {
+            "xp": 3000,
+            "stubs": 500,
+            "pack": 510001,
+            "quantity": 10,
+            "recorded": "10 The Show Packs"
+          }
+        },
+        {
+          "id": 6,
+          "name": "Win 23 Games",
+          "description": "Win 23 games on any difficulty.",
+          "metric": "wins",
+          "target": 23,
+          "repeat": "season",
+          "reward": {
+            "xp": 4000,
+            "stubs": 1000,
+            "pack": 510001,
+            "quantity": 10,
+            "recorded": "10 The Show Packs Bundle"
+          }
+        },
+        {
+          "id": 7,
+          "name": "The Finest Tally Bases",
+          "description": "Tally 75 total bases with Team Affinity Season 4: Final Chapter hitter bosses.",
+          "metric": "total_bases",
+          "target": 75,
+          "repeat": "season",
+          "unchecked": "Team Affinity Season 4: Final Chapter hitter bosses",
+          "reward": {
+            "pack": 510005,
+            "quantity": 5,
+            "recorded": "Ballin' 5 Pack Bundle"
+          }
+        },
+        {
+          "id": 8,
+          "name": "The Finest Go the Distance",
+          "description": "Tally 50 innings pitched with Team Affinity Season 4: Final Chapter pitcher bosses.",
+          "metric": "innings",
+          "target": 50,
+          "repeat": "season",
+          "unchecked": "Team Affinity Season 4: Final Chapter pitcher bosses",
+          "reward": {
+            "pack": 510005,
+            "quantity": 5,
+            "recorded": "Ballin' 5 Pack Bundle"
+          }
+        },
+        {
+          "id": 9,
+          "name": "PXP with Team Affinity Season 1 Bosses",
+          "description": "Tally 750 PXP with any Team Affinity Season 1 boss to earn five Headliners packs.",
+          "metric": "pxp",
+          "target": 750,
+          "repeat": "season",
+          "filter": {
+            "bosses": "any"
+          },
+          "reward": {
+            "pack": 510003,
+            "quantity": 5,
+            "recorded": "Headliners Pack"
+          }
+        },
+        {
+          "id": 10,
+          "name": "PXP with Team Affinity Season 2 Bosses",
+          "description": "Tally 750 PXP with any Team Affinity Season 2 boss to earn five Headliners packs.",
+          "metric": "pxp",
+          "target": 750,
+          "repeat": "season",
+          "unchecked": "Team Affinity Season 2 bosses",
+          "reward": {
+            "pack": 510003,
+            "quantity": 5,
+            "recorded": "Headliners Pack"
+          }
+        },
+        {
+          "id": 11,
+          "name": "PXP with Team Affinity Season 3 Bosses",
+          "description": "Tally 750 PXP with any Team Affinity Season 3 boss to earn five Headliners packs.",
+          "metric": "pxp",
+          "target": 750,
+          "repeat": "season",
+          "unchecked": "Team Affinity Season 3 bosses",
+          "reward": {
+            "pack": 510003,
+            "quantity": 5,
+            "recorded": "Headliners Pack"
+          }
+        },
+        {
+          "id": 12,
+          "name": "American League Arms",
+          "description": "Strikeout 50 batters with any American League pitchers.",
+          "metric": "strikeouts",
+          "target": 50,
+          "repeat": "season",
+          "filter": {
+            "league": "AL"
+          },
+          "reward": {
+            "pack": 510001,
+            "quantity": 10,
+            "recorded": "10 The Show Packs Bundle"
+          }
+        },
+        {
+          "id": 13,
+          "name": "National League Bats",
+          "description": "Tally 50 hits with any National League hitters.",
+          "metric": "hits",
+          "target": 50,
+          "repeat": "season",
+          "filter": {
+            "league": "NL"
+          },
+          "reward": {
+            "pack": 510001,
+            "quantity": 10,
+            "recorded": "10 The Show Packs Bundle"
+          }
+        },
+        {
+          "id": 14,
+          "name": "First Half Power Hitters",
+          "description": "Tally 35 extra-base hits with any Season 1 or Season 2 player to earn five Headliners packs.",
+          "metric": "extra_base_hits",
+          "target": 35,
+          "repeat": "season",
+          "unchecked": "Season 1 or Season 2 players",
+          "reward": {
+            "pack": 510003,
+            "quantity": 5,
+            "recorded": "Headliners Pack"
+          }
+        },
+        {
+          "id": 15,
+          "name": "Second Half Run Producers",
+          "description": "Score 50 runs with any Season 3 or Season 4 player to earn five Headliners packs.",
+          "metric": "runs",
+          "target": 50,
+          "repeat": "season",
+          "unchecked": "Season 3 or Season 4 players",
+          "reward": {
+            "pack": 510003,
+            "quantity": 5,
+            "recorded": "Headliners Pack"
+          }
+        },
+        {
+          "id": 16,
+          "name": "Playoff Bound",
+          "description": "Make the playoffs to earn the Mini Seasons Team Icons bundle, including three vouchers good for progress in any Team Affinity Season 4 program!",
+          "metric": "playoffs",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "stubs": 500,
+            "stand_in": "Team Affinity Season 4: Final Chapter Mini Seasons Team Icons Bundle",
+            "recorded": "Team Affinity Season 4: Final Chapter Mini Seasons Team Icons Bundle"
+          }
+        },
+        {
+          "id": 17,
+          "name": "The World Is Watching",
+          "description": "Win the semi-finals to earn the Mini Seasons Uniforms bundle, including three vouchers good for progress in any Team Affinity Season 4 program!",
+          "metric": "semifinal",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "stubs": 500,
+            "stand_in": "Team Affinity Season 4: Final Chapter Mini Seasons Uniform Bundle",
+            "recorded": "Team Affinity Season 4: Final Chapter Mini Seasons Uniform Bundle"
+          }
+        },
+        {
+          "id": 18,
+          "name": "We Are the Champions!",
+          "description": "Win the Championship to earn the Championship bundle, including four vouchers good for progress in any Team Affinity Season 4 program!",
+          "metric": "champion",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "stubs": 1000,
+            "stand_in": "Team Affinity Season 4: Final Chapter Mini Seasons Championship Bundle",
+            "recorded": "Team Affinity Season 4: Final Chapter Mini Seasons Championship Bundle"
+          }
+        },
+        {
+          "id": 19,
+          "name": "Playoff Pool",
+          "description": "Make the playoffs to earn 6000 XP, 1500 Stubs, and a Ballin' is a Habit Pack!",
+          "metric": "playoffs",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "xp": 6000,
+            "stubs": 1500,
+            "pack": 510005,
+            "quantity": 1,
+            "recorded": "Ballin' is a Habit Pack"
+          }
+        },
+        {
+          "id": 20,
+          "name": "Championship Pool",
+          "description": "Win the Championship to earn 10000 XP, 1500 Stubs, and a Ballin' is a Habit Pack!",
+          "metric": "champion",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "xp": 10000,
+            "stubs": 1500,
+            "pack": 510005,
+            "quantity": 1,
+            "recorded": "Ballin' is a Habit Pack"
+          }
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "name": "Extreme",
+      "texture": "MINISEASONS_CLASSIC",
+      "classic": false,
+      "roster_rule": "Build a sqaud of any players to take on the Extreme Challenge!",
+      "squad_filter": null,
+      "xp": 30000,
+      "reward_packs": 20,
+      "goals": [
+        {
+          "id": 1,
+          "name": "Extreme Dubs for Vouchers",
+          "description": "Win 10 Mini Seasons games on All-Star difficulty to earn one pack containing one voucher good for progress in the Extreme Program!",
+          "metric": "wins",
+          "target": 10,
+          "repeat": "each",
+          "unchecked": "All-Star difficulty",
+          "reward": {
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "Extreme Voucher Pack"
+          }
+        },
+        {
+          "id": 2,
+          "name": "Extremely Extreme Dubs for Vouchers",
+          "description": "Win eight Mini Seasons games on Hall of Fame difficulty to earn two packs containing one voucher good for progress in the Extreme Program!",
+          "metric": "wins",
+          "target": 8,
+          "repeat": "each",
+          "unchecked": "Hall of Fame difficulty",
+          "reward": {
+            "pack": 510001,
+            "quantity": 2,
+            "recorded": "Extreme Voucher Pack"
+          }
+        },
+        {
+          "id": 3,
+          "name": "Extreme-est Dubs for Vouchers",
+          "description": "Win five Mini Seasons games on Legend difficulty to earn three packs containing one voucher good for progress in the Extreme Program!",
+          "metric": "wins",
+          "target": 5,
+          "repeat": "each",
+          "unchecked": "Legend difficulty",
+          "reward": {
+            "pack": 510001,
+            "quantity": 3,
+            "recorded": "Extreme Voucher Pack"
+          }
+        },
+        {
+          "id": 4,
+          "name": "Win 3 Games",
+          "description": "Win three games on any difficulty.",
+          "metric": "wins",
+          "target": 3,
+          "repeat": "season",
+          "reward": {
+            "xp": 2000,
+            "stubs": 100,
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "The Show Pack"
+          }
+        },
+        {
+          "id": 5,
+          "name": "Win 8 Games",
+          "description": "Win eight games on any difficulty.",
+          "metric": "wins",
+          "target": 8,
+          "repeat": "season",
+          "reward": {
+            "xp": 2000,
+            "stubs": 150,
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "The Show Pack"
+          }
+        },
+        {
+          "id": 6,
+          "name": "Win 13 Games",
+          "description": "Win 13 games on any difficulty.",
+          "metric": "wins",
+          "target": 13,
+          "repeat": "season",
+          "reward": {
+            "xp": 3000,
+            "stubs": 250,
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "The Show Pack"
+          }
+        },
+        {
+          "id": 7,
+          "name": "Win 18 Games",
+          "description": "Win 18 games on any difficulty.",
+          "metric": "wins",
+          "target": 18,
+          "repeat": "season",
+          "reward": {
+            "xp": 3000,
+            "stubs": 500,
+            "pack": 510001,
+            "quantity": 5,
+            "recorded": "5 The Show Packs"
+          }
+        },
+        {
+          "id": 8,
+          "name": "Win 23 Games",
+          "description": "Win 23 games on any difficulty.",
+          "metric": "wins",
+          "target": 23,
+          "repeat": "season",
+          "reward": {
+            "xp": 4000,
+            "stubs": 1000,
+            "pack": 510001,
+            "quantity": 5,
+            "recorded": "5 The Show Packs"
+          }
+        },
+        {
+          "id": 9,
+          "name": "On-Base King",
+          "description": "In a single season, record 100 total bases on All-Star difficulty or higher to earn 10 Show Packs.",
+          "metric": "total_bases",
+          "target": 100,
+          "repeat": "season",
+          "unchecked": "All-Star difficulty or higher",
+          "reward": {
+            "pack": 510001,
+            "quantity": 10,
+            "recorded": "10 The Show Packs Bundle"
+          }
+        },
+        {
+          "id": 10,
+          "name": "Ks for Days",
+          "description": "Record 30 strikeouts on All-Star difficulty or higher to earn five Ballin' is a Habit Packs.",
+          "metric": "strikeouts",
+          "target": 30,
+          "repeat": "season",
+          "unchecked": "All-Star difficulty or higher",
+          "reward": {
+            "pack": 510005,
+            "quantity": 5,
+            "recorded": "Ballin' 5 Pack Bundle"
+          }
+        },
+        {
+          "id": 11,
+          "name": "Show Stopper",
+          "description": "Tally 5 saves on All-Star difficulty or higher to earn three Random Headliners Packs. Note: Goal can only be completed once per season.",
+          "metric": "saves",
+          "target": 5,
+          "repeat": "season",
+          "unchecked": "All-Star difficulty or higher",
+          "reward": {
+            "pack": 510003,
+            "quantity": 3,
+            "recorded": "Headliners Pack"
+          }
+        },
+        {
+          "id": 12,
+          "name": "The Only Out Is Out of the Field",
+          "description": "Hit 10 home runs on All-Star difficulty or higher to earn 10 Show Packs.",
+          "metric": "home_runs",
+          "target": 10,
+          "repeat": "season",
+          "unchecked": "All-Star difficulty or higher",
+          "reward": {
+            "pack": 510001,
+            "quantity": 10,
+            "recorded": "10 The Show Packs Bundle"
+          }
+        },
+        {
+          "id": 13,
+          "name": "Speed Demon",
+          "description": "Record 10 stolen bases on All-Star difficulty or higher to earn five Millionaire Packs.",
+          "metric": "stolen_bases",
+          "target": 10,
+          "repeat": "season",
+          "unchecked": "All-Star difficulty or higher",
+          "reward": {
+            "pack": 510006,
+            "quantity": 5,
+            "recorded": "Millionaire Pack"
+          }
+        },
+        {
+          "id": 14,
+          "name": "Get Good",
+          "description": "On All-Star difficulty or higher, score 30 runs with Common, Bronze, or Silver rarity players to earn 10 Ballin' is a Habit Packs!",
+          "metric": "runs",
+          "target": 30,
+          "repeat": "season",
+          "filter": {
+            "rarity": [
+              "Common",
+              "Bronze",
+              "Silver"
+            ]
+          },
+          "unchecked": "All-Star difficulty or higher",
+          "reward": {
+            "pack": 510005,
+            "quantity": 10,
+            "recorded": "Ballin' 5 Pack Bundle"
+          }
+        },
+        {
+          "id": 15,
+          "name": "Bring 'Em Around",
+          "description": "In a single season, tally 45 RBIs to receive five Ballin' is a Habit Packs.",
+          "metric": "rbi",
+          "target": 45,
+          "repeat": "season",
+          "reward": {
+            "pack": 510005,
+            "quantity": 5,
+            "recorded": "Ballin' 5 Pack Bundle"
+          }
+        },
+        {
+          "id": 16,
+          "name": "Just Getting Started",
+          "description": "Finish the regular season as a top four team to make the playoffs and continue your quest for the Mini Seasons Championship.",
+          "metric": "playoffs",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "stubs": 500,
+            "stand_in": "Mini Seasons Team Icons",
+            "recorded": "Mini Seasons Team Icons"
+          }
+        },
+        {
+          "id": 17,
+          "name": "Playoff Pool",
+          "description": "Make the playoffs to earn 6000 XP, 1500 Stubs, and a Ballin' is a Habit Pack!",
+          "metric": "playoffs",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "xp": 6000,
+            "stubs": 1500,
+            "pack": 510005,
+            "quantity": 1,
+            "recorded": "Ballin' is a Habit Pack"
+          }
+        },
+        {
+          "id": 18,
+          "name": "Playoff Heroes",
+          "description": "Win the semi-finals to reach the Mini Seasons Championship!",
+          "metric": "semifinal",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "stubs": 500,
+            "stand_in": "Mini Seasons Team Uniforms",
+            "recorded": "Mini Seasons Team Uniforms"
+          }
+        },
+        {
+          "id": 19,
+          "name": "Extreme Champions",
+          "description": "Win the Extreme Mini Seasons Championship to earn the Extreme Championship Bundle, which includes three vouchers good for progress in the Extreme Program.",
+          "metric": "champion",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "stubs": 1000,
+            "stand_in": "Extreme Mini Seasons Championship Bundle",
+            "recorded": "Extreme Mini Seasons Championship Bundle"
+          }
+        },
+        {
+          "id": 20,
+          "name": "Championship Pool",
+          "description": "Win the Championship to earn 10000 XP, 1500 Stubs, and a Ballin' is a Habit Pack!",
+          "metric": "champion",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "xp": 10000,
+            "stubs": 1500,
+            "pack": 510005,
+            "quantity": 1,
+            "recorded": "Ballin' is a Habit Pack"
+          }
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "name": "Team Affinity Season 2",
+      "texture": "MINISEASONS_TA2",
+      "classic": false,
+      "roster_rule": "Build a squad comprised of Season 2 players!",
+      "squad_filter": null,
+      "xp": 15000,
+      "reward_packs": 21,
+      "goals": [
+        {
+          "id": 1,
+          "name": "Season 2: Chapter 2 Dubs for Vouchers",
+          "description": "Win two Mini Seasons games to earn one pack containing one voucher good for progress in any Team Affinity Season 2 Chapter 2 program!",
+          "metric": "wins",
+          "target": 2,
+          "repeat": "each",
+          "reward": {
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "Team Affinity Season 2: Chapter 2 Voucher Pack"
+          }
+        },
+        {
+          "id": 2,
+          "name": "Season 2: Chapter 1 Dubs for Vouchers",
+          "description": "Win two Mini Seasons games to earn one pack containing one voucher good for progress in any Team Affinity Season 2 Chapter 1 program!",
+          "metric": "wins",
+          "target": 2,
+          "repeat": "each",
+          "reward": {
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "Team Affinity Season 2: Chapter 1 Voucher Pack"
+          }
+        },
+        {
+          "id": 3,
+          "name": "Season 2: Chapter 3 Dubs for Vouchers",
+          "description": "Win two Mini Seasons games to earn one pack containing one voucher good for progress in any Team Affinity Season 2 Chapter 3 program!",
+          "metric": "wins",
+          "target": 2,
+          "repeat": "each",
+          "reward": {
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "Team Affinity Season 2: Chapter 3 Voucher Pack"
+          }
+        },
+        {
+          "id": 4,
+          "name": "Win 3 Games",
+          "description": "Win three games on any difficulty.",
+          "metric": "wins",
+          "target": 3,
+          "repeat": "season",
+          "reward": {
+            "xp": 1000,
+            "stubs": 100,
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "The Show Pack"
+          }
+        },
+        {
+          "id": 5,
+          "name": "Win 8 Games",
+          "description": "Win eight games on any difficulty.",
+          "metric": "wins",
+          "target": 8,
+          "repeat": "season",
+          "reward": {
+            "xp": 1000,
+            "stubs": 150,
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "The Show Pack"
+          }
+        },
+        {
+          "id": 6,
+          "name": "Win 13 Games",
+          "description": "Win 13 games on any difficulty.",
+          "metric": "wins",
+          "target": 13,
+          "repeat": "season",
+          "reward": {
+            "xp": 1500,
+            "stubs": 250,
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "The Show Pack"
+          }
+        },
+        {
+          "id": 7,
+          "name": "Win 18 Games",
+          "description": "Win 18 games on any difficulty.",
+          "metric": "wins",
+          "target": 18,
+          "repeat": "season",
+          "reward": {
+            "xp": 1500,
+            "stubs": 500,
+            "pack": 510001,
+            "quantity": 5,
+            "recorded": "5 The Show Packs"
+          }
+        },
+        {
+          "id": 8,
+          "name": "Win 23 Games",
+          "description": "Win 23 games on any difficulty.",
+          "metric": "wins",
+          "target": 23,
+          "repeat": "season",
+          "reward": {
+            "xp": 2000,
+            "stubs": 1000,
+            "pack": 510001,
+            "quantity": 5,
+            "recorded": "5 The Show Packs"
+          }
+        },
+        {
+          "id": 9,
+          "name": "Bosses on Base",
+          "description": "Tally 75 total bases with any batters from Team Affinity Season 2 programs.",
+          "metric": "total_bases",
+          "target": 75,
+          "repeat": "season",
+          "unchecked": "Team Affinity Season 2 program players",
+          "reward": {
+            "pack": 510001,
+            "quantity": 10,
+            "recorded": "10 The Show Packs"
+          }
+        },
+        {
+          "id": 10,
+          "name": "Boss Punchies",
+          "description": "Tally 40 strikeouts with any pitchers from Team Affinity Season 2 programs.",
+          "metric": "strikeouts",
+          "target": 40,
+          "repeat": "season",
+          "unchecked": "Team Affinity Season 2 program players",
+          "reward": {
+            "pack": 510001,
+            "quantity": 10,
+            "recorded": "10 The Show Packs"
+          }
+        },
+        {
+          "id": 11,
+          "name": "Long Ball Vet",
+          "description": "Tally 20 home runs on Veteran difficulty or higher for three Ballin' is a Habit packs!",
+          "metric": "home_runs",
+          "target": 20,
+          "repeat": "season",
+          "unchecked": "Veteran difficulty or higher",
+          "reward": {
+            "pack": 510005,
+            "quantity": 3,
+            "recorded": "Ballin' is a Habit Pack"
+          }
+        },
+        {
+          "id": 12,
+          "name": "Knock After Knock",
+          "description": "Tally 55 hits with any players for two Headliners packs!",
+          "metric": "hits",
+          "target": 55,
+          "repeat": "season",
+          "reward": {
+            "pack": 510003,
+            "quantity": 2,
+            "recorded": "Headliners Pack"
+          }
+        },
+        {
+          "id": 13,
+          "name": "Not Your Typical Innings Eater",
+          "description": "Tally 30 innings pitched with any players for two Headliners packs!",
+          "metric": "innings",
+          "target": 30,
+          "repeat": "season",
+          "reward": {
+            "pack": 510003,
+            "quantity": 2,
+            "recorded": "Headliners Pack"
+          }
+        },
+        {
+          "id": 14,
+          "name": "That's a Lot of Steaks",
+          "description": "Tally 30 RBI with any batters.",
+          "metric": "rbi",
+          "target": 30,
+          "repeat": "season",
+          "reward": {
+            "pack": 510001,
+            "quantity": 5,
+            "recorded": "5 The Show Packs"
+          }
+        },
+        {
+          "id": 15,
+          "name": "Hall of Fame Victor",
+          "description": "Win five games on Hall of Fame difficulty or higher for five Headliners packs!",
+          "metric": "wins",
+          "target": 5,
+          "repeat": "season",
+          "unchecked": "Hall of Fame difficulty or higher",
+          "reward": {
+            "pack": 510003,
+            "quantity": 5,
+            "recorded": "Headliners Pack"
+          }
+        },
+        {
+          "id": 16,
+          "name": "Shutdown Relievers",
+          "description": "Tally 20 strikeouts with relievers.",
+          "metric": "strikeouts",
+          "target": 20,
+          "repeat": "season",
+          "filter": {
+            "role": "reliever"
+          },
+          "reward": {
+            "pack": 510005,
+            "quantity": 1,
+            "recorded": "Ballin' is a Habit Pack"
+          }
+        },
+        {
+          "id": 17,
+          "name": "Playoff Bound",
+          "description": "Make the playoffs to earn the Mini Seasons Team Icons bundle, including three vouchers good for progress in any Team Affinity Season 2 Ch. 3 program!",
+          "metric": "playoffs",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "stubs": 500,
+            "stand_in": "Team Affinity 2 Mini Seasons Team Icons Bundle",
+            "recorded": "Team Affinity 2 Mini Seasons Team Icons Bundle"
+          }
+        },
+        {
+          "id": 18,
+          "name": "Playoff Pool",
+          "description": "Make the playoffs to earn 6000 XP, 1500 Stubs, and a Ballin' is a Habit Pack!",
+          "metric": "playoffs",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "xp": 3000,
+            "stubs": 1500,
+            "pack": 510005,
+            "quantity": 1,
+            "recorded": "Ballin' is a Habit Pack"
+          }
+        },
+        {
+          "id": 19,
+          "name": "The World Is Watching",
+          "description": "Win the semi-finals to earn the Mini Seasons Uniforms bundle, including three vouchers good for progress in any Team Affinity Season 2 Ch. 3 program!",
+          "metric": "semifinal",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "stubs": 500,
+            "stand_in": "Team Affinity 2 Mini Seasons Uniform Bundle",
+            "recorded": "Team Affinity 2 Mini Seasons Uniform Bundle"
+          }
+        },
+        {
+          "id": 20,
+          "name": "We Are the Champions!",
+          "description": "Win the Championship to earn the Championship bundle, including four vouchers good for progress in any Team Affinity Season 2 Ch. 3 program!",
+          "metric": "champion",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "stubs": 1000,
+            "stand_in": "Team Affinity 2 Mini Seasons Championship Bundle",
+            "recorded": "Team Affinity 2 Mini Seasons Championship Bundle"
+          }
+        },
+        {
+          "id": 21,
+          "name": "Championship Pool",
+          "description": "Win the Championship to earn 10000 XP, 1500 Stubs, and a Ballin' is a Habit Pack!",
+          "metric": "champion",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "xp": 5000,
+            "stubs": 1500,
+            "pack": 510005,
+            "quantity": 1,
+            "recorded": "Ballin' is a Habit Pack"
+          }
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "name": "Team Affinity Season 1",
+      "texture": "MINISEASONS_TA1",
+      "classic": false,
+      "roster_rule": "Build a squad of Hyper, Awards, Pipeline, Finest, Milestone, Standout, Postseason, Rookie, All-Star, 2nd Half Heroes, Veteran, Breakout, Topps Now, Takashi Okazaki, Barrie...",
+      "squad_filter": null,
+      "xp": 15000,
+      "reward_packs": 20,
+      "goals": [
+        {
+          "id": 1,
+          "name": "Season 1: Chapter 1 Dubs for Vouchers",
+          "description": "Win two Mini Seasons games to earn one pack containing one voucher good for progress in any Team Affinity Season 1 Chapter 1 program!",
+          "metric": "wins",
+          "target": 2,
+          "repeat": "each",
+          "reward": {
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "Team Affinity Season 1: Chapter 1 Voucher Pack"
+          }
+        },
+        {
+          "id": 2,
+          "name": "Season 1: Chapter 2 Dubs for Vouchers",
+          "description": "Win two Mini Seasons games to earn one pack containing one voucher good for progress in any Team Affinity Season 1 Chapter 2 program!",
+          "metric": "wins",
+          "target": 2,
+          "repeat": "each",
+          "reward": {
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "Team Affinity Season 1: Chapter 2 Voucher Pack"
+          }
+        },
+        {
+          "id": 3,
+          "name": "Season 1: Chapter 3 Dubs for Vouchers",
+          "description": "Win two Mini Seasons games to earn one pack containing one voucher good for progress in any Team Affinity Season 1 Chapter 3 program!",
+          "metric": "wins",
+          "target": 2,
+          "repeat": "each",
+          "reward": {
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "Team Affinity Season 1: Chapter 3 Voucher Pack"
+          }
+        },
+        {
+          "id": 4,
+          "name": "Win 3 Games",
+          "description": "Win three games on any difficulty.",
+          "metric": "wins",
+          "target": 3,
+          "repeat": "season",
+          "reward": {
+            "xp": 1000,
+            "stubs": 100,
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "The Show Pack"
+          }
+        },
+        {
+          "id": 5,
+          "name": "Win 8 Games",
+          "description": "Win eight games on any difficulty.",
+          "metric": "wins",
+          "target": 8,
+          "repeat": "season",
+          "reward": {
+            "xp": 1000,
+            "stubs": 150,
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "The Show Pack"
+          }
+        },
+        {
+          "id": 6,
+          "name": "Win 13 Games",
+          "description": "Win 13 games on any difficulty.",
+          "metric": "wins",
+          "target": 13,
+          "repeat": "season",
+          "reward": {
+            "xp": 1500,
+            "stubs": 250,
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "The Show Pack"
+          }
+        },
+        {
+          "id": 7,
+          "name": "Win 18 Games",
+          "description": "Win 18 games on any difficulty.",
+          "metric": "wins",
+          "target": 18,
+          "repeat": "season",
+          "reward": {
+            "xp": 1500,
+            "stubs": 500,
+            "pack": 510001,
+            "quantity": 5,
+            "recorded": "5 The Show Packs"
+          }
+        },
+        {
+          "id": 8,
+          "name": "Win 23 Games",
+          "description": "Win 23 games on any difficulty.",
+          "metric": "wins",
+          "target": 23,
+          "repeat": "season",
+          "reward": {
+            "xp": 2000,
+            "stubs": 1000,
+            "pack": 510001,
+            "quantity": 5,
+            "recorded": "5 The Show Packs"
+          }
+        },
+        {
+          "id": 9,
+          "name": "Boss Knocks",
+          "description": "Tally 40 hits with any batters from Team Affinity Season 1 programs.",
+          "metric": "hits",
+          "target": 40,
+          "repeat": "season",
+          "filter": {
+            "bosses": "hitter"
+          },
+          "reward": {
+            "pack": 510001,
+            "quantity": 10,
+            "recorded": "10 The Show Packs"
+          }
+        },
+        {
+          "id": 10,
+          "name": "Bosses on the Bump",
+          "description": "Tally 25 innings pitched with pitchers from Team Affinity Season 1 programs.",
+          "metric": "innings",
+          "target": 25,
+          "repeat": "season",
+          "filter": {
+            "bosses": "pitcher"
+          },
+          "reward": {
+            "pack": 510001,
+            "quantity": 10,
+            "recorded": "10 The Show Packs"
+          }
+        },
+        {
+          "id": 11,
+          "name": "Total Base King",
+          "description": "In a single season, tally 60 total bases with any players.",
+          "metric": "total_bases",
+          "target": 60,
+          "repeat": "season",
+          "reward": {
+            "pack": 510005,
+            "quantity": 1,
+            "recorded": "Ballin' is a Habit Pack"
+          }
+        },
+        {
+          "id": 12,
+          "name": "Race to .500",
+          "description": "In a single season, win 14 games on any difficulty.",
+          "metric": "wins",
+          "target": 14,
+          "repeat": "season",
+          "reward": {
+            "pack": 510001,
+            "quantity": 5,
+            "recorded": "5 The Show Packs"
+          }
+        },
+        {
+          "id": 13,
+          "name": "Painting Corners",
+          "description": "In a single season, record 30 strikeouts with any pitchers for two The Show Packs.",
+          "metric": "strikeouts",
+          "target": 30,
+          "repeat": "season",
+          "reward": {
+            "pack": 510001,
+            "quantity": 2,
+            "recorded": "The Show Pack"
+          }
+        },
+        {
+          "id": 14,
+          "name": "Clutch Gene",
+          "description": "In a single season, hit 15 home runs with any players while playing on All-Star difficulty or higher to earn three Ballin' is a Habit Packs.",
+          "metric": "home_runs",
+          "target": 15,
+          "repeat": "season",
+          "unchecked": "All-Star difficulty or higher",
+          "reward": {
+            "pack": 510005,
+            "quantity": 3,
+            "recorded": "Ballin' is a Habit Pack"
+          }
+        },
+        {
+          "id": 15,
+          "name": "He Gets On Base",
+          "description": "In a single season, get on base 20 times with any players.",
+          "metric": "on_base",
+          "target": 20,
+          "repeat": "season",
+          "reward": {
+            "pack": 510001,
+            "quantity": 1,
+            "recorded": "The Show Pack"
+          }
+        },
+        {
+          "id": 16,
+          "name": "Playoff Bound",
+          "description": "Make the playoffs to earn the Mini Seasons Team Icons bundle, including three vouchers good for progress in any Team Affinity Season 1 Ch. 3 program!",
+          "metric": "playoffs",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "stubs": 500,
+            "stand_in": "Team Affinity 1 Mini Seasons Team Icons Bundle",
+            "recorded": "Team Affinity 1 Mini Seasons Team Icons Bundle"
+          }
+        },
+        {
+          "id": 17,
+          "name": "Playoff Pool",
+          "description": "Make the playoffs to earn 3000 XP, 1500 Stubs, and a Ballin' is a Habit Pack!",
+          "metric": "playoffs",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "xp": 3000,
+            "stubs": 1500,
+            "pack": 510005,
+            "quantity": 1,
+            "recorded": "Ballin' is a Habit Pack"
+          }
+        },
+        {
+          "id": 18,
+          "name": "The World Is Watching",
+          "description": "Win the semi-finals to earn the Mini Seasons Uniforms bundle, including three vouchers good for progress in any Team Affinity Season 1 Ch. 3 program!",
+          "metric": "semifinal",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "stubs": 500,
+            "stand_in": "Team Affinity 1 Mini Seasons Uniform Bundle",
+            "recorded": "Team Affinity 1 Mini Seasons Uniform Bundle"
+          }
+        },
+        {
+          "id": 19,
+          "name": "Championship Pool",
+          "description": "Win the Championship to earn 5000 XP, 1500 Stubs, and a Ballin' is a Habit Pack!",
+          "metric": "champion",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "xp": 5000,
+            "stubs": 1500,
+            "pack": 510005,
+            "quantity": 1,
+            "recorded": "Ballin' is a Habit Pack"
+          }
+        },
+        {
+          "id": 20,
+          "name": "We Are the Champions!",
+          "description": "Win the Championship to earn the Championship bundle, including four vouchers good for progress in any Team Affinity Season 1 Ch. 3 program!",
+          "metric": "champion",
+          "target": 1,
+          "repeat": "season",
+          "reward": {
+            "stubs": 1000,
+            "stand_in": "Team Affinity 1 Mini Seasons Championship Bundle",
+            "recorded": "Team Affinity 1 Mini Seasons Championship Bundle"
+          }
+        }
+      ]
+    }
+  ]
+}

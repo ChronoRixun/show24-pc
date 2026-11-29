@@ -563,6 +563,20 @@ PATH_LEVELS = 40                          # invented reward path, including leve
 PATH_STEP = 2500                          # invented tickets per tier
 PATH_TOTAL = (PATH_LEVELS - 1) * PATH_STEP
 BONUS_STEP = 25000                        # shown by the game's Unlimited Bonus Rewards text
+# Since schema 15 (r17) the season data lists the retail stop thresholds and its own loop step.
+RETAIL_PATH_SCHEMA = 15
+# Since schema 16 (r18) team_affinity.json carries the Team Affinity chapter track and its task rows.
+AFFINITY_CHAPTER_SCHEMA = 16
+# Since schema 17 (r19) mini_seasons.json carries the Mini Season Select tiles and their goals.
+MINI_SEASON_SCHEMA = 17
+# Since schema 18 (r20) the shop packs with recorded odds use them (shop_pack_odds).
+RECORDED_RULES_SCHEMA = 18
+# Since schema 19 (r21) moments.json lays out the Moments screen: one browser set per program,
+# recorded lengths and goal text, and each Moment's own reward paid once.
+MOMENT_SCREEN_SCHEMA = 19
+CONTENT_MAX_SCHEMA = MOMENT_SCREEN_SCHEMA
+RETAIL_PATH_MAX_STOPS = 60
+RETAIL_PATH_MAX_QUANTITY = 50
 STUBS_PER_GAME = 200                      # invented flat amount until win/loss is known
 STARTING_STUBS = 5000                     # a new install's opening balance, enough for a few packs
 PROGRAM_ID = 1                            # local reward path
@@ -579,6 +593,7 @@ class PathTier(NamedTuple):
     pack_id: int
     card: dict | None = None
     claim: str = 'reward'
+    quantity: int = 1
 
 
 LEGACY_PATH_TIERS = tuple(
@@ -593,6 +608,16 @@ class SeasonPath(NamedTuple):
     tiers: tuple
     bonus: tuple
     duration_days: int = 0
+    bonus_step: int = BONUS_STEP
+
+
+def path_layout(season=None):
+    """Stop thresholds and loop step of a season path. Without one, the invented 40-tier layout."""
+    if season is None:
+        season = active_title_content().season_path
+    tiers = season.tiers if season is not None and season.tiers else LEGACY_PATH_TIERS
+    thresholds = tuple(tier['threshold'] if isinstance(tier, dict) else tier.threshold for tier in tiers)
+    return thresholds, season.bonus_step if season is not None else BONUS_STEP
 
 
 def disc_card_uuid(item_id):
@@ -626,16 +651,18 @@ def effective_season_path():
         else:
             pack_id = reward['product_id']
             if pack_id not in usable_packs:
-                pack = SHOP_PACKS[pack_id]
-                usable_packs[pack_id] = (shop_picture_available(pack)
+                pack = SHOP_PACKS.get(pack_id)
+                # A choice pack is granted like an authored program's; it opens with fillers.
+                usable_packs[pack_id] = (pack_id in choice_pack_products() if pack is None else
+                                         shop_picture_available(pack)
                                          and shop_reward_pools(pack, imported) is not None)
             if usable_packs[pack_id]:
-                return PathTier(level, threshold, 0, pack_id)
+                return PathTier(level, threshold, 0, pack_id, quantity=reward.get('quantity', 1))
         return PathTier(level, threshold, reward['fallback']['amount'], 0, claim='substitute')
 
     tiers = tuple(resolve(tier['reward'], tier['level'], tier['threshold']) for tier in path.tiers)
-    bonus = tuple(resolve(reward, index, BONUS_STEP) for index, reward in enumerate(path.bonus, 1))
-    return SeasonPath(path.revision, tiers, bonus, path.duration_days)
+    bonus = tuple(resolve(reward, index, path.bonus_step) for index, reward in enumerate(path.bonus, 1))
+    return SeasonPath(path.revision, tiers, bonus, path.duration_days, path.bonus_step)
 
 
 def program_tickets(profile):
@@ -651,7 +678,8 @@ def grant_path_reward(state, profile, tier):
     if tier.card is not None:
         grant_card_copies(state, tier.card, 1)
     elif tier.pack_id:
-        grant_owned_pack(state.setdefault('pack_shop', {}), tier.pack_id)
+        for _ in range(tier.quantity):
+            grant_owned_pack(state.setdefault('pack_shop', {}), tier.pack_id)
     else:
         profile['stubs'] = profile.get('stubs', 0) + tier.stubs
 
@@ -685,7 +713,8 @@ def grant_program_tiers(state, tickets, season=None):
         if season.revision:
             profile.setdefault('program_reward_claims', {})[season.revision] = sorted(claims)
     if season.bonus:
-        earned = max(0, (tickets - PATH_TOTAL) // BONUS_STEP)
+        thresholds, step = path_layout(season)
+        earned = max(0, (tickets - thresholds[-1]) // step)
         paid = profile.get('program_bonus_claims', {}).get(season.revision, 0)
         for index in range(paid, earned):
             grant_path_reward(state, profile, season.bonus[index % len(season.bonus)])
@@ -695,39 +724,43 @@ def grant_program_tiers(state, tickets, season=None):
     return changed
 
 
-def program_fields(profile, *, available=True, duration_days=0):
+def program_fields(profile, *, available=True, duration_days=0, season=None):
+    thresholds, step = path_layout(season)
+    total = thresholds[-1]
     earned = program_tickets(profile)
-    capped = min(earned, PATH_TOTAL)
-    level = capped // PATH_STEP + 1
-    next_level = min(level + 1, PATH_LEVELS)
+    capped = min(earned, total)
+    # Stops reached. The 40-tier layout pays level 1 at 0 XP; the retail one starts at its first stop.
+    reached = sum(threshold <= capped for threshold in thresholds)
+    level = max(1, reached)
+    next_level = min(reached + 1, len(thresholds))
     name = PROGRAM_NAME if available else 'Program unavailable'
     desc = PROGRAM_DESCRIPTION if available else 'This program is unavailable on the local server.'
     return dict(id=PROGRAM_ID if available else 0, name=name, name_short=name, subtitle=desc, description=desc,
-                tickets_earned=capped, total_program_tickets=PATH_TOTAL, xp_earned=earned,
-                current_level=level, next_level=next_level, xp_to_next_level=(next_level - 1) * PATH_STEP - capped,
-                percent_complete=100 * capped // PATH_TOTAL, is_complete=int(capped == PATH_TOTAL),
+                tickets_earned=capped, total_program_tickets=total, xp_earned=earned,
+                current_level=level, next_level=next_level, xp_to_next_level=thresholds[next_level - 1] - capped,
+                percent_complete=100 * capped // total, is_complete=int(capped == total),
                 # The Show 24 program reader starts a countdown from seconds in this field.
                 current_stage=0, remaining_time=duration_days * 86400, ui_type=0,
-                unlimited_tickets_earned=max(0, earned - PATH_TOTAL) % BONUS_STEP,
+                unlimited_tickets_earned=max(0, earned - total) % step,
                 texture_name='', texture_name_bkg='',
                 xp_earned_apao34n_=earned,  # script 0xe344726d, amount paired with progress_subtitle
-                bonus_xp_aaaaaaavtey_=max(0, earned - PATH_TOTAL) % BONUS_STEP,  # script 0xc4737c06
+                bonus_xp_aaaaaaavtey_=max(0, earned - total) % step,  # script 0xc4737c06
                 program_banner_aepd1z99='',  # script 0x861a496e, optional header binding
-                reward_unlocks_aaaa0aaa_yvx=level if available else 0)  # script 0xf97c6860, P_DATA count
+                reward_unlocks_aaaa0aaa_yvx=reached if available else 0)  # script 0xf97c6860, P_DATA count
 
 
 def program_goal(program, tickets, *, available=True, maximum=PATH_TOTAL, goal_name='Earn XP',
-                 show_xp_tier=True):
+                 show_xp_tier=True, levels=PATH_LEVELS):
     # Use one unlocked stage and one non-moment goal. 0xf0b888 selects stage index zero.
     stage = mini_node(ET.SubElement(program, 'stages'), 'stage', stage=0, is_unlocked=1)
     name = goal_name if available else 'Unavailable'
     maximum = maximum if available else 1
     description = program.attrib['description']
     if available and show_xp_tier:
-        level = int(program.attrib['current_level'])
+        level = int(program.attrib['reward_unlocks_aaaa0aaa_yvx'])
         remaining = int(program.attrib['xp_to_next_level'])
-        description = (f'Tier {level} of {PATH_LEVELS}. {remaining} XP to the next tier.'
-                       if remaining else f'Tier {PATH_LEVELS} of {PATH_LEVELS}. Reward path complete.')
+        description = (f'Tier {level} of {levels}. {remaining} XP to the next tier.'
+                       if remaining else f'Tier {levels} of {levels}. Reward path complete.')
     common = dict(id=1, name=name, description=description, type=10,
                   type_tab=0, is_complete=int(tickets >= maximum), tickets=0)
     goals = mini_node(stage, 'goals', is_group=0, mode_name='', **common)
@@ -765,7 +798,7 @@ def program_item(parent, tier, *, tag='item'):
     if tier.card is not None:
         parent.append(program_card_item(tier.card, 1, tag=tag))
         return
-    fields = program_pack_fields(tier.pack_id) if tier.pack_id else dict(
+    fields = dict(program_pack_fields(tier.pack_id), quantity=tier.quantity) if tier.pack_id else dict(
         id=0, item_id=0, type_id=-1, name='Stubs', description='Stubs credited to your wallet.',
         quantity=0, rank=0, rarity_id=0, texture_name='', item_label_aaadeb49z9__='Stubs')
     item = mini_node(parent, tag, **fields)
@@ -836,11 +869,15 @@ def program_view(params):
     # total_program_tickets is the separate progress-list field (0x9c3f32).
     # Program_CheckForReward (0xf0e980) takes True as a request to enter the
     # native bonus transition (UI 0x359990). We settle bonus rewards in the save.
-    program = mini_node(response, 'program', max_program_tickets=PATH_TOTAL,
-                        max_bonus_tickets=BONUS_STEP, has_unlimited_reward='False',
+    thresholds, step = path_layout(season)
+    total = thresholds[-1]
+    program = mini_node(response, 'program', max_program_tickets=total,
+                        max_bonus_tickets=step, has_unlimited_reward='False',
                         just_completed_program='False',
-                        **program_fields(profile, available=available, duration_days=season.duration_days))
-    stage = program_goal(program, min(tickets, PATH_TOTAL), available=available)
+                        **program_fields(profile, available=available, duration_days=season.duration_days,
+                                         season=season))
+    stage = program_goal(program, min(tickets, total), available=available, maximum=total,
+                         levels=len(thresholds))
     if available:
         program_daily_goals(stage, profile)
     rewards = ET.SubElement(program, 'rewards')
@@ -849,15 +886,16 @@ def program_view(params):
         legacy_claims = set(profile.get('program_tier_claims', ()))
         for tier in season.tiers:
             paid = path_tier_claimed(tier, claims) if season.revision else tier.level in legacy_claims
-            program_tier_row(rewards, tier, min(tickets, PATH_TOTAL), paid)
+            program_tier_row(rewards, tier, min(tickets, total), paid)
     unlimited = ET.SubElement(program, 'unlimited_rewards')
     if season.bonus:
         paid = profile.get('program_bonus_claims', {}).get(season.revision, 0)
         for offset in range(len(season.bonus)):  # Indexed texture paths 0x360670–0x3608b0.
             reward = season.bonus[(paid + offset) % len(season.bonus)]
             pack = SHOP_PACKS.get(reward.pack_id)
+            amount = reward.quantity if pack and reward.quantity > 1 else reward.stubs
             mini_node(unlimited, 'unlimited_reward', texture_name=shop_pack_texture(pack) if pack else '',
-                      name=pack.name if pack else 'Stubs', amount=reward.stubs, type_id=4 if pack else -1)
+                      name=pack.name if pack else 'Stubs', amount=amount, type_id=4 if pack else -1)
     else:
         for _ in range(6):
             mini_node(unlimited, 'unlimited_reward', texture_name='')
@@ -902,7 +940,7 @@ def add_bonus_xp(params):
     return '<response><bonus_xp amount="0"/></response>'
 
 
-MISSION_CONTENT_DIR = Path(HERE) / 'content' / TITLE_ID / 'r16'
+MISSION_CONTENT_DIR = Path(HERE) / 'content' / TITLE_ID / 'r21'
 DAILY_GOAL_GROUP_ID = 730000
 MISSION_REROLL_FLAG = 'reward_flag_ab_dkxi'  # 0x35fa44, hash 0xbc667a79 gates Get New Mission
 # Type-0 detail indexes the global slot vector. Keep one small ordered board.
@@ -941,6 +979,8 @@ class TitleContent(NamedTuple):
     season_path: SeasonPath | None = None
     choice_packs: dict | None = None
     schema_version: int = 1
+    affinity: dict | None = None
+    mini_seasons: dict | None = None
 
 
 # Ordinary Moment stats: batting R (0xae1005), HR (0xae12ab), OUTS (0xae14fd),
@@ -950,6 +990,24 @@ MOMENT_OBJECTIVES = {
     'walk_off_runs': ('batting', 'R', 2),
     'pitching_strikeouts': ('pitching', 'K', 2),
     'home_run': ('batting', 'HR', 1),
+    # Schema 19 adds the same stats with other targets.
+    'score_run': ('batting', 'R', 1),
+    'strikeout': ('pitching', 'K', 1),
+    'strikeout_side': ('pitching', 'K', 3),
+}
+# Starting half (top = the user pitches), allowed user leads and the most outs at the start.
+MOMENT_OBJECTIVE_SITUATIONS = {
+    'walk_off': (False, (-1,), 2), 'walk_off_runs': (False, (-1,), 2),
+    'pitching_strikeouts': (True, (1,), 1), 'home_run': (False, (0,), 2),
+    'score_run': (False, (0,), 2), 'strikeout': (True, (1, 2, 3), 2), 'strikeout_side': (True, (1, 2, 3), 0),
+}
+# DurationData types read by the client next to 'outs' (eboot strings at 0x2104c8e).
+MOMENT_LENGTH_TYPES = ('plate_appearances', 'outs', 'innings', 'game')
+# The goal text the recorded Moments screen shows (pre, plural, singular).
+MOMENT_GOAL_TEXT = {
+    ('batting', 'R'): ('Score ', ' Runs', ' Run'), ('batting', 'HR'): ('Hit ', ' Home Runs', ' Home Run'),
+    ('pitching', 'K'): ('Strike Out ', ' Batters (K)', ' Batter (K)'),
+    ('batting', 'OUTS'): ("Don't Make ", ' Outs', ' Out'), ('pitching', 'RUNS'): ('Do Not Give Up ', ' Runs', ' Run'),
 }
 
 
@@ -991,8 +1049,8 @@ def load_title_content(directory):
     if not isinstance(manifest, dict) or manifest.keys() != {'schema_version', 'title', 'revision', 'files'}:
         raise invalid('manifest.json must contain schema_version, title, revision and files')
     version = manifest['schema_version']
-    if type(version) is not int or not 1 <= version <= 14:
-        raise invalid('manifest.json schema_version must be an integer from 1 through 14')
+    if type(version) is not int or not 1 <= version <= CONTENT_MAX_SCHEMA:
+        raise invalid(f'manifest.json schema_version must be an integer from 1 through {CONTENT_MAX_SCHEMA}')
     if manifest['title'] != TITLE_ID or manifest['revision'] != directory.name:
         raise invalid(f'manifest.json must identify title {TITLE_ID} and revision {directory.name}')
     expected_files = {'missions.json'} if version == 1 else {'missions.json', 'programs.json'}
@@ -1006,6 +1064,10 @@ def load_title_content(directory):
         expected_files.add('season_path.json')
     if version >= 12:
         expected_files.add('choice_packs.json')
+    if version >= AFFINITY_CHAPTER_SCHEMA:
+        expected_files.add('team_affinity.json')
+    if version >= MINI_SEASON_SCHEMA:
+        expected_files.add('mini_seasons.json')
     files = manifest['files']
     if (not isinstance(files, list) or len(files) != len(expected_files)
             or any(not isinstance(name, str) for name in files) or set(files) != expected_files):
@@ -1089,7 +1151,8 @@ def load_title_content(directory):
                if version >= 12 else None)
     programs = (validate_authored_programs(read_json('programs.json'), mission_index, invalid,
                                            moments if version >= 4 else None, browser_moments=browser_moments,
-                                           reward_packs=choices if version >= 13 else None)
+                                           reward_packs=choices if version >= 13 else None,
+                                           extra_moments=version >= MOMENT_SCREEN_SCHEMA)
                 if version >= 2 else {})
     if moments.keys() & (mission_index.keys() | programs.keys()):
         raise invalid('moments.json moment ids cannot reuse a mission or program id')
@@ -1098,9 +1161,109 @@ def load_title_content(directory):
     showdowns = (validate_showdown_content(read_json('showdowns.json'), programs, moments, directory.name, invalid,
                                            multiple=version >= 8)
                  if version >= 6 else {})
-    season = (validate_season_path(read_json('season_path.json'), invalid, disc_rewards=version >= 14)
+    season = (validate_season_path(read_json('season_path.json'), invalid, disc_rewards=version >= 14,
+                                   choice_packs=choices if version >= RETAIL_PATH_SCHEMA else None)
               if version >= 11 else None)
-    return TitleContent(mission_index, programs, moments, situations, conquest, showdowns, groups, season, choices, version)
+    affinity = (validate_affinity_chapter(read_json('team_affinity.json'), invalid, moments=moments,
+                                          conquest=conquest, choice_packs=choices)
+                if version >= AFFINITY_CHAPTER_SCHEMA else None)
+    mini_seasons = (validate_mini_seasons(read_json('mini_seasons.json'), invalid, affinity)
+                    if version >= MINI_SEASON_SCHEMA else None)
+    if version >= MOMENT_SCREEN_SCHEMA:
+        validate_moment_screen(groups, programs, affinity, invalid)
+    return TitleContent(mission_index, programs, moments, situations, conquest, showdowns, groups, season, choices,
+                        version, affinity, mini_seasons)
+
+
+MINI_GOAL_PLAYOFF = ('playoffs', 'semifinal', 'champion')
+MINI_GOAL_METRICS = ('wins', *MINI_GOAL_PLAYOFF, 'hits', 'total_bases', 'home_runs', 'rbi', 'runs', 'stolen_bases',
+                     'strikeouts', 'innings', 'on_base', 'extra_base_hits', 'saves', 'pxp')
+MINI_GOAL_REPEATS = ('season', 'once', 'each')  # once per season, once per account, every target reached
+
+
+def validate_mini_seasons(raw, invalid, affinity):
+    """mini_seasons.json (schema 17): the Mini Season Select tiles in screen order and each tile's goals."""
+    if not content_record(raw, {'seasons'}) or not isinstance(raw['seasons'], list) or not raw['seasons']:
+        raise invalid('mini_seasons.json must contain a nonempty seasons list')
+    season_fields = {'id', 'name', 'texture', 'classic', 'roster_rule', 'squad_filter', 'xp', 'reward_packs', 'goals'}
+    goal_fields = {'id', 'name', 'description', 'metric', 'target', 'repeat', 'reward'}
+    rarities = ('Common', 'Bronze', 'Silver', 'Gold', 'Diamond')
+    seasons = {}
+    for number, season in enumerate(raw['seasons'], 1):
+        label = f'mini_seasons.json season {number}'
+        if not content_record(season, season_fields):
+            raise invalid(f'{label} must contain {", ".join(sorted(season_fields))}')
+        if not content_positive(season['id']) or season['id'] in seasons:
+            raise invalid(f'{label} needs a new positive id')
+        if (season['classic'] is not (number == 1) or (number == 1 and season['id'] != 1)
+                or not content_text(season['name']) or not isinstance(season['roster_rule'], str)
+                or not isinstance(season['texture'], str) or not re.fullmatch(r'[A-Z0-9_]+', season['texture'])):
+            raise invalid(f'{label} name, texture, rule text or classic flag is invalid (Classic is tile 1, id 1)')
+        squad_filter = season['squad_filter']
+        if squad_filter is not None and (
+                not isinstance(squad_filter, dict) or not squad_filter or not squad_filter.keys() <= {'series', 'pitcher_rarity'}
+                or any(not isinstance(values, list) or not values or not all(content_text(v) for v in values)
+                       for values in squad_filter.values())
+                or not set(squad_filter.get('pitcher_rarity', ())) <= set(rarities)):
+            raise invalid(f'{label} squad_filter is invalid')
+        goals = season['goals']
+        if not isinstance(goals, list) or not goals:
+            raise invalid(f'{label} needs goals')
+        xp_total, cards = 0, 0
+        for index, goal in enumerate(goals, 1):
+            where = f'{label} goal {index}'
+            # Since r20 a goal can name the lowest difficulty it counts (read from the upload).
+            optional = {'filter', 'unchecked', 'min_difficulty'}
+            if (not isinstance(goal, dict) or not goal_fields <= goal.keys() <= goal_fields | optional
+                    or goal['id'] != index or not content_text(goal['name']) or not content_text(goal['description'])):
+                raise invalid(f'{where} must be numbered {index} with a name, description and the goal fields')
+            if (goal['metric'] not in MINI_GOAL_METRICS or not content_positive(goal['target'])
+                    or goal['repeat'] not in MINI_GOAL_REPEATS
+                    or (goal['repeat'] == 'each' and goal['metric'] != 'wins')
+                    or (goal['metric'] in MINI_GOAL_PLAYOFF and goal['target'] != 1)
+                    or ('unchecked' in goal and not content_text(goal['unchecked']))
+                    or goal.get('min_difficulty', 'Rookie') not in AFFINITY_DIFFICULTIES
+                    or ('min_difficulty' in goal and goal['metric'] in MINI_GOAL_PLAYOFF)):
+                raise invalid(f'{where} metric, target, repeat, unchecked text or difficulty is invalid')
+            goal_filter = goal.get('filter')
+            if goal_filter is not None and (
+                    not isinstance(goal_filter, dict) or not goal_filter
+                    or not goal_filter.keys() <= {'series', 'role', 'league', 'rarity', 'bosses'}
+                    or goal_filter.get('series', 'Live') != 'Live'
+                    or goal_filter.get('role', 'starter') not in ('starter', 'reliever')
+                    or goal_filter.get('league', 'AL') not in ('AL', 'NL')
+                    or not isinstance(goal_filter.get('rarity', ['Common']), list)
+                    or not set(goal_filter.get('rarity', ['Common'])) <= set(rarities)
+                    or goal_filter.get('bosses', 'any') not in ('hitter', 'pitcher', 'any')
+                    or ('bosses' in goal_filter and affinity is None)
+                    or goal['metric'] in ('wins', *MINI_GOAL_PLAYOFF)):
+                raise invalid(f'{where} filter is invalid')
+            reward = goal['reward']
+            kinds = [kind for kind in ('pack', 'card', 'stand_in') if isinstance(reward, dict) and kind in reward]
+            allowed = {'xp', 'stubs', 'recorded', 'pack', 'quantity', 'card', 'uuid', 'fallback', 'stand_in'}
+            if (not isinstance(reward, dict) or not reward.keys() <= allowed or len(kinds) != 1
+                    or not content_text(reward.get('recorded'))
+                    or any(key in reward and not content_positive(reward[key]) for key in ('xp', 'stubs'))):
+                raise invalid(f'{where} reward needs one pack, card or stand-in, its recorded name and valid XP/Stubs')
+            kind = kinds[0]
+            if kind == 'pack' and (reward['pack'] not in SHOP_PACKS or type(reward.get('quantity')) is not int
+                                   or not 1 <= reward['quantity'] <= RETAIL_PATH_MAX_QUANTITY
+                                   or reward.keys() & {'card', 'uuid', 'fallback'}):
+                raise invalid(f'{where} pack reward needs a known pack and a quantity of 1 to {RETAIL_PATH_MAX_QUANTITY}')
+            if kind == 'card' and (not content_positive(reward['card'])
+                                   or reward.get('uuid') != disc_card_uuid(reward['card'])
+                                   or not content_positive(reward.get('fallback')) or 'quantity' in reward):
+                raise invalid(f'{where} card reward needs the item ID, its edition UUID and a Stubs fallback')
+            if kind == 'stand_in' and (not content_text(reward['stand_in']) or 'stubs' not in reward
+                                       or reward.keys() & {'quantity', 'uuid', 'fallback'}):
+                raise invalid(f'{where} stand-in reward pays Stubs in place of the named item')
+            xp_total += reward.get('xp', 0)
+            cards += kind == 'card'
+        if season['xp'] != xp_total or season['reward_packs'] != len(goals) - cards:
+            raise invalid(f'{label} XP must equal the goal XP ({xp_total}) and reward packs the non-player goals '
+                          f'({len(goals) - cards})')
+        seasons[season['id']] = season
+    return seasons
 
 
 def validate_choice_packs(products, invalid, *, program_rewards=False):
@@ -1157,7 +1320,158 @@ def validate_choice_packs(products, invalid, *, program_rewards=False):
     return index
 
 
-def validate_season_path(data, invalid, *, disc_rewards=False):
+AFFINITY_TASK_GROUPS = ('moments', 'pxp', 'single_player', 'exchanges', 'conquest')
+AFFINITY_TASK_EVALUATORS = {'moments': ('moment',), 'pxp': ('pxp',), 'single_player': ('stat',),
+                            'exchanges': ('exchange',), 'conquest': ('conquest',)}
+# Card stat lines summed by a Team Affinity stat row. Innings pitched are counted in outs.
+AFFINITY_STATS = {
+    'hits': (('batting', 'hits'),),
+    'home_runs': (('batting', 'home_runs'),),
+    'rbi': (('batting', 'rbi'),),
+    'extra_base_hits': (('batting', 'doubles'), ('batting', 'triples'), ('batting', 'home_runs')),
+    'on_base': (('batting', 'hits'), ('batting', 'walks')),
+    'total_bases': (('batting', 'total_bases'),),
+    'pitching_strikeouts': (('pitching', 'pitching_strikeouts'),),
+    'innings_pitched': (('pitching', 'pitching_outs'),),
+}
+AFFINITY_OUTS_PER_INNING = 3
+AFFINITY_DIFFICULTIES = ('Rookie', 'Veteran', 'All-Star', 'Hall of Fame', 'Legend')  # Conquest skill_level order
+
+
+def validate_affinity_chapter(data, invalid, *, moments, conquest, choice_packs):
+    """team_affinity.json (schema 16): one chapter, its reward track and six division task lists."""
+    fields = {'season', 'chapter', 'claim_key', 'uniform_stand_in', 'track', 'divisions'}
+    if not content_record(data, fields):
+        raise invalid(f'team_affinity.json must contain {", ".join(sorted(fields))}')
+    if not content_positive(data['season']) or not content_positive(data['chapter']):
+        raise invalid('team_affinity.json season and chapter must be positive integers')
+    if not isinstance(data['claim_key'], str) or not re.fullmatch(r'[a-z0-9]{1,16}', data['claim_key']):
+        raise invalid('team_affinity.json claim_key must be 1 to 16 lowercase letters or digits')
+    stand_in = data['uniform_stand_in']
+    if not (content_record(stand_in, {'kind', 'amount'}) and stand_in['kind'] == 'stubs'
+            and content_positive(stand_in['amount'])):
+        raise invalid('team_affinity.json uniform_stand_in must pay a positive Stubs amount')
+    track = data['track']
+    if not isinstance(track, list) or not 1 <= len(track) <= RETAIL_PATH_MAX_STOPS:
+        raise invalid(f'team_affinity.json track needs 1 to {RETAIL_PATH_MAX_STOPS} stops')
+    previous = 0
+    for number, stop in enumerate(track, 1):
+        label = f'team_affinity.json stop {number}'
+        if (not isinstance(stop, dict) or not {'threshold', 'reward'} <= stop.keys() <= {'threshold', 'reward', 'xp'}
+                or not content_positive(stop['threshold']) or stop['threshold'] <= previous
+                or 'xp' in stop and not content_positive(stop['xp'])):
+            raise invalid(f'{label} needs a strictly increasing threshold and an optional positive xp')
+        previous = stop['threshold']
+        reward = stop['reward']
+        kind = reward.get('kind') if isinstance(reward, dict) else None
+        if kind in ('division_pack', 'player_choice', 'uniform_choice') and content_record(reward, {'kind'}):
+            continue
+        if kind == 'stubs' and content_record(reward, {'kind', 'amount'}) and content_positive(reward['amount']):
+            continue
+        if (kind == 'pack' and isinstance(reward, dict)
+                and {'kind', 'product_id'} <= reward.keys() <= {'kind', 'product_id', 'quantity'}
+                and reward['product_id'] in SHOP_PACKS
+                and ('quantity' not in reward or type(reward['quantity']) is int
+                     and 2 <= reward['quantity'] <= RETAIL_PATH_MAX_QUANTITY)):
+            continue
+        raise invalid(f'{label} has an unsupported reward')
+    divisions = data['divisions']
+    if not isinstance(divisions, list) or [row.get('division') if isinstance(row, dict) else None
+                                           for row in divisions] != list(range(len(AFFINITY_DIVISIONS))):
+        raise invalid('team_affinity.json must list the six divisions in order')
+    index, rows, linked_moments = {}, {}, set()
+    division_fields = {'division', 'name', 'short', 'division_pack', 'player_choice', 'uniforms', 'bosses', 'tasks'}
+    for entry in divisions:
+        division = entry['division']
+        label = f'team_affinity.json division {division}'
+        if not division_fields <= entry.keys() <= division_fields | {'stop_xp'}:
+            raise invalid(f'{label} must contain {", ".join(sorted(division_fields))}')
+        if entry['name'] != AFFINITY_DIVISIONS[division] or not content_text(entry['short']):
+            raise invalid(f'{label} needs its division name and a short label')
+        pack = SHOP_PACKS.get(entry['division_pack'])
+        if pack is None or not pack.draws or not pack.draws[0].teams:
+            raise invalid(f'{label} division_pack must be a club-limited player pack')
+        choice = (choice_packs or {}).get(entry['player_choice'])
+        bosses = entry['bosses']
+        if (not isinstance(bosses, list) or len(bosses) != 5
+                or any(not content_record(boss, {'recorded', 'item_id', 'role'}) or not content_text(boss['recorded'])
+                       or not content_positive(boss['item_id']) or boss['role'] not in ('hitter', 'pitcher')
+                       for boss in bosses)
+                or len({boss['item_id'] for boss in bosses}) != 5):
+            raise invalid(f'{label} needs five distinct bosses with a recorded name, item_id and role')
+        if choice is None or choice_pack_options(choice) != {boss['item_id'] for boss in bosses}:
+            raise invalid(f'{label} player_choice must offer exactly the five bosses')
+        uniforms = entry['uniforms']
+        if not isinstance(uniforms, list) or len(uniforms) != 5 or not all(content_text(name) for name in uniforms):
+            raise invalid(f'{label} needs five uniform names')
+        stop_xp = entry.get('stop_xp', {})
+        if (not isinstance(stop_xp, dict)
+                or any(not re.fullmatch(r'[1-9][0-9]?', key) or not 1 <= int(key) <= len(track)
+                       or not content_positive(value) for key, value in stop_xp.items())):
+            raise invalid(f'{label} stop_xp must map track stops to positive XP')
+        tasks = entry['tasks']
+        if not isinstance(tasks, list) or not tasks:
+            raise invalid(f'{label} needs task rows')
+        for task in tasks:
+            validate_affinity_task(task, label, invalid, moments=moments, conquest=conquest)
+            if task['id'] in rows:
+                raise invalid(f'{label} task id {task["id"]} is not unique')
+            if task['evaluator'] == 'moment':
+                if task['moment_id'] in linked_moments:
+                    raise invalid(f'{label} links Moment {task["moment_id"]} twice')
+                linked_moments.add(task['moment_id'])
+            rows[task['id']] = dict(task, division=division)
+        index[division] = entry
+    return dict(data, divisions=index, rows=rows)
+
+
+def validate_affinity_task(task, label, invalid, *, moments, conquest):
+    common = {'id', 'group', 'name', 'description', 'ta', 'repeatable', 'evaluator', 'target'}
+    extra = {'moment': {'moment_id'}, 'conquest': {'map_id'}, 'exchange': {'clubs'}}
+    if not isinstance(task, dict) or task.get('group') not in AFFINITY_TASK_GROUPS:
+        raise invalid(f'{label} task needs a known group')
+    evaluator = task.get('evaluator')
+    if evaluator not in AFFINITY_TASK_EVALUATORS[task['group']]:
+        raise invalid(f'{label} task {task.get("id")} has an unsupported evaluator for its group')
+    if evaluator in extra:
+        expected = common | extra[evaluator]
+    else:
+        scope = task.keys() & {'clubs', 'bosses'}
+        if len(scope) != 1:
+            raise invalid(f'{label} task {task.get("id")} needs clubs or bosses')
+        expected = common | scope | ({'stat'} if evaluator == 'stat' else set())
+        if evaluator == 'stat' and 'min_difficulty' in task:
+            expected.add('min_difficulty')
+    if task.keys() != expected:
+        raise invalid(f'{label} task {task.get("id")} must contain {", ".join(sorted(expected))}')
+    if not all(content_positive(task[key]) for key in ('id', 'ta', 'target')) or type(task['repeatable']) is not bool:
+        raise invalid(f'{label} task {task["id"]} needs positive id, ta and target and a repeatable flag')
+    if not content_text(task['name']) or not content_text(task['description']):
+        raise invalid(f'{label} task {task["id"]} needs name and description text')
+    if 'clubs' in task and (not isinstance(task['clubs'], list) or not task['clubs']
+                            or any(type(club) is not int or not 0 <= club < len(MLB_TEAMS) for club in task['clubs'])
+                            or len(set(task['clubs'])) != len(task['clubs'])):
+        raise invalid(f'{label} task {task["id"]} clubs must be distinct MLB club indexes')
+    if 'bosses' in task and task['bosses'] not in ('all', 'hitters', 'pitchers'):
+        raise invalid(f'{label} task {task["id"]} bosses must be all, hitters or pitchers')
+    if evaluator == 'stat' and (task['stat'] not in AFFINITY_STATS
+                                or task.get('min_difficulty', 'Rookie') not in AFFINITY_DIFFICULTIES):
+        raise invalid(f'{label} task {task["id"]} has an unknown stat or difficulty')
+    once = evaluator in ('moment', 'conquest', 'exchange')
+    if once and (task['repeatable'] or evaluator != 'exchange' and task['target'] != 1):
+        raise invalid(f'{label} task {task["id"]} is a one-time, one-unit row')
+    if 'min_difficulty' in task and task['repeatable']:
+        raise invalid(f'{label} task {task["id"]} difficulty rows are one-time rows')
+    if evaluator == 'moment' and task['moment_id'] not in moments:
+        raise invalid(f'{label} task {task["id"]} references an unknown Moment')
+    if evaluator == 'conquest' and task['map_id'] not in conquest:
+        raise invalid(f'{label} task {task["id"]} references an unknown Conquest map')
+
+
+def validate_season_path(data, invalid, *, disc_rewards=False, choice_packs=None):
+    """choice_packs (schema 15) selects the retail layout: authored stop thresholds, loop step,
+    choice-pack stops and pack quantities."""
+    retail = choice_packs is not None
     fields = {'reward_revision', 'bonus_step', 'tiers', 'bonus'}
     if disc_rewards:
         fields.add('duration_days')
@@ -1166,15 +1480,23 @@ def validate_season_path(data, invalid, *, disc_rewards=False):
     days = data.get('duration_days', 0)
     if disc_rewards and (type(days) is not int or not 1 <= days <= 366):
         raise invalid('season_path.json duration_days must be an integer from 1 through 366')
-    revision, tiers, bonus = data['reward_revision'], data['tiers'], data['bonus']
+    revision, tiers, bonus, step = data['reward_revision'], data['tiers'], data['bonus'], data['bonus_step']
     if not isinstance(revision, str) or not re.fullmatch(r'r[1-9][0-9]*', revision):
         raise invalid('season_path.json reward_revision must identify a reward revision')
-    if type(data['bonus_step']) is not int or data['bonus_step'] != BONUS_STEP:
-        raise invalid(f'season_path.json bonus_step must be {BONUS_STEP}')
-    if not isinstance(tiers, list) or len(tiers) != PATH_LEVELS:
-        raise invalid(f'season_path.json tiers must contain {PATH_LEVELS} rows')
-    if not isinstance(bonus, list) or len(bonus) != 6:
-        raise invalid('season_path.json bonus must contain six rewards')
+    if retail:
+        if not content_positive(step):
+            raise invalid('season_path.json bonus_step must be a positive integer within signed 32-bit range')
+        if not isinstance(tiers, list) or not 1 <= len(tiers) <= RETAIL_PATH_MAX_STOPS:
+            raise invalid(f'season_path.json tiers must contain 1 to {RETAIL_PATH_MAX_STOPS} rows')
+        if not isinstance(bonus, list) or not 1 <= len(bonus) <= 6:
+            raise invalid('season_path.json bonus must contain one to six rewards')
+    else:
+        if type(step) is not int or step != BONUS_STEP:
+            raise invalid(f'season_path.json bonus_step must be {BONUS_STEP}')
+        if not isinstance(tiers, list) or len(tiers) != PATH_LEVELS:
+            raise invalid(f'season_path.json tiers must contain {PATH_LEVELS} rows')
+        if not isinstance(bonus, list) or len(bonus) != 6:
+            raise invalid('season_path.json bonus must contain six rewards')
 
     def valid_stubs(reward):
         return (content_record(reward, {'kind', 'amount'}) and reward['kind'] == 'stubs'
@@ -1188,8 +1510,16 @@ def validate_season_path(data, invalid, *, disc_rewards=False):
             return
         if not isinstance(reward, dict) or not valid_stubs(reward.get('fallback')):
             raise invalid(f'season_path.json {label} must have positive Stubs or a valid item with a Stubs fallback')
-        if kind == 'pack' and content_record(reward, {'kind', 'product_id', 'fallback'}):
-            if content_positive(reward['product_id']) and reward['product_id'] in SHOP_PACKS:
+        pack_fields = {'kind', 'product_id', 'fallback'}
+        if retail and isinstance(reward, dict) and 'quantity' in reward:
+            pack_fields.add('quantity')
+        if kind == 'pack' and content_record(reward, pack_fields):
+            quantity = reward.get('quantity', 2)
+            if type(quantity) is not int or not 2 <= quantity <= RETAIL_PATH_MAX_QUANTITY:
+                raise invalid(f'season_path.json {label} quantity must be 2 to {RETAIL_PATH_MAX_QUANTITY}')
+            product = reward['product_id']
+            if content_positive(product) and (product in SHOP_PACKS
+                                              or allow_card and retail and product in choice_packs):
                 return
             raise invalid(f'season_path.json {label} references an unknown pack product')
         if allow_card and kind == 'card' and content_record(reward, {'kind', 'item_id', 'uuid', 'fallback'}):
@@ -1206,16 +1536,24 @@ def validate_season_path(data, invalid, *, disc_rewards=False):
             return
         raise invalid(f'season_path.json {label} has an unsupported reward')
 
+    previous = 0
     for level, tier in enumerate(tiers, 1):
         required = (level - 1) * PATH_STEP
         if (not content_record(tier, {'level', 'threshold', 'reward'})
-                or type(tier['level']) is not int or tier['level'] != level
-                or type(tier['threshold']) is not int or tier['threshold'] != required):
+                or type(tier['level']) is not int or tier['level'] != level):
+            raise invalid(f'season_path.json tier {level} must be numbered {level}' if retail else
+                          f'season_path.json tier {level} must require {required} tickets')
+        threshold = tier['threshold']
+        if retail:
+            if not content_positive(threshold) or threshold <= previous:
+                raise invalid(f'season_path.json tier {level} threshold must be positive and above tier {level - 1}')
+            previous = threshold
+        elif type(threshold) is not int or threshold != required:
             raise invalid(f'season_path.json tier {level} must require {required} tickets')
         validate_reward(tier['reward'], f'tier {level}', allow_card=True)
     for index, reward in enumerate(bonus, 1):
         validate_reward(reward, f'bonus {index}', allow_card=False)
-    return SeasonPath(revision, tuple(tiers), tuple(bonus), days)
+    return SeasonPath(revision, tuple(tiers), tuple(bonus), days, step)
 
 
 def validate_mission_options(mission, label, invalid):
@@ -1276,7 +1614,8 @@ def validate_moment_content(content, invalid, *, browser=False, require_run_crit
               'user_club', 'opponent_club', 'situation_id', 'stubs', 'difficulty'}
     reserved = {row.identifier for row in (*SHOWDOWN_LEGACY_MOMENTS, *showdown_blue_order(0))}
     for row in content['moments']:
-        expected = fields | {'objective'} if browser and isinstance(row, dict) and 'objective' in row else fields
+        expected = (fields | ({'objective', 'length'} & row.keys()) if browser and isinstance(row, dict)
+                    else fields)
         if not content_record(row, expected):
             raise invalid(f'moments.json each moment must contain {", ".join(sorted(fields))}')
         for field in ('id', 'group_id', 'set_id', 'team_id', 'situation_id', 'stubs'):
@@ -1294,11 +1633,11 @@ def validate_moment_content(content, invalid, *, browser=False, require_run_crit
             raise invalid('moments.json needs walk_off_runs for a walk-off objective')
         top = situation.get('inning_is_top', False)
         lead = situation['user_runs'] - situation['cpu_runs']
-        if ((top, lead) != {'walk_off': (False, -1), 'walk_off_runs': (False, -1),
-                           'pitching_strikeouts': (True, 1),
-                           'home_run': (False, 0)}[objective]
-                or objective == 'pitching_strikeouts' and situation['outs'] > 1):
+        half, leads, most_outs = MOMENT_OBJECTIVE_SITUATIONS[objective]
+        if top != half or lead not in leads or situation['outs'] > most_outs:
             raise invalid(f'moments.json situation does not match the {objective} objective')
+        if 'length' in row:
+            validate_moment_length(row, situation, invalid)
         if not 10002 <= row['team_id'] <= 65535 or row['team_id'] in team_ids:
             raise invalid('moments.json moment needs a unique custom team id between 10002 and 65535')
         if (any(type(row[club]) is not int or not 0 <= row[club] < len(MLB_TEAMS)
@@ -1318,6 +1657,60 @@ def validate_moment_content(content, invalid, *, browser=False, require_run_crit
     return moments, situations, groups
 
 
+def program_linked_moments(program):
+    """The Moments a program's task rows use, in stage order."""
+    return tuple(mid for stage in program['stages'] if 'moment_goal' in stage
+                 for mid in (stage['moment_goal']['moment_id'], *stage['moment_goal'].get('extra_moment_ids', ())))
+
+
+def affinity_division_moments(affinity, program_id):
+    division = program_id - AFFINITY_PROGRAM_BASE
+    if not affinity or not 0 <= division < len(affinity['divisions']):
+        return None
+    return tuple(row['moment_id'] for row in affinity['divisions'][division]['tasks'] if row['evaluator'] == 'moment')
+
+
+def validate_moment_screen(groups, programs, affinity, invalid):
+    # Every browser set is one program and lists exactly the Moments its task rows use,
+    # so a Moment won from the screen counts toward that program.
+    for group in groups.values():
+        for row in group['sets'].values():
+            program_id = row.get('program_id')
+            if program_id is None:
+                raise invalid('moments.json browser sets need a program_id')
+            linked = (program_linked_moments(programs[program_id]) if program_id in programs
+                      else affinity_division_moments(affinity, program_id))
+            if linked is None:
+                raise invalid(f'moments.json browser set {row["id"]} names an unknown program')
+            if sorted(linked) != sorted(row['moment_ids']):
+                raise invalid(f'moments.json browser set {row["id"]} must list the Moments of program {program_id}')
+
+
+def moment_length(moment, situation):
+    """DurationData type and value, and the outs a batting Moment may make."""
+    left = 3 - situation['outs']
+    length = moment.get('length')
+    if length is None:
+        return 'outs', left, left
+    kind, value = length['type'], length['value']
+    return kind, value, {'plate_appearances': min(value, left), 'outs': value}.get(kind, left)
+
+
+def validate_moment_length(row, situation, invalid):
+    length = row['length']
+    left = 3 - situation['outs']
+    if not content_record(length, {'type', 'value'}) or length['type'] not in MOMENT_LENGTH_TYPES:
+        raise invalid(f'moments.json Moment {row["id"]} length needs a type of {", ".join(MOMENT_LENGTH_TYPES)}')
+    kind, value = length['type'], length['value']
+    limit = {'plate_appearances': 4, 'outs': left, 'innings': 1, 'game': 1}[kind]
+    if type(value) is not int or not 1 <= value <= limit or kind == 'innings' and situation['outs']:
+        raise invalid(f'moments.json Moment {row["id"]} length does not fit its situation')
+    mode, _, target = MOMENT_OBJECTIVES[row.get('objective', 'walk_off')]
+    outs = {'plate_appearances': value, 'outs': value}.get(kind, left)
+    if mode == 'pitching' and target > outs:
+        raise invalid(f'moments.json Moment {row["id"]} length is too short for its strikeouts')
+
+
 def validate_moment_groups(groups, moments, invalid):
     fields = {'id', 'name', 'description', 'texture_name'}
     index, set_ids = {}, set()
@@ -1333,7 +1726,8 @@ def validate_moment_groups(groups, moments, invalid):
             raise invalid('moments.json browser groups need unique ids, text, texture keys and nonempty sets')
         sets = {}
         for row in group['sets']:
-            if not valid(row, set()) or row['id'] in set_ids:
+            extra = {'program_id'} & row.keys() if isinstance(row, dict) else set()
+            if not valid(row, extra) or row['id'] in set_ids or extra and not content_positive(row['program_id']):
                 raise invalid('moments.json browser sets need unique ids, text and texture keys')
             ids = tuple(mid for mid, moment in moments.items()
                         if (moment['group_id'], moment['set_id']) == (group['id'], row['id']))
@@ -1349,7 +1743,8 @@ def validate_moment_groups(groups, moments, invalid):
     return index
 
 
-def validate_authored_programs(programs, missions, invalid, moments=None, *, browser_moments=(), reward_packs=None):
+def validate_authored_programs(programs, missions, invalid, moments=None, *, browser_moments=(), reward_packs=None,
+                               extra_moments=False):
     if not isinstance(programs, list) or not programs:
         raise invalid('programs.json must contain a nonempty list of programs')
     index = {}
@@ -1412,12 +1807,20 @@ def validate_authored_programs(programs, missions, invalid, moments=None, *, bro
                 points += goal['points']
             if 'moment_goal' in stage_fields:
                 link = stage['moment_goal']
-                if (not content_record(link, {'group_id', 'moment_id', 'credit_mission_id'})
-                        or any(not content_positive(value) for value in link.values())):
+                link_fields = {'group_id', 'moment_id', 'credit_mission_id'}
+                if extra_moments and isinstance(link, dict) and 'extra_moment_ids' in link:
+                    link_fields.add('extra_moment_ids')
+                if (not content_record(link, link_fields)
+                        or any(not content_positive(link[field]) for field in link_fields - {'extra_moment_ids'})):
                     raise invalid(f'{label} moment_goal needs positive group, moment and credit mission ids')
+                extras = link.get('extra_moment_ids', [])
+                if 'extra_moment_ids' in link and (not isinstance(extras, list) or not extras):
+                    raise invalid(f'{label} extra_moment_ids must be a nonempty list')
+                for mid in (link['moment_id'], *extras):
+                    if not content_positive(mid) or mid not in moments or mid in linked_moments:
+                        raise invalid(f'{label} moment_goal references an unknown or already linked Moment')
+                    linked_moments.add(mid)
                 mid = link['moment_id']
-                if mid not in moments or mid in linked_moments:
-                    raise invalid(f'{label} moment_goal references an unknown or already linked Moment')
                 credit = link['credit_mission_id']
                 if (not any(goal['mission_id'] == credit for goal in stage['goals'])
                         or missions[credit]['target'] != 1
@@ -1426,7 +1829,6 @@ def validate_authored_programs(programs, missions, invalid, moments=None, *, bro
                 if link['group_id'] in stage_ids:
                     raise invalid(f'{label} moment_goal group id conflicts with a stage')
                 stage_ids.add(link['group_id'])
-                linked_moments.add(mid)
         if total != points:
             raise invalid(f'{label} total_points must equal the sum of goal points')
         referenced.update(goal_ids)
@@ -1633,17 +2035,19 @@ def authored_program_goals(parent, program, saved, missions, current_stage, *, i
                 goals.set('is_complete', '0')
         if include_moments and 'moment_goal' in definition:
             link = definition['moment_goal']
-            moment = active_title_content().moments[link['moment_id']]
+            linked = [active_title_content().moments[mid]
+                      for mid in (link['moment_id'], *link.get('extra_moment_ids', ()))]
             credit = next(goal for goal in definition['goals'] if goal['mission_id'] == link['credit_mission_id'])
-            won = int(moment['id'] in saved.get('moment_wins', ()))
+            wins = [int(moment['id'] in saved.get('moment_wins', ())) for moment in linked]
             desc = f'Earn the same {credit["points"]} program points through either {definition["name"]} task.'
             group = mini_node(stage, 'goals', id=link['group_id'], name='Moments', description=desc,
-                              type=1, is_group=1, is_complete=won, type_tab=0, tickets=0, mode_name='Moments')
-            row = mini_node(group, 'goal', id=moment['id'], type=1, type_tab=0, mode_name='Moments',
-                            name=moment['name'], description=moment['description'], is_complete=won,
-                            tickets=credit['points'], progress_current=won, progress_max=1,
-                            mission_criteria_id=0, preview_count=0, stat='Games')
-            ET.SubElement(row, 'items')
+                              type=1, is_group=1, is_complete=max(wins), type_tab=0, tickets=0, mode_name='Moments')
+            for moment, won in zip(linked, wins):
+                row = mini_node(group, 'goal', id=moment['id'], type=1, type_tab=0, mode_name='Moments',
+                                name=moment['name'], description=moment['description'], is_complete=won,
+                                tickets=credit['points'], progress_current=won, progress_max=1,
+                                mission_criteria_id=0, preview_count=0, stat='Games')
+                ET.SubElement(row, 'items')
 
 
 def authored_program_view(program):
@@ -1651,8 +2055,7 @@ def authored_program_view(program):
     profile = state.get('profile', {})
     saved = authored_program_state(profile, program)
     missions = active_title_content().missions
-    moment_ids = tuple(stage['moment_goal']['moment_id'] for stage in program['stages'] if 'moment_goal' in stage)
-    PROGRAM_MOMENT_CONTEXT.set(moment_ids or None)
+    PROGRAM_MOMENT_CONTEXT.set(program_linked_moments(program) or None)
     fields = authored_program_fields(program, saved, missions)
     if grant_authored_tiers(state, program, saved, fields['tickets_earned'], upgrades_only=True):
         save_state(state)
@@ -1816,7 +2219,140 @@ def affinity_tile_art(update_dir):
     return registry
 
 
+def affinity_chapter():
+    """The active Team Affinity chapter (schema 16 and later), or None for the code-defined track."""
+    return active_title_content().affinity
+
+
+def affinity_chapter_progress(state, chapter, *, create=False):
+    if create:
+        return state.setdefault('team_affinity', {}).setdefault('chapters', {}).setdefault(chapter['claim_key'], {})
+    return state.get('team_affinity', {}).get('chapters', {}).get(chapter['claim_key'], {})
+
+
+def affinity_row_units(row):
+    """Units that complete one cycle of a task row. Innings pitched are counted in outs."""
+    return row['target'] * (AFFINITY_OUTS_PER_INNING if row.get('stat') == 'innings_pitched' else 1)
+
+
+def affinity_row_cycles(units, row):
+    done = mission_count(units, str(row['id'])) // affinity_row_units(row)
+    return done if row['repeatable'] else min(1, done)
+
+
+def affinity_task_points(state, division):
+    chapter = affinity_chapter()
+    if not chapter:
+        return 0
+    units = affinity_chapter_progress(state, chapter).get('units', {})
+    return sum(affinity_row_cycles(units, row) * row['ta'] for row in chapter['divisions'][division]['tasks'])
+
+
+def affinity_points(state, division):
+    """Division TA: ordinary-game credits (and migrated r1-r17 progress) plus chapter task rows."""
+    return affinity_division_points(state, division) + affinity_task_points(state, division)
+
+
+def affinity_chapter_tiers(division):
+    """Each chapter stop as a PathTier and the XP its badge pays."""
+    chapter = affinity_chapter()
+    entry = chapter['divisions'][division]
+    stop_xp = entry.get('stop_xp', {})
+    for stop, row in enumerate(chapter['track'], 1):
+        reward, threshold = row['reward'], row['threshold']
+        kind = reward['kind']
+        if kind == 'division_pack':
+            tier = PathTier(stop, threshold, 0, entry['division_pack'])
+        elif kind == 'player_choice':
+            tier = PathTier(stop, threshold, 0, entry['player_choice'])
+        elif kind == 'uniform_choice':
+            # No uniform or cosmetic reward exists on this server; the stand-in pays Stubs.
+            tier = PathTier(stop, threshold, chapter['uniform_stand_in']['amount'], 0, claim='uniform')
+        elif kind == 'pack':
+            tier = PathTier(stop, threshold, 0, reward['product_id'], quantity=reward.get('quantity', 1))
+        else:
+            tier = PathTier(stop, threshold, reward['amount'], 0)
+        yield tier, stop_xp.get(str(stop), row.get('xp', 0))
+
+
+def affinity_chapter_cap(chapter):
+    return chapter['track'][-1]['threshold']
+
+
+def affinity_chapter_claims(state, chapter, division):
+    claims = affinity_chapter_progress(state, chapter).get('claims', {}).get(str(division), ())
+    return {stop for stop in claims if type(stop) is int}
+
+
+def affinity_bonus_cycles(state, division, points, cap):
+    """After the last stop every AFFINITY_STOP_TA pays AFFINITY_BONUS_STUBS, without a limit."""
+    key = str(division)
+    cycles = max(0, (points - cap) // AFFINITY_STOP_TA)
+    paid = state.get('team_affinity', {}).get('bonus_cycles', {}).get(key, 0)
+    if cycles <= paid:
+        return False
+    profile = state.setdefault('profile', {})
+    profile['stubs'] = profile.get('stubs', 0) + (cycles - paid) * AFFINITY_BONUS_STUBS
+    state.setdefault('team_affinity', {}).setdefault('bonus_cycles', {})[key] = cycles
+    return True
+
+
+def affinity_chapter_grant(state, division, points):
+    """Pay each reached chapter stop once. Rewards paid on the r1-r17 track stay paid."""
+    chapter = affinity_chapter()
+    claimed = affinity_chapter_claims(state, chapter, division)
+    paid = set(claimed)
+    profile = state.setdefault('profile', {})
+    for tier, xp in affinity_chapter_tiers(division):
+        if tier.level in paid or points < tier.threshold:
+            continue
+        grant_path_reward(state, profile, tier)
+        if xp:
+            profile['xp'] = min(0xffffffff, profile.get('xp', 0) + xp)
+        paid.add(tier.level)
+    changed = paid != claimed
+    if changed:
+        affinity_chapter_progress(state, chapter, create=True).setdefault('claims', {})[str(division)] = sorted(paid)
+    return affinity_bonus_cycles(state, division, points, affinity_chapter_cap(chapter)) or changed
+
+
+def affinity_settle(state, division):
+    """Grant the active track's reached stops for one division."""
+    if affinity_chapter():
+        return affinity_chapter_grant(state, division, affinity_points(state, division))
+    return affinity_grant_tiers(state, division, affinity_division_points(state, division))
+
+
+def affinity_chapter_fields(state, division, chapter):
+    division_name = AFFINITY_DIVISIONS[division]
+    points = affinity_points(state, division)
+    thresholds = [row['threshold'] for row in chapter['track']]
+    cap = thresholds[-1]
+    reached = sum(points >= threshold for threshold in thresholds)
+    next_level = min(len(thresholds), reached + 1)
+    season, number = chapter['season'], chapter['chapter']
+    preferred = affinity_art_name(division, season)
+    texture = preferred if preferred in affinity_tile_art(UPDATE_DIR)['names'] else affinity_art_name(division, 1)
+    fields = program_fields({})
+    fields.update(id=AFFINITY_PROGRAM_BASE + division, name=f'{division_name} S{season}: Chapter {number}',
+                  name_short=division_name.upper(), subtitle=f'S{season}: CHAPTER {number}',
+                  description=f'Earn Team Affinity points with {division_name} players and tasks.',
+                  program_group_id=10002, texture_name=texture,
+                  tickets_earned=points, total_program_tickets=cap,
+                  max_tickets=cap, max_program_tickets=cap,
+                  current_level=max(1, reached), next_level=next_level,
+                  xp_to_next_level=max(0, thresholds[next_level - 1] - points),
+                  percent_complete=min(100, points * 100 // cap),
+                  is_complete=int(points >= cap), ui_type=2,
+                  max_bonus_tickets=BONUS_STEP, has_unlimited_reward='False', just_completed_program='False',
+                  xp_earned_apao34n_=points, reward_unlocks_aaaa0aaa_yvx=reached)
+    return fields
+
+
 def affinity_fields(state, division):
+    chapter = affinity_chapter()
+    if chapter:
+        return affinity_chapter_fields(state, division, chapter)
     division_name = AFFINITY_DIVISIONS[division]
     points = affinity_division_points(state, division)
     reached = min(len(AFFINITY_TIERS), points // AFFINITY_STOP_TA)
@@ -1842,6 +2378,66 @@ def affinity_fields(state, division):
 
 def affinity_goals(program, state, division):
     stage = mini_node(ET.SubElement(program, 'stages'), 'stage', stage=0, is_unlocked=1)
+    affinity_team_build_group(stage, state, division)
+
+
+# Group title, description, mode label and goal type (1 = Moments, 2 = listed rows) per task group.
+AFFINITY_GROUP_TEXT = {
+    'moments': ('{name} Moments', 'Win each Moment once on Veteran to earn TA in the {program} program.',
+                'Moments', 1),
+    'pxp': ('Repeatable (PXP) Missions', 'Earn Parallel XP with {name} clubs and bosses. Batting PXP counts in '
+            'Play vs. CPU and Mini Seasons.', 'Play vs. CPU and Mini Seasons', 2),
+    'single_player': ('Single Player Missions', 'Complete stat missions with {name} players and bosses. A '
+                      'difficulty row counts Conquest games played on that difficulty or higher.',
+                      'Play vs. CPU, Mini Seasons, and Conquest', 2),
+    'exchanges': ('Player Exchanges', 'Exchange {name} players in Exchanges, Players to earn TA in the {program} '
+                  'program. Each exchange counts once.', 'Exchanges', 2),
+    'conquest': ('{conquest}', 'Complete every goal on the Conquest map to earn TA in the {program} program.',
+                 'Conquest', 2),
+}
+AFFINITY_STAT_LABELS = {'hits': 'Hits', 'home_runs': 'HR', 'rbi': 'RBI', 'extra_base_hits': 'XBH',
+                        'on_base': 'Times on Base', 'total_bases': 'TB', 'pitching_strikeouts': 'K',
+                        'innings_pitched': 'IP'}
+
+
+def affinity_row_stat(row):
+    if row['evaluator'] == 'stat':
+        return AFFINITY_STAT_LABELS[row['stat']]
+    return {'pxp': 'PXP', 'exchange': 'Exchange Value', 'moment': 'Games', 'conquest': 'Goals'}[row['evaluator']]
+
+
+def affinity_chapter_goals(program, state, division, chapter):
+    entry = chapter['divisions'][division]
+    units = affinity_chapter_progress(state, chapter).get('units', {})
+    stage = mini_node(ET.SubElement(program, 'stages'), 'stage', stage=0, is_unlocked=1)
+    program_name = f'{entry["name"]} S{chapter["season"]}: Chapter {chapter["chapter"]}'
+    for number, key in enumerate(AFFINITY_TASK_GROUPS, 1):
+        rows = [row for row in entry['tasks'] if row['group'] == key]
+        if not rows:
+            continue
+        title, text, mode, goal_type = AFFINITY_GROUP_TEXT[key]
+        names = dict(name=entry['name'], program=program_name, conquest=rows[0]['name'])
+        group = mini_node(stage, 'goals', id=741000 + division * 100 + 90 + number, name=title.format(**names),
+                          description=text.format(**names), type=goal_type, is_group=1, is_complete=1,
+                          type_tab=0, tickets=0, mode_name=mode)
+        for row in rows:
+            count = mission_count(units, str(row['id']))
+            per = affinity_row_units(row)
+            scale = per // row['target']
+            complete = int(not row['repeatable'] and affinity_row_cycles(units, row) == 1)
+            current = count % per if row['repeatable'] else min(count, per)
+            goal = mini_node(group, 'goal', id=row['id'], type=goal_type, type_tab=0, mode_name=mode,
+                             name=row['name'], description=row['description'], is_complete=complete,
+                             tickets=row['ta'], progress_current=current // scale, progress_max=row['target'],
+                             mission_criteria_id=0, preview_count=0, stat=affinity_row_stat(row))
+            ET.SubElement(goal, 'items')
+            if not complete:
+                group.set('is_complete', '0')
+    affinity_team_build_group(stage, state, division)
+
+
+def affinity_team_build_group(stage, state, division):
+    """Ordinary games keep earning TA through the club game-credit rows of every revision."""
     modes = 'Play vs. CPU, Mini Seasons, Conquest, and Showdown'
     group = mini_node(stage, 'goals', id=division + 1, name='Team Build Missions',
                       description='Repeat club tasks to earn Team Affinity points.',
@@ -1890,15 +2486,37 @@ def affinity_claims(affinity, division):
     return claims
 
 
+def affinity_chapter_rewards(program, state, division, chapter, points):
+    claimed = affinity_chapter_claims(state, chapter, division)
+    rewards = ET.SubElement(program, 'rewards')
+    for tier, xp in affinity_chapter_tiers(division):
+        row = program_tier_row(rewards, tier, points, tier.level in claimed)
+        if xp:
+            # The stop's XP badge, paid with the stop. In-game display of this second extra is unverified.
+            mini_node(row.find('extras'), 'extra', amount=xp, type_index='0' if reward_item_tab() else '1',
+                      label='XP')
+
+
 def affinity_view(division):
     state = load_state()
+    chapter = affinity_chapter()
+    if chapter:
+        PROGRAM_MOMENT_CONTEXT.set(tuple(row['moment_id'] for row in chapter['divisions'][division]['tasks']
+                                         if row['evaluator'] == 'moment') or None)
+    if affinity_settle(state, division):
+        save_state(state)
     fields = affinity_fields(state, division)
     points = fields['tickets_earned']
-    if affinity_grant_tiers(state, division, points):
-        save_state(state)
-    claimed = affinity_claims(state.get('team_affinity', {}), division)
     response = ET.Element('response')
     program = mini_node(response, 'program', **fields)
+    if chapter:
+        affinity_chapter_goals(program, state, division, chapter)
+        affinity_chapter_rewards(program, state, division, chapter, points)
+        unlimited = ET.SubElement(program, 'unlimited_rewards')
+        for _ in range(6):
+            mini_node(unlimited, 'unlimited_reward', texture_name='')
+        return mini_xml(response)
+    claimed = affinity_claims(state.get('team_affinity', {}), division)
     affinity_goals(program, state, division)
     rewards = ET.SubElement(program, 'rewards')
     for level, threshold, key, kind, amount, target in affinity_tiers(division):
@@ -1928,6 +2546,7 @@ def affinity_list(divisions):
     state = load_state()
     response = ET.Element('response')
     rows = [(division, affinity_fields(state, division)) for division in divisions]
+    chapter = affinity_chapter()
     first = rows[0][1]
     mini_node(response, 'active_program', id=first['id'], name_short=first['name_short'],
               texture_name=first['texture_name'])
@@ -1942,7 +2561,10 @@ def affinity_list(divisions):
         program = mini_node(programs, 'program', **{name: fields[name] for name in list_fields},
                             featured_label_rtay_8i_='Division Rewards')
         featured = ET.SubElement(program, 'featured_items')
-        for pack_id in (affinity_pack_id(division), 510001):
+        entry = chapter['divisions'][division] if chapter else None
+        featured_packs = ((entry['player_choice'], entry['division_pack']) if entry
+                          else (affinity_pack_id(division), 510001))
+        for pack_id in featured_packs:
             item = mini_node(featured, 'featured_item', **program_pack_fields(pack_id))
             ET.SubElement(item, 'item_exclusives')
     return mini_xml(response)
@@ -1950,10 +2572,12 @@ def affinity_list(divisions):
 
 def affinity_home_panel(state):
     panel = ET.Element('TeamAffinity')
+    chapter = affinity_chapter()
+    cap = affinity_chapter_cap(chapter) if chapter else AFFINITY_DIVISION_CAP
     for division, name in enumerate(AFFINITY_DIVISIONS):
-        points = min(affinity_division_points(state, division), AFFINITY_DIVISION_CAP)
-        mini_node(panel, 'program', name_short=name, tickets_earned=points, max_tickets=AFFINITY_DIVISION_CAP,
-                  affinity_percent_aaaaaaahpal_=points * 100 // AFFINITY_DIVISION_CAP)  # script 0xea787a3a
+        points = min(affinity_points(state, division), cap)
+        mini_node(panel, 'program', name_short=name, tickets_earned=points, max_tickets=cap,
+                  affinity_percent_aaaaaaahpal_=points * 100 // cap)  # script 0xea787a3a
     return ET.tostring(panel, encoding='unicode')
 
 
@@ -2012,7 +2636,8 @@ def affinity_grant_tiers(state, division, points):
     return changed
 
 
-def affinity_record_game(state, receipt, clubs, won):
+def affinity_record_game(state, receipt, clubs, won, units=None, skill=None):
+    """Credit one accepted game once: club game credits and, with a chapter, its task-row units."""
     affinity = state.setdefault('team_affinity', {})
     receipts = affinity.setdefault('game_receipts', {})
     if receipt in receipts:
@@ -2024,8 +2649,82 @@ def affinity_record_game(state, receipt, clubs, won):
     for club in clubs:
         key = str(club)
         credits[key] = credits.get(key, 0) + gained
-    for division in sorted({club // 5 for club in clubs}):
-        affinity_grant_tiers(state, division, affinity_division_points(state, division))
+    for division in sorted({club // 5 for club in clubs} | affinity_add_units(state, units or {}, skill)):
+        affinity_settle(state, division)
+
+
+def affinity_row_card(chapter, row, card):
+    if 'clubs' in row:
+        return card.get('team_id') in row['clubs']
+    return any(boss['item_id'] == card.get('item_id') and row['bosses'] in ('all', boss['role'] + 's')
+               for boss in chapter['divisions'][row['division']]['bosses'])
+
+
+def affinity_game_units(state, record, *, card_ids=None, pxp=()):
+    """Measure the chapter's stat and PXP rows for one result without changing state.
+
+    pxp lists (card, PXP gained) from settle_batting_pxp. Stat rows read the local side's card lines
+    of a finished Play vs. CPU, Mini Seasons or Conquest game."""
+    chapter = affinity_chapter()
+    if not chapter:
+        return {}
+    lines = {}
+    if (record['game_type'] == 'ARENA' and record['outcome'] == 'FINISHED'
+            and record['sub_mode'] in MISSION_MODES):
+        sides = [side for side in SUMMARY_SIDES if record['players'][side] == ACCOUNT_ID]
+        if len(sides) == 1:
+            lines = ((record.get('stats') or {}).get(sides[0]) or {}).get('cards') or {}
+    cards = match_stat_cards(state, record, card_ids) if lines else {}
+    units = {}
+    for row in chapter['rows'].values():
+        if row['evaluator'] == 'stat':
+            total = sum(mission_count(line.get(part), field)
+                        for item, line in lines.items()
+                        if (card := cards.get(item)) and affinity_row_card(chapter, row, card)
+                        for part, field in AFFINITY_STATS[row['stat']])
+        elif row['evaluator'] == 'pxp':
+            total = sum(gain for card, gain in pxp if affinity_row_card(chapter, row, card))
+        else:
+            continue
+        if total:
+            units[str(row['id'])] = total
+    return units
+
+
+def affinity_add_units(state, units, skill=None):
+    """Add task-row units and return the divisions they changed. A difficulty row needs the
+    game's known difficulty (Conquest skill_level); a finished one-time row takes nothing."""
+    chapter = affinity_chapter()
+    if not chapter or not units:
+        return set()
+    saved = affinity_chapter_progress(state, chapter, create=True).setdefault('units', {})
+    touched = set()
+    for key, amount in units.items():
+        row = chapter['rows'].get(int(key)) if re.fullmatch(r'[1-9][0-9]{0,9}', str(key)) else None
+        if row is None or type(amount) is not int or amount <= 0:
+            continue
+        level = row.get('min_difficulty')
+        if level and (type(skill) is not int or skill < AFFINITY_DIFFICULTIES.index(level)):
+            continue
+        if not row['repeatable'] and affinity_row_cycles(saved, row):
+            continue
+        name = str(row['id'])
+        saved[name] = min(0x7fffffff, mission_count(saved, name) + amount)
+        touched.add(row['division'])
+    return touched
+
+
+def affinity_complete_rows(state, evaluator, field, value):
+    """Complete the one-time rows that a won Moment, a finished Conquest map or an exchange credits."""
+    chapter = affinity_chapter()
+    if not chapter:
+        return False
+    units = {str(row['id']): affinity_row_units(row) for row in chapter['rows'].values()
+             if row['evaluator'] == evaluator and row.get(field) == value}
+    touched = affinity_add_units(state, units)
+    for division in sorted(touched):
+        affinity_settle(state, division)
+    return bool(touched)
 
 
 def cpu_upload_win(state, record):
@@ -2297,24 +2996,26 @@ def clear_parallel_xp_result(state):
 
 
 def settle_batting_pxp(state, record, won, receipt, *, card_ids=None):
+    """Credit batting PXP and return (card, PXP gained) for Team Affinity's PXP rows."""
     clear_parallel_xp_result(state)
+    gains = []
     if (record['game_type'] != 'ARENA' or record['sub_mode'] not in (3, 6)
             or record['outcome'] != 'FINISHED' or not record.get('stats')):
-        return
+        return gains
     sides = [side for side in SUMMARY_SIDES if record['players'][side] == ACCOUNT_ID]
     if len(sides) != 1:
-        return
+        return gains
     lines = record['stats'][sides[0]]['cards']
     appearances = [card['batting'].get('plate_appearances') for card in lines.values()]
     if not won and (any(type(pa) is not int or pa < 0 for pa in appearances) or sum(appearances) < 8):
-        return
+        return gains
     match_cards = match_stat_cards(state, record, card_ids)
     if not match_cards:
-        return
+        return gains
     try:
         owned = {card['uuid'] for card in cards(state) if card['quantity'] > 0}
     except (OSError, ValueError, KeyError, TypeError, struct.error):
-        return   # A catalogue problem must not prevent the game from settling.
+        return gains   # A catalogue problem must not prevent the game from settling.
     updates = []
     for item, line in lines.items():
         card = match_cards.get(item)
@@ -2330,6 +3031,7 @@ def settle_batting_pxp(state, record, won, receipt, *, card_ids=None):
         if after <= before:
             continue
         edition['xp'] = after
+        gains.append((card, after - before))
         for tier, threshold in enumerate(PXP_THRESHOLDS[1:], 1):
             if before < threshold <= after:
                 edition['crossings'].setdefault(str(tier), receipt)
@@ -2341,6 +3043,7 @@ def settle_batting_pxp(state, record, won, receipt, *, card_ids=None):
                             prev_level_index=level, next_level_index=level + 1))
     if updates:
         progress['latest'] = {'receipt': receipt, 'sub_mode': record['sub_mode'], 'updates': updates}
+    return gains
 
 
 def remember_parallel_cpu_quit(state, record, data):
@@ -2475,8 +3178,9 @@ def game_create(params, game_data=None):
         if receipt in state.get('team_affinity', {}).get('game_receipts', {}):
             return '<response/>'
         credits = mission_game_credits(state, record, won)
-        settle_batting_pxp(state, record, won, receipt)  # Before affinity consumes the setup roster.
-        affinity_record_game(state, receipt, affinity_upload_clubs(state, record), won)
+        pxp = settle_batting_pxp(state, record, won, receipt)  # Before affinity consumes the setup roster.
+        units = affinity_game_units(state, record, pxp=pxp)
+        affinity_record_game(state, receipt, affinity_upload_clubs(state, record), won, units, record['difficulty'])
         settle_game_missions(state, credits)
     else:
         clear_parallel_xp_result(state)
@@ -2506,8 +3210,9 @@ def view_post_game(params):
     response = ET.Element('response')
     post = mini_node(response, 'post_game', earned_tickets=earned)
     ET.SubElement(post, 'rewards')
-    program = mini_node(post, 'program', ticket_earned=min(after, PATH_TOTAL), total_tickets=PATH_TOTAL,
-                        **program_fields(p, duration_days=season.duration_days))
+    total = path_layout(season)[0][-1]
+    program = mini_node(post, 'program', ticket_earned=min(after, total), total_tickets=total,
+                        **program_fields(p, duration_days=season.duration_days, season=season))
     for tier in season.tiers:
         mini_node(program, 'reward_data', level=tier.level, tickets_required=tier.threshold)
     crossed = [tier for tier in season.tiers if before < tier.threshold <= after]
@@ -2531,7 +3236,8 @@ def all_progress(params):
     fields = program_fields(profile, duration_days=days)
     response = ET.Element('response')
     program = mini_node(response, 'program', **fields)
-    program_goal(program, fields['tickets_earned'])
+    program_goal(program, fields['tickets_earned'], maximum=fields['total_program_tickets'],
+                 levels=len(path_layout()[0]))
     for definition in content.programs.values():
         saved = authored_program_state(profile, definition)
         points, current = authored_program_status(definition, saved, content.missions)
@@ -3017,8 +3723,8 @@ def squad_state():
     return sq
 
 
-def default_squad():
-    lineup, dh, bench, starters, relief = pick_squad()
+def default_squad(pool=None):
+    lineup, dh, bench, starters, relief = pick_squad(pool)
     order = sorted(lineup + dh, key=lambda c: -(c.get('contact_right', 0) + c.get('power_right', 0)))
     return {'lineup': [[c['item_id'], 9 if c in dh else FIELD_NUMBER.get(c['display_position'], 0)] for c in order],
             'bench': [c['item_id'] for c in bench], 'starters': [c['item_id'] for c in starters],
@@ -3602,6 +4308,12 @@ SHOWDOWN_ROUNDS = (
     ('perk', ()),
     ('perk', ()),
 )
+# Authored drafts may use any of these rounds, up to the retail 11. The DH round
+# offers hitters passed over in the earlier rounds (see showdown_returning_offers).
+SHOWDOWN_MAX_ROUNDS = 11
+SHOWDOWN_ROUND_SLOTS = frozenset(SHOWDOWN_ROUNDS) | {
+    ('lineup', ('3B',)), ('lineup', ('LF',)), ('lineup', ('DH',))}
+SHOWDOWN_MAX_FEE = 100000
 
 
 class ShowdownMoment(NamedTuple):
@@ -3708,9 +4420,13 @@ def validate_showdown_content(rows, programs, moments, revision, invalid, *, mul
     used = set(moments) | {node.identifier for node in (*SHOWDOWN_LEGACY_MOMENTS, *showdown_blue_order(0))}
     fields = {'id', 'name', 'description', 'cover', 'rounds', 'boss_roster_id', 'program_credit', 'moments'}
     for row in rows:
-        if (not content_record(row, fields) or not content_positive(row['id'])
+        # Since r20 a raid can name its Stubs entry fee.
+        expected = fields | {'entry_fee'} if isinstance(row, dict) and 'entry_fee' in row else fields
+        if (not content_record(row, expected) or not content_positive(row['id'])
                 or row['id'] in raids or row['id'] in (SHOWDOWN_RAID_ID, SHOWDOWN_BLUE_RAID_ID)):
             raise invalid('showdowns.json needs complete fields and unique authored raid ids')
+        if 'entry_fee' in row and (type(row['entry_fee']) is not int or not 0 <= row['entry_fee'] <= SHOWDOWN_MAX_FEE):
+            raise invalid(f'showdowns.json entry fee must be 0 to {SHOWDOWN_MAX_FEE} Stubs')
         validate_showdown_definition(row, used, invalid)
         only_program = 732001 if row['id'] == SHOWDOWN_WBC_RAID_ID else None
         validate_linked_credit(row['program_credit'], programs, invalid, 'showdowns.json', only_program=only_program)
@@ -3727,13 +4443,16 @@ def validate_showdown_definition(row, used, invalid):
     if not content_positive(row['boss_roster_id']):
         raise invalid('showdowns.json needs a positive boss roster id')
     rounds = row['rounds']
-    if not isinstance(rounds, list) or not 1 <= len(rounds) <= len(SHOWDOWN_ROUNDS):
-        raise invalid('showdowns.json needs one to ten draft rounds')
+    if not isinstance(rounds, list) or not 1 <= len(rounds) <= SHOWDOWN_MAX_ROUNDS:
+        raise invalid(f'showdowns.json needs one to {SHOWDOWN_MAX_ROUNDS} draft rounds')
     for entry in rounds:
         if (not isinstance(entry, list) or len(entry) != 2 or not isinstance(entry[0], str)
                 or not isinstance(entry[1], list) or any(not isinstance(pos, str) for pos in entry[1])
-                or (entry[0], tuple(entry[1])) not in SHOWDOWN_ROUNDS):
+                or (entry[0], tuple(entry[1])) not in SHOWDOWN_ROUND_SLOTS):
             raise invalid('showdowns.json draft round must use a supported roster or perk slot')
+    slots = [tuple(positions) for group, positions in rounds if group == 'lineup']
+    if len(slots) != len(set(slots)) or sum(group == 'perk' for group, _ in rounds) > 2:
+        raise invalid('showdowns.json draft fills each lineup slot once and has at most two perk rounds')
     nodes = row['moments']
     # The native final panel needs a type-4 node at the end of every track.
     if not isinstance(nodes, list) or not 2 <= len(nodes) <= SHOWDOWN_MAX_TILES + 1:
@@ -3887,11 +4606,13 @@ def showdown_catalogue(run=None, diagnostic=None, *, authored=None):
         cover = authored_texture(definition['cover']) or 'BKG_SHOWDOWN_BOSS'
         showdown_catalogue_raid(in_progress if resumable else available, active_run, raid_id,
                                definition['name'], definition['description'], moments,
-                               include_progress=resumable, cover=cover)
+                               include_progress=resumable, cover=cover,
+                               entry_price=definition.get('entry_fee', SHOWDOWN_FEE))
     return mini_xml(response)
 
 
-def showdown_catalogue_raid(parent, run, raid_id, label, description, moments, *, include_progress, cover=None):
+def showdown_catalogue_raid(parent, run, raid_id, label, description, moments, *, include_progress, cover=None,
+                            entry_price=SHOWDOWN_FEE):
     # The diagnostic entry gets another stock cover: with the Starter's it was
     # taken for a duplicate on the select screen (run 114).
     if cover is None:
@@ -3900,7 +4621,7 @@ def showdown_catalogue_raid(parent, run, raid_id, label, description, moments, *
             cover = 'DD_MAINMENU_SHOWDOWN'
     raid = mini_node(parent, 'Raid', Id=raid_id, Name=label, Description=description,
                      CoverTexture=cover, Timed='false', TimeText='', IsCoop='false',
-                     EntryPrice=SHOWDOWN_FEE, DraftData='{}')
+                     EntryPrice=entry_price, DraftData='{}')
     for index, moment in enumerate(moments):
         node = mini_node(raid, 'Node', type=moment.kind,
                          fail='true' if moment.ends_run_on_loss else 'false')
@@ -4141,6 +4862,10 @@ def showdown_create(state, account, query):
         save_state(state)
         return run
     rounds = definition['rounds'] if definition else SHOWDOWN_ROUNDS[:2] if blue else SHOWDOWN_ROUNDS
+    fee = definition.get('entry_fee', SHOWDOWN_FEE) if definition else SHOWDOWN_FEE
+    profile = state.setdefault('profile', {})
+    if profile.get('stubs', 0) < fee:
+        raise ShowdownRefusal(f'This Showdown needs {fee:,} Stubs to enter.')
     # Draft loans are drawn from the catalogue. The owner's held variants
     # carry the usual display data. Never change either source inventory.
     pool = {c['item_id']: c for c in all_cards()}
@@ -4168,18 +4893,30 @@ def showdown_create(state, account, query):
             offers = perk_ids if draft and draft[-1]['group'] == 'perk' else rng.sample(perk_ids, SHOWDOWN_CHOICES)
             draft.append({'group': group, 'offers': offers})
             continue
+        slot = next(i for i, (_, pos) in enumerate(squad['lineup']) if pos == FIELD_NUMBER[positions[0]]) if group == 'lineup' else 0
+        designated = tuple(positions) == ('DH',)
+        returning = showdown_returning_offers(draft, ()) if designated else []
+        # One pick per earlier round still leaves four passed-over hitters.
+        if len(returning) >= SHOWDOWN_CHOICES + len(draft):
+            # Placeholder offers; the round is drawn again from the passed-over hitters
+            # when the previous pick is made (showdown_pick).
+            draft.append({'group': group, 'slot': slot, 'returns': True,
+                          'offers': rng.sample(returning, SHOWDOWN_CHOICES)})
+            continue
         # Use distinct people across the roster and all player offers,
-        # including alternate card versions.
+        # including alternate card versions. A DH round without earlier hitters takes any hitter.
         choices = {c['roster_player_id']: c['item_id'] for c in eligible
-                   if c['display_position'] in positions and c['roster_player_id'] not in used}
+                   if (c['display_position'] in positions or designated and FIELD_NUMBER[c['display_position']])
+                   and c['roster_player_id'] not in used}
         if len(choices) < SHOWDOWN_CHOICES:
             labels = '/'.join(positions)
             raise ShowdownRefusal(f'The local catalogue needs more {labels} cards for this draft.')
         draw = rng.sample(list(choices), SHOWDOWN_CHOICES)
         used.update(draw)
-        slot = next(i for i, (_, pos) in enumerate(squad['lineup']) if pos == FIELD_NUMBER[positions[0]]) if group == 'lineup' else 0
         draft.append({'group': group, 'slot': slot, 'offers': [choices[i] for i in draw]})
-    run = {'id': str(uuid4()), 'track': 'starter_runner', 'fee': SHOWDOWN_FEE, 'paid': True, 'squad': squad,
+    # The fee is charged once, when the run is created (the retail balance drops by the fee on entry).
+    profile['stubs'] = profile.get('stubs', 0) - fee
+    run = {'id': str(uuid4()), 'track': 'starter_runner', 'fee': fee, 'paid': True, 'squad': squad,
            'draft': draft, 'initial_rounds': len(draft), 'picks': [], 'perk': None, 'equipped_perks': []}
     if blue:
         run.update(track='blue_test', candidate=account.get('next', 0), moment_results=[False])
@@ -4201,11 +4938,17 @@ def select_showdown_boss(cards, definition):
                                              -card['item_id']), default=None)
 
 
+def showdown_returning_offers(draft, picks):
+    """Hitters offered in the earlier lineup rounds of the initial draft and not picked."""
+    return [identifier for entry in draft if entry['group'] == 'lineup' and 'upgrade_node' not in entry
+            and not entry.get('returns') for identifier in entry['offers'] if identifier not in picks]
+
+
 def showdown_pay(state, run, query):
     if showdown_number(query.get('raid_id')) != showdown_raid_id(run):
         raise ShowdownRefusal('The entry fee does not match this Showdown.')
     if not run['paid']:
-        run.update(fee=SHOWDOWN_FEE, paid=True)
+        run.update(fee=run.get('fee', SHOWDOWN_FEE), paid=True)
         save_state(state)
     return '<response><StateId>1</StateId></response>'
 
@@ -4240,6 +4983,12 @@ def showdown_pick(state, run, query):
     else:
         run['squad'][group][entry['slot']] = selected
     run['picks'].append(selected)
+    following = len(run['picks'])
+    if following < showdown_initial_rounds(run) and run['draft'][following].get('returns'):
+        # Cards passed over may come back: the DH round offers four of them.
+        returning = showdown_returning_offers(run['draft'][:following], run['picks'])
+        if len(returning) >= SHOWDOWN_CHOICES:
+            run['draft'][following]['offers'] = random.SystemRandom().sample(returning, SHOWDOWN_CHOICES)
     save_state(state)
     return True
 
@@ -4289,7 +5038,8 @@ def showdown_lineup(run):
     return mini_xml(response)
 
 
-def singles_options(opponent, user_team, situation_id, outs, difficulty_name, bases=None, *, stadium=None):
+def singles_options(opponent, user_team, situation_id, outs, difficulty_name, bases=None, *, stadium=None,
+                    duration_type='outs'):
     # 0xae2699–0xae2bc9 immediately dereferences several of these lookups.
     # 0xae27e9 to 0xae2910 maps JSON strings '0' through '4' to native values 4 through 8.
     difficulty = str(SHOWDOWN_DIFFICULTIES.index(difficulty_name))
@@ -4305,7 +5055,7 @@ def singles_options(opponent, user_team, situation_id, outs, difficulty_name, ba
                                              cpuCurrentBatter=0, cpuCurrentPitcher=0,
                                              userCurrentPitcher=0, cpuCurrentPitcherIsStarter=True,
                                              userCurrentPitcherIsStarter=True),
-                  DurationData=dict(Type='outs', Value=outs))
+                  DurationData=dict(Type=duration_type, Value=outs))
     if bases is not None:
         option['StartingSituationData'].update(zip(('firstBase', 'secondBase', 'thirdBase'), bases))
     return json.dumps({'OptionsList': [option]})
@@ -4453,23 +5203,34 @@ MOMENT_RESULT_OPERAND = 'result_bzyyv77'  # XML hash 0x3ed28744 at 0x9e8c1d.
 MOMENT_EMPTY_TOTALS = '{"winning_totals":[],"losing_totals":[]}'
 
 
-def program_moment_definition(parent, moment, situation, *, order=0):
-    outs = 3 - situation['outs']
+def moment_criteria(field, threshold, *, mode, recorded):
+    if not recorded:
+        return showdown_blue_criteria(field, threshold, mode=mode)
+    pre, post, singular = MOMENT_GOAL_TEXT[mode, field]
+    row = dict(mode=mode, field=field, condition='>=', value=threshold, id=-1,
+               pre=pre, post=post, post_singular=singular)
+    return json.dumps(dict(stat_binder=0, stat_conditions=[row]))
+
+
+def program_moment_definition(parent, moment, situation, *, order=0, recorded=False, paid=False):
+    # recorded (schema 19): the length and goal text of the recorded screen. paid: the
+    # Moment's reward was earned, so the row lists none ("All rewards earned.").
+    kind, duration, outs = moment_length(moment, situation)
     opponent = moment['opponent_club']
     user_club = moment['user_club']
     options = singles_options(opponent, {'TeamType': 'custom_team', 'TeamId': moment['team_id']},
-                              situation['id'], outs, moment['difficulty'], situation['base_runners'],
-                              stadium=user_club)
+                              situation['id'], duration, moment['difficulty'], situation['base_runners'],
+                              stadium=user_club, duration_type=kind)
     objective = moment.get('objective', 'walk_off')
     mode, field, target = MOMENT_OBJECTIVES[objective]
-    losing = (showdown_blue_criteria('RUNS', 1, mode='pitching') if mode == 'pitching'
-              else showdown_blue_criteria('OUTS', outs))
+    losing = (moment_criteria('RUNS', 1, mode='pitching', recorded=recorded) if mode == 'pitching'
+              else moment_criteria('OUTS', outs, mode='batting', recorded=recorded))
     mini_node(parent, 'SinglesMission', Id=moment['id'], GroupId=moment['group_id'], SetsId=moment['set_id'],
               Name=moment['name'], Description=moment['description'], Large_Texture=authored_texture(moment['texture_name']),
               Order=order, StartDate=0, EndDate=0, Timed='false', TimeText='', Repeatable='true', NumGames=1,
-              RewardsXp=0, RewardsStubs=moment['stubs'], RewardsItem=0,
+              RewardsXp=0, RewardsStubs=0 if paid else moment['stubs'], RewardsItem=0,
               UnlockCriteriaType=0, UnlockCriteriaDesc='', UnlockCriteriaDetail='{}',
-              WinningCriteriaType=0, WinningCriteriaDetail=showdown_blue_criteria(field, target, mode=mode),
+              WinningCriteriaType=0, WinningCriteriaDetail=moment_criteria(field, target, mode=mode, recorded=recorded),
               LosingCriteriaType=0, LosingCriteriaDetail=losing,
               PerGameOptions=options, UserJerseyTeamId=user_club, OppJerseyTeamId=opponent,
               UserAbbreviation=MLB_TEAMS[user_club][0], OppAbbreviation=MLB_TEAMS[opponent][0])
@@ -4593,8 +5354,14 @@ def program_moment_score(moment, query):
         progress['receipts'][key] = receipt
         clear_parallel_xp_result(state)
         if won:
-            profile = state.setdefault('profile', {})
-            profile['stubs'] = profile.get('stubs', 0) + moment['stubs']
+            # Since schema 19 a Moment's own Stubs pay once, however often it is replayed or reset.
+            # Its program credit follows the program row (TA Moment rows once, program goals per cycle).
+            once = active_title_content().schema_version >= MOMENT_SCREEN_SCHEMA
+            if not (once and moment_reward_paid(progress, exclude=key)):
+                profile = state.setdefault('profile', {})
+                profile['stubs'] = profile.get('stubs', 0) + moment['stubs']
+            if once:
+                progress['paid'] = True
             settle_program_moment(state, moment['id'])
         save_state(state)
     PROGRAM_MOMENT_OPPONENT.set(None)
@@ -4606,11 +5373,18 @@ def program_moment_score(moment, query):
     return envelope(mini_xml(response)), 'moment score'
 
 
+def moment_reward_paid(progress, *, exclude=None):
+    # Saves from r20 and earlier carry no flag: a won receipt there was paid.
+    return bool(progress and (progress.get('paid') or any(
+        receipt['won'] for key, receipt in progress.get('receipts', {}).items() if key != exclude)))
+
+
 def settle_program_moment(state, moment_id):
+    affinity_complete_rows(state, 'moment', 'moment_id', moment_id)  # A chapter Moment row counts once.
     for program in active_title_content().programs.values():
         for stage in program['stages']:
             link = stage.get('moment_goal')
-            if link is None or link['moment_id'] != moment_id:
+            if link is None or moment_id not in (link['moment_id'], *link.get('extra_moment_ids', ())):
                 continue
             # The linked one-unit goal can be reached through either route.
             # This awards the ordinary program tiers without touching dailies or TA.
@@ -4659,6 +5433,7 @@ def moment_browser_reply(method, query, content):
     groups = content.moment_groups
     if not groups:
         return None
+    recorded = content.schema_version >= MOMENT_SCREEN_SCHEMA
     response = ET.Element('response')
     if method == 'get_checksum':
         definitions = (groups, content.moments, content.situations)
@@ -4670,17 +5445,20 @@ def moment_browser_reply(method, query, content):
         container = ET.SubElement(response, 'SinglesMissionGroups')
         for group in moment_browser_index(groups, query, 'group_ids'):
             texture = authored_texture(group['texture_name'])
+            # Schema 19 orders the screen as recorded (the eboot reads 'order' and 'Order').
+            order = {'order': list(groups).index(group['id'])} if recorded else {}
             mini_node(container, 'Group', id=group['id'], name=group['name'], Description=group['description'],
                       textureLarge=texture, textureSmall=texture, unlockCriteriaDesc='', unlockCriteriaDetail='{}',
-                      TimeText='', EndDate=0)
+                      TimeText='', EndDate=0, **order)
     elif method == 'view_sets':
         for group in moment_browser_index(groups, query, 'group_ids'):
             container = ET.SubElement(response, 'SinglesMissionGroup')
-            for row in group['sets'].values():
+            for index, row in enumerate(group['sets'].values()):
                 texture = authored_texture(row['texture_name'])
+                order = {'Order': index} if recorded else {}
                 mini_node(container, 'Set', Id=row['id'], GroupId=group['id'], Name=row['name'],
                           Description=row['description'], TextureLarge=texture, TextureSmall=texture,
-                          UnlockCriteriaDesc='', UnlockCriteriaDetail='{}', TimeText='', EndDate=0)
+                          UnlockCriteriaDesc='', UnlockCriteriaDetail='{}', TimeText='', EndDate=0, **order)
     else:
         sets = {sid: row for group in groups.values() for sid, row in group['sets'].items()}
         if method == 'view_missions':
@@ -4689,11 +5467,14 @@ def moment_browser_reply(method, query, content):
             BROWSER_MOMENT_CONTEXT.set(ids)
             PROGRAM_MOMENT_CONTEXT.set(ids or None)
             PROGRAM_MOMENT_LAUNCH.set(None)
+            saved = load_state(migrate_team=False).get('ordinary_moments', {}) if recorded else {}
             for row in selected:
                 container = mini_node(response, 'SinglesMissionSet', set_id=row['id'])
                 for order, mid in enumerate(row['moment_ids']):
                     moment = content.moments[mid]
-                    program_moment_definition(container, moment, content.situations[moment['situation_id']], order=order)
+                    program_moment_definition(container, moment, content.situations[moment['situation_id']],
+                                              order=order, recorded=recorded,
+                                              paid=moment_reward_paid(saved.get(str(mid))))
         else:
             state = load_state(migrate_team=False)
             if method == 'view_group_progress':
@@ -4779,8 +5560,11 @@ def program_moment_reply(name, params):
     response = ET.Element('response')
     if name.endswith('view_missions_by_ids'):
         parent = ET.SubElement(response, 'SinglesMissionSet')
+        recorded = content.schema_version >= MOMENT_SCREEN_SCHEMA
+        saved = load_state(migrate_team=False).get('ordinary_moments', {}) if recorded else {}
         for row in selected:
-            program_moment_definition(parent, row, content.situations[row['situation_id']])
+            program_moment_definition(parent, row, content.situations[row['situation_id']], recorded=recorded,
+                                      paid=moment_reward_paid(saved.get(str(row['id']))))
     elif name.endswith('view_progress'):
         parent = ET.SubElement(response, 'SinglesMissionProgress')
         browser_ids = BROWSER_MOMENT_CONTEXT.get()
@@ -7313,6 +8097,22 @@ def decode_game_stats(r, aggregates, ids, record, *, v11=False):
         return None
 
 
+# The game log names the fixed difficulty, for example "Hitting Difficulty is Veteran." in
+# Show 24 and "Pitching Difficulty is Rookie." in Show 23. Dynamic difficulty is written as
+# "Dynamic Pitching difficulty is Beginner. ..." and has no fixed level.
+LOG_DIFFICULTY = re.compile(r'(?<!Dynamic )\b(Hitting|Pitching) Difficulty is ([A-Za-z -]+?)\.')
+
+
+def decode_log_difficulty(log):
+    """The fixed difficulty in a game log as an index into AFFINITY_DIFFICULTIES, or None.
+    If the log names hitting and pitching levels, the lower one counts."""
+    levels = {name.casefold(): index for index, name in enumerate(AFFINITY_DIFFICULTIES)}
+    found = [levels.get(name.strip().casefold()) for _, name in LOG_DIFFICULTY.findall(log or '')]
+    if not found or None in found:
+        return None
+    return min(found)
+
+
 def decode_summary_record(data, *, include_stats=False):
     # Both Show 24 senders write version 11 as 0x16 before the record
     # (01.00 0x9f1cac / 01.21 0x9ffc0c). Archived Show 23 reports start
@@ -7350,6 +8150,7 @@ def decode_summary_record(data, *, include_stats=False):
     record = dict(game_type=game_type, outcome=outcome, uuid=uuid, sub_mode=sub_mode,
                   players=players, ids=ids, scheduled=scheduled, totals=totals,
                   log=r.string(check_length=True))
+    record['difficulty'] = decode_log_difficulty(record['log'])
     if include_stats:
         record['stats'] = decode_game_stats(r, aggregates, ids, record, v11=v11)
     return record
@@ -7586,7 +8387,9 @@ MINI_MISSIONS = (
     ('wins', 10, 'Ten Wins', 'Win ten games in this Mini Season.', 1000, 400),
     ('games', 28, 'Complete Classic', 'Finish all 28 regular-season games.', 1500, 500),
     ('qualified', 1, 'Playoff Bound', 'Finish in the top four.', 1000, 400),
-)  # Local award amounts. No cards.
+)  # Local award amounts. No cards. Since r19 they serve only runs saved before the content goals.
+MINI_AL_CLUBS = frozenset('BAL BOS NYY TB TOR CHW CLE DET KC MIN HOU LAA OAK SEA TEX'.split())
+MINI_RULE_TEXT = '28 Regular Season Games | 3 Inning Games'
 
 
 class MiniSeasonRefusal(ValueError):
@@ -7621,15 +8424,92 @@ def mini_days():
             for cycle in range(4) for day, fixtures in enumerate(rounds)]
 
 
-def mini_run(state, query, *, allow_create=False):
+def mini_catalogue():
+    """The content tiles by goal ID (schema 17 and later), or None for the single code-built Classic tile."""
+    return active_title_content().mini_seasons
+
+
+def mini_goal_id(run):
+    # Runs saved before r19 are Classic runs without a goal ID.
+    return run.get('goal_id', 1) if isinstance(run, dict) else 1
+
+
+def mini_season_def(run):
+    """The content season of a run started under r19 or later. A run saved earlier keeps the code goals."""
+    catalogue = mini_catalogue()
+    if not isinstance(run, dict) or not run.get('content_goals') or not catalogue:
+        return None
+    return catalogue.get(mini_goal_id(run))
+
+
+def mini_next_id(state):
+    runs = (state.get('mini_season'), *state.get('mini_season_parked', {}).values(),
+            *state.get('mini_season_archive', {}).values())
+    return 1 + max((run['id'] for run in runs if isinstance(run, dict) and type(run.get('id')) is int), default=0)
+
+
+def mini_select(state, goal_id):
+    """Make the goal's run the active one. Every other season stays parked with its progress."""
+    active = state.get('mini_season')
+    if active is not None and mini_goal_id(active) == goal_id:
+        return False
+    parked = state.setdefault('mini_season_parked', {})
+    run = parked.pop(str(goal_id), None)
+    if active is None and run is None:
+        return False
+    if active is not None:
+        parked[str(mini_goal_id(active))] = active
+    if run is None:
+        state.pop('mini_season', None)
+    else:
+        state['mini_season'] = run
+    return True
+
+
+def mini_card_allowed(card, rule):
+    if not rule:
+        return True
+    if 'series' in rule and card.get('series') not in rule['series']:
+        return False
+    return card.get('is_hitter') or 'pitcher_rarity' not in rule or card.get('rarity') in rule['pitcher_rarity']
+
+
+def mini_generate_squad(state, season):
+    """Copy the Diamond Dynasty squad, or build the best squad that meets the season's enforced roster rule."""
+    from copy import deepcopy
+    rule = season and season['squad_filter']
+    if not rule:
+        return deepcopy(state.get('squad') or default_squad())
+    owned = [card for card in cards(state) if mini_card_allowed(card, rule)]
+    have = {card['uuid'] for card in owned}
+    # Cards the collection lacks fill the remaining places, best overall first.
+    fill = sorted((card for card in all_cards() if card['uuid'] not in have and mini_card_allowed(card, rule)),
+                  key=lambda card: -card['ovr'])
+    return default_squad(owned + fill)
+
+
+def mini_cpu_squad(index, rule):
+    live = [card for card in all_cards() if card.get('series') == 'Live' and mini_card_allowed(card, rule)]
+    own = [card for card in live if card['team_id'] == index]
+    return pick_squad(own + [card for card in live if card['team_id'] != index and card['ovr'] < 75])
+
+
+def mini_new_run(state, goal_id, run_id, *, squad=None, clubs=MINI_CLUBS):
+    season = (mini_catalogue() or {}).get(goal_id)
+    run = {'version': 1, 'id': run_id, 'clubs': list(clubs), 'days': mini_days(),
+           'squad': mini_generate_squad(state, season) if squad is None else squad,
+           'results': [], 'uploads': {}, 'pending': None, 'seconds': 0}
+    if season is not None:
+        run.update(goal_id=goal_id, content_goals=1)
+    return run
+
+
+def mini_run(state, query, *, allow_create=False, goal_id=None):
     run = state.get('mini_season')
     # INFERRED: the client can continue sending 0 for logic+0xf54. Scope that alias to this local run.
     ids = [int(query[key]) for key in ('run_id', 'mini_run_id') if key in query]
     if run is None and allow_create and not any(ids):
-        from copy import deepcopy
-        run = {'version': 1, 'id': 1, 'clubs': list(MINI_CLUBS), 'days': mini_days(),
-               'squad': deepcopy(state.get('squad') or default_squad()),
-               'results': [], 'uploads': {}, 'pending': None, 'seconds': 0}
+        run = mini_new_run(state, goal_id or 1, mini_next_id(state))
         state['mini_season'] = run
         return run, True
     if run is None:
@@ -7642,7 +8522,11 @@ def mini_run(state, query, *, allow_create=False):
 
 
 def mini_roster(run, slot):
-    squad = current_squad(run['squad']) if slot == 0 else cpu_squad(run['clubs'][slot - 1])
+    rule = (mini_season_def(run) or {}).get('squad_filter')
+    if slot == 0:
+        squad = current_squad(run['squad'])
+    else:  # Opposing squads follow an enforced theme too.
+        squad = mini_cpu_squad(run['clubs'][slot - 1], rule) if rule else cpu_squad(run['clubs'][slot - 1])
     lineup, dh, bench, starters, relief = squad
     batters, pitchers = lineup + dh + bench, starters + relief
     if (tuple(map(len, squad)) != (8, 1, 4, 5, 8)
@@ -7692,43 +8576,228 @@ def mini_standings(run, through=None):
     return records, versus, streaks, pct, order
 
 
-def mini_goals(run, wins):
+def mini_batting_pxp(count):
+    # Batting PXP at the server's rates, from the season box score (PA = AB + BB + HBP + SF).
+    events = {'plate_appearances': count['b_ab'] + count['b_bb'] + count['b_hbp'] + count['b_sf'],
+              'singles': max(0, count['b_h'] - count['b_double'] - count['b_triple'] - count['b_hr']),
+              'doubles': count['b_double'], 'triples': count['b_triple'], 'home_runs': count['b_hr'],
+              'runs': count['b_runs'], 'rbi': count['b_rbi'], 'stolen_bases': count['b_sb'], 'walks': count['b_bb']}
+    return sum(events[field] * rate for field, rate, *_ in PXP_BATTING_RATES)
+
+
+MINI_GOAL_STATS = {
+    'hits': lambda c: c['b_h'], 'home_runs': lambda c: c['b_hr'], 'rbi': lambda c: c['b_rbi'],
+    'runs': lambda c: c['b_runs'], 'stolen_bases': lambda c: c['b_sb'], 'strikeouts': lambda c: c['p_k'],
+    'saves': lambda c: c['p_sv'], 'innings': lambda c: c['p_ip'],  # outs; whole innings are counted
+    'on_base': lambda c: c['b_h'] + c['b_bb'] + c['b_hbp'],
+    'extra_base_hits': lambda c: c['b_double'] + c['b_triple'] + c['b_hr'],
+    'total_bases': lambda c: c['b_h'] + c['b_double'] + 2 * c['b_triple'] + 3 * c['b_hr'],
+    'pxp': mini_batting_pxp,
+}
+
+
+def mini_bosses():
+    """The Team Affinity Season 1 bosses (the r18 stand-in cards) by role."""
+    roles = {'hitter': set(), 'pitcher': set()}
+    for division in (active_title_content().affinity or {}).get('divisions', {}).values():
+        for boss in division['bosses']:
+            roles[boss['role']].add(boss['item_id'])
+    roles['any'] = roles['hitter'] | roles['pitcher']
+    return roles
+
+
+def mini_goal_card(goal_filter, card, bosses):
+    if not goal_filter:
+        return True
+    position = card.get('display_position')
+    return not (('series' in goal_filter and card.get('series') != goal_filter['series'])
+                or (goal_filter.get('role') == 'starter' and position != 'SP')
+                or (goal_filter.get('role') == 'reliever' and position not in ('RP', 'CP'))
+                or ('league' in goal_filter
+                    and (card.get('team_short_name') in MINI_AL_CLUBS) != (goal_filter['league'] == 'AL'))
+                or ('rarity' in goal_filter and card.get('rarity') not in goal_filter['rarity'])
+                or ('bosses' in goal_filter and card['item_id'] not in bosses[goal_filter['bosses']]))
+
+
+def mini_result_meets(result, floor):
+    """Whether a finished game counts for a difficulty floor. Since r20 a result stores the
+    difficulty read from its upload (None for dynamic or unknown); older results count as before."""
+    if floor is None or 'difficulty' not in result:
+        return True
+    return result['difficulty'] is not None and result['difficulty'] >= floor
+
+
+def mini_level_counts(run, item, counts, floor):
+    """One card's season counts from games at the floor difficulty or higher. Box scores
+    recorded before r20 have no difficulty bucket and count as before."""
+    known, eligible = Counter(), Counter()
+    for level, players in run.get('level_totals', {}).items():
+        row = players.get(item)
+        if row:
+            known.update(row)
+            if level != 'none' and int(level) >= floor:
+                eligible.update(row)
+    return (Counter(counts) - known) + eligible
+
+
+def mini_goal_value(run, goal, catalogue, bosses):
+    """A goal's count in this season. Stat goals use the season box score of the player's team."""
+    metric = goal['metric']
+    post = run.get('postseason') or {}
+    floor = AFFINITY_DIFFICULTIES.index(goal['min_difficulty']) if 'min_difficulty' in goal else None
+    if metric == 'wins':
+        return sum(bool(result.get('user_won')) and mini_result_meets(result, floor)
+                   for result in run.get('results', ()))
+    if metric == 'playoffs':
+        return int(0 in post.get('seeds', ()))
+    if metric == 'semifinal':
+        return int(any(series['name'].startswith('semifinal') and series['winner'] == 0
+                       for series in post.get('series', ())))
+    if metric == 'champion':
+        return int(post.get('champion') == 0)
+    total = 0
+    for item, counts in run.get('player_totals', {}).get('0', {}).items():
+        card = catalogue.get(int(item))
+        if card is not None and mini_goal_card(goal.get('filter'), card, bosses):
+            if floor is not None:
+                counts = mini_level_counts(run, item, counts, floor)
+            total += MINI_GOAL_STATS[metric](Counter(counts))
+    return total // 3 if metric == 'innings' else total
+
+
+def mini_goal_values(run, season):
+    catalogue = {card['item_id']: card for card in all_cards()} if run.get('player_totals') else {}
+    bosses = mini_bosses()
+    return [(goal, mini_goal_value(run, goal, catalogue, bosses)) for goal in season['goals']]
+
+
+def mini_goals(run, wins, state=None, season=None):
     run = run or {}
-    values = {'wins': wins, 'games': len(run.get('results', ())),
-              'qualified': int(0 in run.get('postseason', {}).get('seeds', ()))}
-    return [dict(id=index, name=name, description=description, current_progress=min(target, values[metric]),
-                 max_progress=target, is_complete=int(values[metric] >= target), xp_amount=xp, stubs_amount=stubs)
-            for index, (metric, target, name, description, xp, stubs) in enumerate(MINI_MISSIONS, 1)]
+    if season is None:  # Code goals: Classic before r19, and runs saved before r19.
+        values = {'wins': wins, 'games': len(run.get('results', ())),
+                  'qualified': int(0 in run.get('postseason', {}).get('seeds', ()))}
+        return [dict(id=index, name=name, description=description, current_progress=min(target, values[metric]),
+                     max_progress=target, is_complete=int(values[metric] >= target), xp_amount=xp,
+                     stubs_amount=stubs)
+                for index, (metric, target, name, description, xp, stubs) in enumerate(MINI_MISSIONS, 1)]
+    once = set((state or {}).get('mini_season_once', ()))
+    rows = []
+    for goal, value in mini_goal_values(run, season):
+        target, reward = goal['target'], goal['reward']
+        if goal['repeat'] == 'each':  # Pays again at every multiple; progress counts toward the next one.
+            current, complete = value % target, False
+        else:
+            complete = value >= target or (goal['repeat'] == 'once' and f'{season["id"]}:{goal["id"]}' in once)
+            current = target if complete else value
+        rows.append(dict(id=goal['id'], name=goal['name'], description=goal['description'],
+                         current_progress=current, max_progress=target, is_complete=int(complete),
+                         xp_amount=reward.get('xp', 0), stubs_amount=reward.get('stubs', 0)))
+    return rows
 
 
-def mini_missions(parent, run, wins):
-    goals = mini_goals(run, wins)
+def mini_goal_item(reward):
+    if 'pack' in reward:
+        name, quantity = SHOP_PACKS[reward['pack']].name, reward['quantity']
+        return name if quantity == 1 else f'{quantity} {name}s'
+    if 'card' in reward:
+        card = next((card for card in all_cards() if card['uuid'] == reward['uuid']), None)
+        return card['name'] if card else f'{reward["fallback"]:,} Stubs'
+    return f'{reward["stand_in"]} (Stubs)'
+
+
+def mini_grant(state, reward, times):
+    profile = state.setdefault('profile', {})
+    if reward.get('xp'):
+        queue_profile_xp(profile, reward['xp'] * times)
+    stubs = reward.get('stubs', 0) * times
+    if 'pack' in reward:
+        for _ in range(reward['quantity'] * times):
+            grant_owned_pack(state.setdefault('pack_shop', {}), reward['pack'])
+    elif 'card' in reward:
+        card = next((card for card in all_cards() if card['uuid'] == reward['uuid']), None)
+        if card is None:
+            stubs += reward['fallback'] * times
+        else:
+            grant_card_copies(state, card, times)
+    profile['stubs'] = profile.get('stubs', 0) + stubs
+
+
+def mini_pay_goals(state, run, season):
+    """Pay each reached goal: once per season, once per account, or at every multiple of an 'each' goal."""
+    once = state.setdefault('mini_season_once', [])
+    claims = run.setdefault('mission_claims', [])
+    cycles = run.setdefault('mission_cycles', {})
+    changed = False
+    for goal, value in mini_goal_values(run, season):
+        times = 0
+        if goal['repeat'] == 'each':
+            earned = value // goal['target']
+            times = earned - cycles.get(str(goal['id']), 0)
+            if times > 0:
+                cycles[str(goal['id'])] = earned
+        elif value >= goal['target'] and goal['id'] not in claims:
+            claims.append(goal['id'])
+            changed = True
+            key = f'{season["id"]}:{goal["id"]}'
+            if goal['repeat'] == 'once':
+                if key in once:
+                    continue
+                once.append(key)
+            times = 1
+        if times > 0:
+            mini_grant(state, goal['reward'], times)
+            changed = True
+    return changed
+
+
+def mini_missions(parent, run, wins, state=None, season=None):
+    goals = mini_goals(run, wins, state, season)
     missions = mini_node(parent, 'missions', num_complete=sum(goal['is_complete'] for goal in goals),
-                         total_xp=sum(goal['xp_amount'] for goal in goals), total_items=0,
+                         total_xp=sum(goal['xp_amount'] for goal in goals),
+                         total_items=season['reward_packs'] if season else 0,  # tile "AND <P> REWARD PACKS"
                          earned_xp=sum(goal['xp_amount'] for goal in goals if goal['is_complete']),  # 0x3114c8
                          ms__aadabexac__p=len(goals))  # script hash 0x8d281c2f
     for goal in goals:
         mission = mini_node(missions, 'mission', ms__aaaaasafi_78=0, **goal)
-        mini_node(mission, 'item', id=0, type_id=0, name='', short_description='', texture_name='')
+        item = mini_goal_item(season['goals'][goal['id'] - 1]['reward']) if season else ''
+        mini_node(mission, 'item', id=0, type_id=0, name=item, short_description='', texture_name='')
 
 
-def mini_challenges(state):
-    run = state.get('mini_season')
-    if run is not None:
-        run, _ = mini_run(state, {})
+def mini_challenge_row(response, state, run, goal_id, tile):
     records, _, _, _, order = mini_standings(run)
     wins, losses = records[0]
-    response = ET.Element('response')
-    description = 'Play a season with your Diamond Dynasty squad.'
+    if tile is None:
+        name, description, texture, classic = 'Classic', 'Play a season with your Diamond Dynasty squad.', \
+            'MINISEASONS_CLASSIC', True
+    else:
+        name, texture, classic = tile['name'], tile['texture'], tile['classic']
+        description = ' | '.join(filter(None, (MINI_RULE_TEXT, tile['roster_rule'])))
     if run and run.get('postseason'):
         champion = mini_team(state, run, run['postseason']['champion'])['name']
         description = f'Season complete. Finished #{order.index(0) + 1}. Champion: {champion}.'
-    row = mini_node(response, 'challenge', mission_id=1, run_id=run['id'] if run else 0,
-                    start=int(run is not None), classic=1, cur_game=wins + losses, wins=wins, losses=losses,
+    # Native 0xcf2a58 loops challenge.vcount; selection 0xcf260d bounds challenge[i] by the row count and
+    # 0xcf263d sends that row's mission_id as enter's goal_id. The client composes "<name> never expires!".
+    row = mini_node(response, 'challenge', mission_id=goal_id, run_id=run['id'] if run else 0,
+                    start=int(run is not None), classic=int(classic), cur_game=wins + losses, wins=wins, losses=losses,
                     rank=order.index(0) + 1, seconds_played=run['seconds'] if run else 0,
-                    name='Classic', description=description,
-                    texture='MINISEASONS_CLASSIC', time_left='', time_colour=0)
-    mini_missions(row, run, wins)
+                    name=name, description=description, texture=texture, time_left='', time_colour=0)
+    season = mini_season_def(run) if run is not None else tile
+    mini_missions(row, run, wins, state, season)
+
+
+def mini_challenges(state):
+    active = state.get('mini_season')
+    if active is not None:
+        active, _ = mini_run(state, {})
+    response = ET.Element('response')
+    catalogue = mini_catalogue()
+    if not catalogue:
+        mini_challenge_row(response, state, active, 1, None)
+        return mini_xml(response)
+    parked = state.get('mini_season_parked', {})
+    for goal_id, tile in catalogue.items():
+        run = active if active is not None and mini_goal_id(active) == goal_id else parked.get(str(goal_id))
+        mini_challenge_row(response, state, run, goal_id, tile)
     return mini_xml(response)
 
 
@@ -7785,6 +8854,9 @@ def mini_advance_league(state, run, rosters=None):
         final = mini_sim_series(run, first['winner'], second['winner'], 'final')
         run['postseason'] = {'seeds': order[:4], 'series': [first, second, final], 'champion': final['winner']}
         changed = True
+    season = mini_season_def(run)
+    if season is not None:
+        return mini_pay_goals(state, run, season) or changed
     claims = run.setdefault('mission_claims', [])
     for goal in mini_goals(run, records[0][0]):
         if goal['is_complete'] and goal['id'] not in claims:
@@ -7799,10 +8871,11 @@ def mini_advance_league(state, run, rosters=None):
 
 
 def mini_restart(state, old):
+    """Archive a finished season and start the next one of the same tile. Its goals reset; the squad carries over.
+    A Classic run saved before r19 continues into a season with the content goals."""
     from copy import deepcopy
     state.setdefault('mini_season_archive', {})[str(old['id'])] = old
-    run = {'version': 1, 'id': old['id'] + 1, 'clubs': list(old['clubs']), 'days': mini_days(),
-           'squad': deepcopy(old['squad']), 'results': [], 'uploads': {}, 'pending': None, 'seconds': 0}
+    run = mini_new_run(state, mini_goal_id(old), mini_next_id(state), squad=deepcopy(old['squad']), clubs=old['clubs'])
     state['mini_season'] = run
     return run
 
@@ -7868,9 +8941,18 @@ def mini_leaders(parent, run):
 
 
 def mini_enter(state, query):
-    if int(query.get('goal_id', 0)) not in (0, 1):
-        raise MiniSeasonRefusal('Only Mini Seasons Classic is available.')
-    run, created = mini_run(state, query, allow_create=True)
+    goal_id = int(query.get('goal_id', 0))
+    catalogue = mini_catalogue()
+    switched = False
+    if not catalogue:
+        if goal_id not in (0, 1):
+            raise MiniSeasonRefusal('Only Mini Seasons Classic is available.')
+    elif goal_id:
+        if goal_id not in catalogue:
+            raise MiniSeasonRefusal('Unknown Mini Season.')
+        # The picker sends the chosen tile's mission_id. Goal 0 keeps the active season.
+        switched = mini_select(state, goal_id)
+    run, created = mini_run(state, query, allow_create=True, goal_id=goal_id)
     start_new = int(query.get('start_new', 0))
     if start_new not in (0, 1, 2):
         raise MiniSeasonRefusal('Invalid Mini Seasons start selection.')
@@ -7889,7 +8971,8 @@ def mini_enter(state, query):
     # 0x9cd8c0 remaps state 5 to 7, the completion branch in dd_MiniSeasonMain.
     mini = mini_node(response, 'mini_season', run_id=run['id'], state=5 if complete else 0,
                      is_new=int(created), cur_game=day,
-                     name='Classic', time_played=run['seconds'], cpu_sim_day=-1, cpu_sim_game=-1,
+                     name=(catalogue or {}).get(mini_goal_id(run), {}).get('name', 'Classic'),
+                     time_played=run['seconds'], cpu_sim_day=-1, cpu_sim_game=-1,
                      pitcher_energy='', results=','.join(str(int(row['user_won'])) for row in run['results']))
     next_slots = {side: other for home, away in ([] if complete else run['days'][day])
                   for side, other in ((home, away), (away, home))}
@@ -7912,12 +8995,12 @@ def mini_enter(state, query):
         for home, away in fixtures:
             mini_node(schedule_day, 'game', home_team=home, away_team=away)
     mini_leaders(mini, run)
-    mini_missions(response, run, records[0][0])
+    mini_missions(response, run, records[0][0], state, mini_season_def(run))
     previews = mini_node(response, 'squads')
     for team, squad in zip(teams, rosters):
         mini_preview(previews, team, squad)
     reply = mini_xml(response)
-    if created or advanced:
+    if created or advanced or switched:
         save_state(state)
     return reply
 
@@ -8040,7 +9123,8 @@ def mini_game_mode(data):
 
 
 def mini_saved_upload(state, key, digest=None):
-    runs = (state.get('mini_season'), *reversed(tuple(state.get('mini_season_archive', {}).values())))
+    runs = (state.get('mini_season'), *state.get('mini_season_parked', {}).values(),
+            *reversed(tuple(state.get('mini_season_archive', {}).values())))
     for run in runs:
         if not isinstance(run, dict):
             continue
@@ -8092,17 +9176,19 @@ def mini_finish(state, run, data):
     # GUESS: a quit leaves the fixture replayable. Only a finished upload advances the season.
     if finished:
         won = (home > away) == (local == 'home')
-        run['results'].append({'uuid': key, 'home_won': home > away, 'user_won': won})
+        run['results'].append({'uuid': key, 'home_won': home > away, 'user_won': won,
+                               'difficulty': record['difficulty']})
         run['seconds'] += max(0, now - pending['started_at'])
         profile = state.setdefault('profile', {})
         profile['games'] = profile.get('games', 0) + 1
         profile['stubs'] = profile.get('stubs', 0) + STUBS_PER_GAME
         cards = pending.get('card_ids', {}).get(local, ())
         match_ids = cards or squad_ids(run['squad'])
-        settle_batting_pxp(state, record, won, digest, card_ids=match_ids)
+        pxp = settle_batting_pxp(state, record, won, digest, card_ids=match_ids)
+        units = affinity_game_units(state, record, card_ids=match_ids, pxp=pxp)
         clubs = (affinity_card_clubs(card_by_id(item_id) for item_id in cards[:9] + cards[13:18])
                  if len(cards) == 26 else affinity_squad_clubs(current_squad(run['squad'])))
-        affinity_record_game(state, digest, clubs, won)
+        affinity_record_game(state, digest, clubs, won, units, record['difficulty'])
         settle_game_missions(state, mission_game_credits(state, record, won, card_ids=match_ids))
         mini_advance_league(state, run)
     else:
@@ -8160,14 +9246,24 @@ def mini_apply_stats(state, run, query, slots):
     if any(game.get('stat_digest') == digest for game in run['uploads'].values()):
         return
     totals = run.setdefault('player_totals', {})
+    # Since r20 the player's box score is also kept by the upload's difficulty for difficulty goals.
+    record = saved['record']
+    level = None
+    if 'difficulty' in record:
+        level = 'none' if record['difficulty'] is None else str(record['difficulty'])
     for side, rows in sides.items():
         players = totals.setdefault(str(slots[side]), {})
-        for item_id, counts in rows.items():
-            key = str(item_id)
-            previous = Counter(players.get(key, {}))
-            previous.update(counts)
-            players[key] = dict(previous)
+        buckets = [players]
+        if level is not None and slots[side] == 0:
+            buckets.append(run.setdefault('level_totals', {}).setdefault(level, {}))
+        for bucket in buckets:
+            for item_id, counts in rows.items():
+                key = str(item_id)
+                previous = Counter(bucket.get(key, {}))
+                previous.update(counts)
+                bucket[key] = dict(previous)
     saved['stat_digest'] = digest
+    mini_advance_league(state, run)  # Stat goals count this box score, which arrives after the upload.
     save_state(state)
 
 
@@ -8252,8 +9348,15 @@ def mini_shared(name, state, run, query, params):
         if run['pending'] is not None:
             raise MiniSeasonRefusal('Finish the current Mini Seasons game before editing its squad.')
         edit = assign_squad_slot if name.endswith('assign_player') else swap_squad_slots
+        from copy import deepcopy
+        before = deepcopy(squad)
         if not edit(squad, query):
             raise MiniSeasonRefusal('Invalid Mini Seasons lineup change.')
+        rule = (mini_season_def(run) or {}).get('squad_filter')
+        if rule and not all(mini_card_allowed(card, rule) for group in current_squad(squad) for card in group):
+            squad.clear()
+            squad.update(before)
+            raise MiniSeasonRefusal('That player does not meet the roster rule of this Mini Season.')
         reply = lineup_reply(mini_roster(run, 0), team, mini=True)
         save_state(state)
         return reply
@@ -8435,6 +9538,10 @@ class ShopPack(NamedTuple):
     description: str = ''
     legacy_chase: bool = False
     allow_partial_features: bool = False
+    # Since schema 18: recorded pack odds as (minimum OVR, N) for "1:N", the chance that the
+    # pack holds at least one such player, and the draws they replace (see shop_odds_tiers).
+    odds: tuple = ()
+    odds_draws: tuple = ()
 
 
 # Names, prices and contents are local inventions except where the disc supplies a label.
@@ -8444,10 +9551,12 @@ SHOP_PACKS = {
     510060: ShopPack('Bronze Exchange Player Pack', 'PACK_EXCHANGE_BRONZE', 'base', 0, (PackDraw(1, rarity='Bronze'),)),
     510061: ShopPack('Silver Exchange Player Pack', 'PACK_EXCHANGE_SILVER', 'base', 0, (PackDraw(1, rarity='Silver'),)),
     510062: ShopPack('Gold Exchange Player Pack', 'PACK_EXCHANGE_GOLD', 'base', 0, (PackDraw(1, rarity='Gold'),)),
-    510001: ShopPack('Standard Player Pack', 'PACK_THESHOW', 'base', 200, (PackDraw(4),)),
+    510001: ShopPack('Standard Player Pack', 'PACK_THESHOW', 'base', 200, (PackDraw(4),),
+                     odds=((85, 8), (80, 5), (75, 3))),  # The Show Pack
     510002: ShopPack('Player Pack Bundle', 'PACK_SCOUTINGREPORT', 'base', 350, (PackDraw(8),)),
     510003: ShopPack('Diamond Headliner Pack', 'PACK_HEADLINERS_01', 'base', 900,
-                     (PackDraw(3), PackDraw(1, rarity='Diamond'))),
+                     (PackDraw(3), PackDraw(1, rarity='Diamond')),
+                     odds=((90, 20), (85, 8), (80, 3)), odds_draws=(PackDraw(4),)),  # one Headliners Pack
     510004: ShopPack('Bronze Player Pack', 'PACK_THESHOW', 'base', 250, (PackDraw(2), PackDraw(1, rarity='Bronze'))),
     510005: ShopPack('Silver Player Pack', 'PACK_BALLINHABIT', 'base', 350, (PackDraw(2), PackDraw(1, rarity='Silver'))),
     510006: ShopPack('Gold Player Pack', 'PACK_BALLINCONTROL', 'base', 500, (PackDraw(2), PackDraw(1, rarity='Gold'))),
@@ -8762,8 +9871,9 @@ def shop_description(pack, rewards):
         if featured and pack.allow_partial_features and len(featured) < len(pack.featured_uuids):
             description += f' Local pool: {len(featured)} of {len(pack.featured_uuids)} featured editions available.'
         return description
-    first = pack.draws[0]
-    count = sum(draw.count for draw in pack.draws)
+    draws, odds = shop_pack_draws(pack), shop_pack_odds(pack)
+    first = draws[0]
+    count = sum(draw.count for draw in draws)
     if first.kind != 'Player':
         return f'{count} random {first.kind.lower()} items.'
     series = 'Live Series' if first.series == ('Live',) else first.series[0]
@@ -8771,7 +9881,9 @@ def shop_description(pack, rewards):
     if first.teams:
         description += f' from the {pack.name.split(" Live")[0]}'
     description += '.'
-    for draw in pack.draws:
+    if odds:
+        return description + ' Pack odds: ' + ', '.join(f'1:{n} {ovr}+' for ovr, n in odds) + '.'
+    for draw in draws:
         if draw.rarity:
             distinct = ' distinct' if draw.count > 1 else ''
             players = 'player' if draw.count == 1 else 'players'
@@ -8888,7 +10000,8 @@ def shop_reward_pools(pack, imported=None):
         if featured is None:
             return None
     aliases = {'CWS': 'CHW', 'WSH': 'WAS'}
-    for draw in pack.draws:
+    draws, odds = shop_pack_draws(pack), shop_pack_odds(pack)
+    for draw in draws:
         if draw.kind == 'Player':
             pool = [
                 card for card in all_cards()
@@ -8919,15 +10032,60 @@ def shop_reward_pools(pack, imported=None):
                     pool.append(item)
         if len(pool) < (draw.count if draw.rarity else 1):
             return None
+        if odds and draw.kind == 'Player' and not draw.rarity and shop_odds_tiers(pool, odds, 1) is None:
+            return None
         pools.append(pool)
     return pools, featured
 
 
+def shop_pack_draws(pack):
+    if pack.odds and active_title_content().schema_version >= RECORDED_RULES_SCHEMA:
+        return pack.odds_draws or pack.draws
+    return pack.draws
+
+
+def shop_pack_odds(pack):
+    return pack.odds if pack.odds and active_title_content().schema_version >= RECORDED_RULES_SCHEMA else ()
+
+
+def shop_odds_tiers(pool, odds, picks):
+    """Weighted card tiers for packs with recorded odds. Each "1:N X+" line is the chance
+    that a pack of `picks` random players holds at least one player rated X or more, so each
+    player independently reaches X with 1 - (1 - 1/N) ** (1 / picks). Players below the lowest
+    line keep the rarity weights. Returns None when a tier that can be drawn has no card."""
+    tiers, reached, ceiling = [], 0.0, None
+    for ovr, n in sorted(odds, reverse=True):
+        chance = 1 - (1 - 1 / n) ** (1 / picks)
+        band = [card for card in pool if card['ovr'] >= ovr and (ceiling is None or card['ovr'] < ceiling)]
+        tiers.append((chance - reached, band))
+        reached, ceiling = chance, ovr
+    below = {}
+    for card in pool:
+        if card['ovr'] < ceiling:
+            below.setdefault(card['rarity'], []).append(card)
+    weights = sum(PACK_WEIGHTS[rarity] for rarity in below)
+    for rarity, band in below.items():
+        tiers.append(((1 - reached) * PACK_WEIGHTS[rarity] / weights, band))
+    if reached < 1 and not below or any(weight > 0 and not band for weight, band in tiers):
+        return None
+    return [(weight, band) for weight, band in tiers if weight > 0]
+
+
+def shop_odds_sample(tiers, count, rng=None):
+    rng = rng or PACK_RANDOM
+    chosen = rng.choices([band for _, band in tiers], [weight for weight, _ in tiers], k=count)
+    return [rng.choice(band) for band in chosen]
+
+
 def shop_draw_rewards(pack, pools, featured):
     rewards = []
-    for draw, pool in zip(pack.draws, pools):
+    draws, odds = shop_pack_draws(pack), shop_pack_odds(pack)
+    picks = sum(draw.count for draw in draws if draw.kind == 'Player' and not draw.rarity)
+    for draw, pool in zip(draws, pools):
         if draw.rarity:
             selection = PACK_RANDOM.sample(pool, draw.count)
+        elif draw.kind == 'Player' and odds:
+            selection = shop_odds_sample(shop_odds_tiers(pool, odds, picks), draw.count)
         elif draw.kind == 'Player':
             by_rarity = {}
             for card in pool:
@@ -9240,10 +10398,15 @@ class ExchangeRule(NamedTuple):
     points: int
     target: int
     pack_id: int
+    by_ovr: bool = False
+    clubs: tuple = ()   # Team Affinity: any rarity from these clubs, paid in TA instead of a pack.
+    title: str = ''
+    text: str = ''
+    ta: int = 0
 
     @property
     def description(self):
-        return f'Exchange {self.rarity} Players and Receive a {self.reward_rarity} Player Pack'
+        return self.text or f'Exchange {self.rarity} Players and Receive a {self.reward_rarity} Player Pack'
 
 
 # Tier values and the last two targets are local. Every feed visit opens a reusable tier.
@@ -9252,9 +10415,70 @@ EXCHANGE_RULES = {
     720102: ExchangeRule('Bronze', 'Silver', 150, 400, 510061),
     720103: ExchangeRule('Silver', 'Gold', 200, 550, 510062),
 }
+# Since schema 15 (r17): the retail goals of the three Players rows, with each card worth its
+# retail exchange value by OVR (the same for every series).
+RETAIL_EXCHANGE_RULES = {
+    720101: ExchangeRule('Common', 'Bronze', 0, 2250, 510060, True),
+    720102: ExchangeRule('Bronze', 'Silver', 0, 9000, 510061, True),
+    720103: ExchangeRule('Silver', 'Gold', 0, 18000, 510062, True),
+}
+# Retail exchange values at the OVRs seen on the trade-in screens: 60 and below are worth 100,
+# 91 and above 100,000. exchange_value interpolates the OVRs between two anchors geometrically
+# (an equal ratio per OVR, as the seen values grow), rounded to the nearest Stub.
+EXCHANGE_VALUE_ANCHORS = (
+    (60, 100), (64, 191), (65, 233), (68, 429), (72, 997), (75, 1922), (76, 2404), (77, 3013),
+    (78, 3788), (79, 4775), (81, 7655), (82, 9737), (87, 34130), (88, 44363), (89, 57909), (91, 100000),
+)
+
+
+def exchange_value(ovr):
+    (low, low_value), *_, (high, high_value) = EXCHANGE_VALUE_ANCHORS
+    if ovr <= low:
+        return low_value
+    if ovr >= high:
+        return high_value
+    for (low, low_value), (high, high_value) in zip(EXCHANGE_VALUE_ANCHORS, EXCHANGE_VALUE_ANCHORS[1:]):
+        if ovr <= high:
+            return round(low_value * (high_value / low_value) ** ((ovr - low) / (high - low)))
+
+
+def exchange_rules():
+    content = active_title_content()
+    if content.schema_version < RETAIL_PATH_SCHEMA:
+        return EXCHANGE_RULES
+    if not content.affinity:
+        return RETAIL_EXCHANGE_RULES
+    return {**RETAIL_EXCHANGE_RULES, **affinity_exchange_rules(content.affinity)}
+
+
+def affinity_exchange_rules(chapter):
+    """The chapter's Player Exchanges I-V rows, listed in Exchanges, Players after the retail rows."""
+    rules = {}
+    for row in chapter['rows'].values():
+        if row['evaluator'] != 'exchange':
+            continue
+        program = f'{AFFINITY_DIVISIONS[row["division"]]} S{chapter["season"]}: Chapter {chapter["chapter"]}'
+        text = f'{row["description"]} Earn {row["ta"]:,} TA in the {program} program, once.'
+        rules[row['id']] = ExchangeRule('', 'Team Affinity', 0, row['target'], 0, True, clubs=tuple(row['clubs']),
+                                        title=row['name'], text=text, ta=row['ta'])
+    return rules
+
+
+def exchange_once_done(state, rule, mission_id):
+    """A Team Affinity exchange row is one-time, as in the retail program."""
+    chapter = affinity_chapter() if rule.ta else None
+    row = chapter['rows'].get(mission_id) if chapter else None
+    return bool(row) and not row['repeatable'] and affinity_row_cycles(
+        affinity_chapter_progress(state, chapter).get('units', {}), row) == 1
+
+
+def exchange_card_value(rule, card):
+    return exchange_value(card['ovr']) if rule.by_ovr else rule.points
 
 
 def exchange_reward_available(rule):
+    if not rule.pack_id:
+        return bool(rule.ta)
     pack = SHOP_PACKS[rule.pack_id]
     return shop_picture_available(pack) and shop_reward_pools(pack) is not None
 
@@ -9279,8 +10503,19 @@ def exchange_missions(group_id):
         # The extras layout takes a zero-row vector and has no item preview.
         ET.SubElement(mini_node(notice, 'reward', display_index=3), 'extras')
         return mini_xml(response)
-    for mission_id, rule in EXCHANGE_RULES.items():
+    state = None
+    for mission_id, rule in exchange_rules().items():
         if not exchange_reward_available(rule):
+            continue
+        if rule.ta:
+            state = load_state() if state is None else state
+            done = exchange_once_done(state, rule, mission_id)
+            mission = mini_node(missions, 'mission', id=mission_id, name=f'{rule.title}^n^{rule.ta:,} TA',
+                                description=rule.description, criteria_id=2, is_complete=str(done).lower(),
+                                time_remaining=0, repeatable_tab=0,
+                                **{EXCHANGE_LIMIT_TAB: 0, EXCHANGE_REPEAT_COUNT: 0})
+            # TA has no item preview: the zero-row extras layout, as on the notice row.
+            ET.SubElement(mini_node(mission, 'reward', display_index=3), 'extras')
             continue
         name = f'Exchange^n^{rule.rarity} Players for a {rule.reward_rarity} Player'
         mission = mini_node(missions, 'mission', id=mission_id, name=name, description=rule.description,
@@ -9321,7 +10556,7 @@ def exchange_protected_cards(state):
                 visit(child)
 
     visit(state.get('squad') or default_squad())
-    for key in ('mini_season', 'mini_season_archive', 'conquest', 'showdown'):
+    for key in ('mini_season', 'mini_season_parked', 'mini_season_archive', 'conquest', 'showdown'):
         visit(state.get(key))
     return protected
 
@@ -9335,12 +10570,13 @@ def exchange_spare(card):
 def exchange_eligible(state, rule):
     protected = exchange_protected_cards(state)
     return {card['item_id']: card for card in cards(state)
-            if card['rarity'] == rule.rarity and exchange_spare(card) > 0
+            if (card['rarity'] == rule.rarity if rule.rarity else card.get('team_id') in rule.clubs)
+            and exchange_spare(card) > 0
             and card['item_id'] not in protected and card['display_position'] in FIELD_NUMBER}
 
 
 def exchange_feed(state, mission_id, page):
-    rule = EXCHANGE_RULES.get(mission_id)
+    rule = exchange_rules().get(mission_id)
     available = rule and exchange_reward_available(rule)
     eligible = list(exchange_eligible(state, rule).values()) if available else []
     pages = max(1, -(-len(eligible) // EXCHANGE_PAGE_SIZE))
@@ -9352,7 +10588,7 @@ def exchange_feed(state, mission_id, page):
     items = []
     for card in visible:
         row = ET.fromstring(shop_revealed_card(card, exchange_spare(card), is_new=False))
-        row.set('feed_value', str(rule.points))
+        row.set('feed_value', str(exchange_card_value(rule, card)))
         row.set(EXCHANGE_SHOW_POINTS, '1')
         row.set('is_feed', '0')
         items.append(row)
@@ -9398,14 +10634,16 @@ def exchange_advance(state, mission_id, query):
     key = str(mission_id)
     if key in completed:
         return selection == completed[key]
-    rule = EXCHANGE_RULES[mission_id]
-    if not exchange_reward_available(rule):
-        return False
-    points = sum(qty for _, qty in selection) * rule.points
-    if not rule.target <= points < rule.target + rule.points:
+    rule = exchange_rules()[mission_id]
+    if not exchange_reward_available(rule) or exchange_once_done(state, rule, mission_id):
         return False
     eligible = exchange_eligible(state, rule)
     if any(i not in eligible or qty > exchange_spare(eligible[i]) for i, qty in selection):
+        return False
+    values = [exchange_card_value(rule, eligible[i]) for i, _ in selection]
+    points = sum(value * qty for value, (_, qty) in zip(values, selection))
+    # Reach the goal without a spare card: removing any one copy must fall short of it.
+    if not rule.target <= points < rule.target + min(values):
         return False
     spent = exchange.setdefault('spent_cards', {})
     for i, qty in selection:
@@ -9414,7 +10652,10 @@ def exchange_advance(state, mission_id, query):
     completed[key] = selection
     counts = exchange.setdefault('completion_counts', {})
     counts[key] = counts.get(key, 0) + 1
-    grant_owned_pack(state.setdefault('pack_shop', {}), rule.pack_id)
+    if rule.pack_id:
+        grant_owned_pack(state.setdefault('pack_shop', {}), rule.pack_id)
+    else:
+        affinity_complete_rows(state, 'exchange', 'id', mission_id)
     save_state(state)
     return True
 
@@ -9434,7 +10675,7 @@ def exchange_reply(name, params):
     mission_id = exchange_card_number(q.get('mission_id'))
     if name == 'mission.view_exchange':
         return exchange_feed(load_state(), mission_id, exchange_card_number(q.get('page')))
-    if name == 'mission.advance' and mission_id in EXCHANGE_RULES:
+    if name == 'mission.advance' and mission_id in exchange_rules():
         advanced = exchange_advance(load_state(), mission_id, q)
         return '<response><advancement_results state_id="%d"/></response>' % int(advanced)
     return None
@@ -9558,7 +10799,10 @@ def validate_conquest_content(rows, programs, invalid, *, multi_club=False):
         if not isinstance(row['goals'], list) or not row['goals']:
             raise invalid(f'{label} needs numbered goals')
         goals = []
-        metrics = {'territories': len(cells), 'fans': len(cells) * 127, 'strongholds': 1 + len(strongholds)}
+        # Since r20 stolen_fans counts the fans taken from enemy strongholds in won Steal Fans
+        # games since the last restart.
+        metrics = {'territories': len(cells), 'fans': len(cells) * 127, 'strongholds': 1 + len(strongholds),
+                   'stolen_fans': 127}
         for goal in row['goals']:
             if (not content_record(goal, set(ConquestGoal._fields))
                     or not content_positive(goal['id']) or any(other.id == goal['id'] for other in goals)
@@ -9610,6 +10854,13 @@ def conquest_legacy_wbc():
     return load_title_content(Path(HERE) / 'content' / TITLE_ID / 'r7').conquest[102]
 
 
+@lru_cache(maxsize=1)
+def conquest_legacy_opening_series():
+    # Board revision 2 of map 102 was shipped from r8 through r19. Runs saved on it
+    # keep that board and its goals until the user restarts the map.
+    return load_title_content(Path(HERE) / 'content' / TITLE_ID / 'r19').conquest[102]
+
+
 def conquest_map(run):
     key = run['challenge_id']
     revision = run.get('board_revision', 1)
@@ -9618,6 +10869,8 @@ def conquest_map(run):
         return board
     if key == 102 and revision == 1:
         return conquest_legacy_wbc()
+    if key == 102 and revision == 2:
+        return conquest_legacy_opening_series()
     raise ConquestRefusal('This Conquest save has an unsupported board revision.')
 
 
@@ -9750,7 +11003,9 @@ def conquest_progress(state, run):
     claims = run['claimed']
     conquest_reconcile_completion(run, claims)
     metrics = {'territories': len(owned), 'fans': sum(owned),
-               'strongholds': run['progress'][str(board['completion'])]}
+               'strongholds': run['progress'][str(board['completion'])],
+               'stolen_fans': sum(receipt.get('stolen', 0) for receipt in run['receipts'].values()
+                                  if receipt.get('cycle') == run.get('cycle'))}
     for goal in board['goals']:
         key = str(goal.id)
         value = max(run['progress'].get(key, 0), min(goal.target, metrics[goal.metric]))
@@ -9770,6 +11025,9 @@ def conquest_progress(state, run):
             settle_linked_program_goal(state, board['program_credit'])
         claims.append(goal.id)
         run['notices'].append(goal.id)
+    if {goal.id for goal in board['goals']} <= set(claims):
+        # Every goal on the map is claimed: the chapter Conquest rows for this map count once.
+        affinity_complete_rows(state, 'conquest', 'map_id', run['challenge_id'])
 
 
 def conquest_goal(parent, run, rule, number):
@@ -10173,7 +11431,10 @@ def conquest_settle(state, run):
         clubs = saved.get('affinity_clubs')
         if clubs is None:  # Battle staged before the affinity patch.
             clubs = affinity_upload_clubs(state, record)
-        affinity_record_game(state, saved['digest'], clubs, won)
+        # The upload names the difficulty; a report saved before r20 falls back to the chosen skill level.
+        skill = record.get('difficulty')
+        affinity_record_game(state, saved['digest'], clubs, won, saved.pop('affinity_units', {}),
+                             battle.get('skill_level') if skill is None else skill)
         settle_game_missions(state, saved.pop('mission_credits', {}))
     conquest_progress(state, run)
     run['receipts'][saved['digest']] = dict(uuid=battle['uuid'], source=battle['from'],
@@ -10222,6 +11483,7 @@ def conquest_upload(state, run, data):
     except ValueError:  # Same aggregate-score fallback as Mini Seasons.
         innings, scores, errors = (3 if record['outcome'] == 'FINISHED' else 0), {}, {}
     credits = mission_game_credits(state, record, record['totals']['away']['runs'] > record['totals']['home']['runs'])
+    units = affinity_game_units(state, record)  # Before affinity consumes the setup roster.
     record.pop('log')
     record.pop('stats')
     battle['to'] = target
@@ -10231,6 +11493,8 @@ def conquest_upload(state, run, data):
         battle['upload']['affinity_clubs'] = affinity_upload_clubs(state, record)
         if credits:
             battle['upload']['mission_credits'] = credits
+        if units:
+            battle['upload']['affinity_units'] = units
     conquest_settle(state, run)
     save_state(state)
     return conquest_ack(run)

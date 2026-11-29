@@ -64,7 +64,8 @@ server.
 | `card_import.py` | Card matching and picture helpers shared with the Show 23 server; the Show 24 tile has no card import |
 | `replies/` | Fixed answers for a handful of requests, as XML written for this project |
 | `tables/ol-messages-CUSA43942-<build>.csv` | Names and type ids of the game's message kinds, for builds 1.00 and 1.21 |
-| `content/CUSA43942/r16/` | The authored Diamond Dynasty content (programs, missions, Conquest, Moments, Showdown, season path, choice packs) |
+| `content/CUSA43942/r21/` | The authored Diamond Dynasty content (programs, Team Affinity, missions, Conquest, Moments, Mini Seasons, Showdown, season path, choice packs) |
+| `content/CUSA43942/r19/` | An older revision the server still reads for Batter Up 2 runs started before r20 |
 | `content/CUSA43942/r7/` | An older revision the server still reads for Conquest runs started before r16 |
 
 ## Rules the handlers follow

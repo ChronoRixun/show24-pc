@@ -1,0 +1,478 @@
+[
+  {
+    "id": 7003,
+    "name": "Opening Series Showdown",
+    "cover": "BKG_SHOWDOWN",
+    "description": "Draft a team, then win seven Elimination Moments to bank runs for the Final Showdown against Camilo Doval and San Francisco. A loss ends the run. A final win earns 10 points toward your next Opening Series objective.",
+    "entry_fee": 500,
+    "rounds": [
+      [
+        "lineup",
+        [
+          "C"
+        ]
+      ],
+      [
+        "lineup",
+        [
+          "1B"
+        ]
+      ],
+      [
+        "lineup",
+        [
+          "2B"
+        ]
+      ],
+      [
+        "lineup",
+        [
+          "3B"
+        ]
+      ],
+      [
+        "lineup",
+        [
+          "SS"
+        ]
+      ],
+      [
+        "lineup",
+        [
+          "LF"
+        ]
+      ],
+      [
+        "lineup",
+        [
+          "CF"
+        ]
+      ],
+      [
+        "lineup",
+        [
+          "RF"
+        ]
+      ],
+      [
+        "lineup",
+        [
+          "DH"
+        ]
+      ],
+      [
+        "perk",
+        []
+      ],
+      [
+        "perk",
+        []
+      ]
+    ],
+    "boss_roster_id": 19376,
+    "program_credit": {
+      "program_id": 732001,
+      "mission_ids": [
+        730101,
+        730102,
+        730103
+      ]
+    },
+    "moments": [
+      {
+        "identifier": 7221,
+        "kind": 3,
+        "name": "Opening Day Tie",
+        "art": "MOM_STARTERPROGRAM_BKG",
+        "opponent": 0,
+        "cpu_score": 0,
+        "outs": 10,
+        "banked_runs": 1,
+        "difficulty": "Veteran",
+        "ends_run_on_loss": true,
+        "stubs": 100,
+        "xp": 0,
+        "perk_rarity": "Gold",
+        "hitter_pick": "gold_live",
+        "hitter_club": null,
+        "base_runners": null
+      },
+      {
+        "identifier": 7222,
+        "kind": 3,
+        "name": "Ninety Feet Away",
+        "art": "MOM_STARTERPROGRAM_BKG",
+        "opponent": 17,
+        "cpu_score": 0,
+        "outs": 8,
+        "banked_runs": 3,
+        "difficulty": "Veteran",
+        "ends_run_on_loss": true,
+        "stubs": 100,
+        "xp": 0,
+        "perk_rarity": "Gold",
+        "hitter_pick": "gold_live",
+        "hitter_club": null,
+        "base_runners": [
+          -1,
+          -1,
+          8
+        ]
+      },
+      {
+        "identifier": 7223,
+        "kind": 3,
+        "name": "Bases Loaded Comeback",
+        "art": "MOM_STARTERPROGRAM_BKG",
+        "opponent": 13,
+        "cpu_score": 2,
+        "outs": 9,
+        "banked_runs": 5,
+        "difficulty": "Veteran",
+        "ends_run_on_loss": true,
+        "stubs": 100,
+        "xp": 0,
+        "perk_rarity": "Gold",
+        "hitter_pick": "diamond_live",
+        "hitter_club": null,
+        "base_runners": [
+          6,
+          7,
+          8
+        ]
+      },
+      {
+        "identifier": 7224,
+        "kind": 3,
+        "name": "Two Run Climb",
+        "art": "MOM_STARTERPROGRAM_BKG",
+        "opponent": 25,
+        "cpu_score": 2,
+        "outs": 20,
+        "banked_runs": 7,
+        "difficulty": "Veteran",
+        "ends_run_on_loss": true,
+        "stubs": 100,
+        "xp": 0,
+        "perk_rarity": "Gold",
+        "hitter_pick": "diamond_live",
+        "hitter_club": null,
+        "base_runners": null
+      },
+      {
+        "identifier": 7225,
+        "kind": 3,
+        "name": "One Run Down",
+        "art": "MOM_STARTERPROGRAM_BKG",
+        "opponent": 18,
+        "cpu_score": 1,
+        "outs": 13,
+        "banked_runs": 9,
+        "difficulty": "Veteran",
+        "ends_run_on_loss": true,
+        "stubs": 100,
+        "xp": 0,
+        "perk_rarity": "Diamond",
+        "hitter_pick": "diamond_team_90",
+        "hitter_club": 15,
+        "base_runners": null
+      },
+      {
+        "identifier": 7226,
+        "kind": 3,
+        "name": "Tying Run in Scoring Position",
+        "art": "MOM_STARTERPROGRAM_BKG",
+        "opponent": 28,
+        "cpu_score": 1,
+        "outs": 12,
+        "banked_runs": 11,
+        "difficulty": "Veteran",
+        "ends_run_on_loss": true,
+        "stubs": 100,
+        "xp": 0,
+        "perk_rarity": "Diamond",
+        "hitter_pick": "diamond_team_90",
+        "hitter_club": 10,
+        "base_runners": [
+          -1,
+          8,
+          -1
+        ]
+      },
+      {
+        "identifier": 7227,
+        "kind": 3,
+        "name": "Three Run Rally",
+        "art": "MOM_STARTERPROGRAM_BKG",
+        "opponent": 27,
+        "cpu_score": 3,
+        "outs": 15,
+        "banked_runs": 13,
+        "difficulty": "Veteran",
+        "ends_run_on_loss": true,
+        "stubs": 100,
+        "xp": 0,
+        "perk_rarity": "Diamond",
+        "hitter_pick": "diamond_team_90",
+        "hitter_club": 14,
+        "base_runners": null
+      },
+      {
+        "identifier": 7228,
+        "kind": 4,
+        "name": "Doval Final",
+        "art": "BKG_SHOWDOWN_BOSS",
+        "opponent": 29,
+        "cpu_score": 50,
+        "outs": 25,
+        "banked_runs": 0,
+        "difficulty": "Veteran",
+        "ends_run_on_loss": true,
+        "stubs": 500,
+        "xp": 0,
+        "perk_rarity": null,
+        "hitter_pick": null,
+        "hitter_club": null,
+        "base_runners": null
+      }
+    ]
+  },
+  {
+    "id": 7004,
+    "name": "Pennant Chase Showdown",
+    "cover": "BKG_SHOWDOWN_BOSS",
+    "description": "Draft a team, then win seven Elimination Moments to bank runs for the Final Showdown against Gerrit Cole and New York. A loss ends the run. Win the final to earn 10 points toward your next Pennant Chase program objective.",
+    "entry_fee": 500,
+    "rounds": [
+      [
+        "lineup",
+        [
+          "SS"
+        ]
+      ],
+      [
+        "lineup",
+        [
+          "C"
+        ]
+      ],
+      [
+        "lineup",
+        [
+          "CF"
+        ]
+      ],
+      [
+        "lineup",
+        [
+          "1B"
+        ]
+      ],
+      [
+        "lineup",
+        [
+          "2B"
+        ]
+      ],
+      [
+        "lineup",
+        [
+          "3B"
+        ]
+      ],
+      [
+        "lineup",
+        [
+          "LF"
+        ]
+      ],
+      [
+        "lineup",
+        [
+          "RF"
+        ]
+      ],
+      [
+        "lineup",
+        [
+          "DH"
+        ]
+      ],
+      [
+        "perk",
+        []
+      ],
+      [
+        "perk",
+        []
+      ]
+    ],
+    "boss_roster_id": 14903,
+    "program_credit": {
+      "program_id": 732003,
+      "mission_ids": [
+        730301,
+        730302,
+        730303
+      ]
+    },
+    "moments": [
+      {
+        "identifier": 7231,
+        "kind": 3,
+        "name": "Pennant Race Tie",
+        "art": "PRO_RANKED_BKG",
+        "opponent": 21,
+        "cpu_score": 0,
+        "outs": 10,
+        "banked_runs": 1,
+        "difficulty": "Veteran",
+        "ends_run_on_loss": true,
+        "stubs": 100,
+        "xp": 0,
+        "perk_rarity": "Gold",
+        "hitter_pick": "gold_live",
+        "hitter_club": null,
+        "base_runners": null
+      },
+      {
+        "identifier": 7232,
+        "kind": 3,
+        "name": "Runner on Third",
+        "art": "PRO_RANKED_BKG",
+        "opponent": 1,
+        "cpu_score": 0,
+        "outs": 8,
+        "banked_runs": 3,
+        "difficulty": "Veteran",
+        "ends_run_on_loss": true,
+        "stubs": 100,
+        "xp": 0,
+        "perk_rarity": "Gold",
+        "hitter_pick": "gold_live",
+        "hitter_club": null,
+        "base_runners": [
+          -1,
+          -1,
+          8
+        ]
+      },
+      {
+        "identifier": 7233,
+        "kind": 3,
+        "name": "Loaded Bases",
+        "art": "PRO_RANKED_BKG",
+        "opponent": 6,
+        "cpu_score": 2,
+        "outs": 9,
+        "banked_runs": 5,
+        "difficulty": "Veteran",
+        "ends_run_on_loss": true,
+        "stubs": 100,
+        "xp": 0,
+        "perk_rarity": "Gold",
+        "hitter_pick": "diamond_live",
+        "hitter_club": null,
+        "base_runners": [
+          6,
+          7,
+          8
+        ]
+      },
+      {
+        "identifier": 7234,
+        "kind": 3,
+        "name": "Long Climb",
+        "art": "PRO_RANKED_BKG",
+        "opponent": 22,
+        "cpu_score": 2,
+        "outs": 20,
+        "banked_runs": 7,
+        "difficulty": "Veteran",
+        "ends_run_on_loss": true,
+        "stubs": 100,
+        "xp": 0,
+        "perk_rarity": "Gold",
+        "hitter_pick": "diamond_live",
+        "hitter_club": null,
+        "base_runners": null
+      },
+      {
+        "identifier": 7235,
+        "kind": 3,
+        "name": "One Run Game",
+        "art": "PRO_RANKED_BKG",
+        "opponent": 24,
+        "cpu_score": 1,
+        "outs": 13,
+        "banked_runs": 9,
+        "difficulty": "Veteran",
+        "ends_run_on_loss": true,
+        "stubs": 100,
+        "xp": 0,
+        "perk_rarity": "Diamond",
+        "hitter_pick": "diamond_team_90",
+        "hitter_club": 27,
+        "base_runners": null
+      },
+      {
+        "identifier": 7236,
+        "kind": 3,
+        "name": "Tying Run on Second",
+        "art": "PRO_RANKED_BKG",
+        "opponent": 4,
+        "cpu_score": 1,
+        "outs": 12,
+        "banked_runs": 11,
+        "difficulty": "Veteran",
+        "ends_run_on_loss": true,
+        "stubs": 100,
+        "xp": 0,
+        "perk_rarity": "Diamond",
+        "hitter_pick": "diamond_team_90",
+        "hitter_club": 15,
+        "base_runners": [
+          -1,
+          8,
+          -1
+        ]
+      },
+      {
+        "identifier": 7237,
+        "kind": 3,
+        "name": "Three Run Hole",
+        "art": "PRO_RANKED_BKG",
+        "opponent": 3,
+        "cpu_score": 3,
+        "outs": 15,
+        "banked_runs": 13,
+        "difficulty": "Veteran",
+        "ends_run_on_loss": true,
+        "stubs": 100,
+        "xp": 0,
+        "perk_rarity": "Diamond",
+        "hitter_pick": "diamond_team_90",
+        "hitter_club": 10,
+        "base_runners": null
+      },
+      {
+        "identifier": 7238,
+        "kind": 4,
+        "name": "Gerrit Cole Final",
+        "art": "BKG_SHOWDOWN_BOSS",
+        "opponent": 2,
+        "cpu_score": 50,
+        "outs": 25,
+        "banked_runs": 0,
+        "difficulty": "Veteran",
+        "ends_run_on_loss": true,
+        "stubs": 500,
+        "xp": 0,
+        "perk_rarity": null,
+        "hitter_pick": null,
+        "hitter_club": null,
+        "base_runners": null
+      }
+    ]
+  }
+]
