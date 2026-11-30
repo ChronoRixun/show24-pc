@@ -54,6 +54,10 @@ Seen working in the game:
 - Conquest and Mini Seasons games that count: XP on the season path, Stubs and missions.
 - The season path, Programs, the Team Affinity track, the Showdown draft, starting a Moment, Collect and the
   Exchanges list.
+- With content r21 (checked on game version 1.21): the 35-stop season path; Team Affinity division pages with
+  their tasks and Moments, where a won Moment credits its row; Other Programs and their Moments; the Moments
+  screen outside Diamond Dynasty; Classic Mini Season with its 24 goals and their rewards; Batter Up 2's
+  start and goals; captioned Showdown covers.
 
 The missions, programs, Team Affinity, Moments, Conquest maps, Mini Seasons, Showdowns and season path are
 data files written for this project, in [`server/content/CUSA43942/r21/`](server/content/CUSA43942/r21/manifest.json):
@@ -64,10 +68,10 @@ Their layout follows the retail game; the cards, packs and rewards come from you
 ## Known limits
 
 - Tested on one PC so far.
-- Only game version 1.00 runs.
-- Not seen in the game yet: the content of revisions r17 to r21 (season path, Team Affinity chapters, Mini
-  Seasons, the 11-round Showdown draft, pack odds, the Moments screen), a full Showdown run and an exchange
-  trade.
+- The launcher runs game version 1.00. The engine and server also run version 1.21 (the version the content
+  was checked on), started by hand.
+- Not seen in the game yet: a full Showdown run on the seven-tile board (the picks after a won tile, the
+  final), an exchange trade that reaches its total, and the themed Mini Seasons.
 - Not available: Storylines and online play against other people. The Community
   Market is empty offline.
 - Showdown perk picks: the game has art for only seven perks, all Bronze, so Gold and Diamond picks show

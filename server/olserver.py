@@ -902,9 +902,24 @@ def program_view(params):
     return mini_xml(response)
 
 
+# Game 1.21 asks for some program list groups under other ids than 1.00 (seen live 2026-11-29:
+# Programs > Team Affinity sent 10015, Moments > Other Programs sent 10017). Map them to the 1.00 ids
+# the content uses.
+PROGRAM_GROUP_ALIASES = {'0121': {'10015': '10002', '10017': '10005'}}
+
+
+def client_program_group(group):
+    """The id this build's client uses for a 1.00 program group id."""
+    for client, ours in PROGRAM_GROUP_ALIASES.get(GAME_BUILD, {}).items():
+        if ours == str(group):
+            return int(client)
+    return group
+
+
 def program_list(params):
     query = params_of(params)
     group = str(query.get('program_group_id', 10000)) if isinstance(query, dict) else ''
+    group = PROGRAM_GROUP_ALIASES.get(GAME_BUILD, {}).get(group, group)
     if group == '10002':
         return affinity_list(range(len(AFFINITY_DIVISIONS)))
     club = affinity_index(group, AFFINITY_CLUB_GROUP_BASE, len(MLB_TEAMS))
@@ -1321,6 +1336,10 @@ def validate_choice_packs(products, invalid, *, program_rewards=False):
 
 
 AFFINITY_TASK_GROUPS = ('moments', 'pxp', 'single_player', 'exchanges', 'conquest')
+# The Team Affinity Moments group. A page with it went white on 2026-11-29: a unicode escape in a
+# situation's JSON stalled the client's scanner; situations are now written unescaped.
+# SHOW24_PROGRAM_MOMENTS=0 leaves the group out.
+PROGRAM_MOMENT_ROWS = os.environ.get('SHOW24_PROGRAM_MOMENTS', '1') != '0'
 AFFINITY_TASK_EVALUATORS = {'moments': ('moment',), 'pxp': ('pxp',), 'single_player': ('stat',),
                             'exchanges': ('exchange',), 'conquest': ('conquest',)}
 # Card stat lines summed by a Team Affinity stat row. Innings pitched are counted in outs.
@@ -1979,7 +1998,7 @@ def authored_program_fields(program, saved, missions):
     fields = program_fields({})
     fields.update(id=program['id'], name=program['name'], name_short=program['name'],
                   subtitle=program['subtitle'], description=program['subtitle'],
-                  program_group_id=program['list_groups'][0],
+                  program_group_id=client_program_group(program['list_groups'][0]),
                   texture_name=authored_texture(program['texture_name']),
                   texture_name_bkg=authored_texture(program['texture_name_bkg']),
                   tickets_earned=points, total_program_tickets=total, max_program_tickets=total,
@@ -2337,7 +2356,7 @@ def affinity_chapter_fields(state, division, chapter):
     fields.update(id=AFFINITY_PROGRAM_BASE + division, name=f'{division_name} S{season}: Chapter {number}',
                   name_short=division_name.upper(), subtitle=f'S{season}: CHAPTER {number}',
                   description=f'Earn Team Affinity points with {division_name} players and tasks.',
-                  program_group_id=10002, texture_name=texture,
+                  program_group_id=client_program_group(10002), texture_name=texture,
                   tickets_earned=points, total_program_tickets=cap,
                   max_tickets=cap, max_program_tickets=cap,
                   current_level=max(1, reached), next_level=next_level,
@@ -2364,7 +2383,7 @@ def affinity_fields(state, division):
     fields.update(id=AFFINITY_PROGRAM_BASE + division, name=f'{division_name} - Season {season}',
                   name_short=division_name.upper(), subtitle=f'SEASON {season}',
                   description=f'Play with {division_name} players to earn Team Affinity points.',
-                  program_group_id=10002, texture_name=texture,
+                  program_group_id=client_program_group(10002), texture_name=texture,
                   tickets_earned=points, total_program_tickets=AFFINITY_DIVISION_CAP,
                   max_tickets=AFFINITY_DIVISION_CAP, max_program_tickets=AFFINITY_DIVISION_CAP,
                   current_level=max(1, reached), next_level=next_level,
@@ -2390,11 +2409,17 @@ AFFINITY_GROUP_TEXT = {
     'single_player': ('Single Player Missions', 'Complete stat missions with {name} players and bosses. A '
                       'difficulty row counts Conquest games played on that difficulty or higher.',
                       'Play vs. CPU, Mini Seasons, and Conquest', 2),
-    'exchanges': ('Player Exchanges', 'Exchange {name} players in Exchanges, Players to earn TA in the {program} '
-                  'program. Each exchange counts once.', 'Exchanges', 2),
+    'exchanges': ('Player Exchanges', 'Choose an exchange and View Exchange to trade {name} players for TA in the '
+                  '{program} program. Each exchange counts once.', 'Exchanges', 2),
     'conquest': ('{conquest}', 'Complete every goal on the Conquest map to earn TA in the {program} program.',
                  'Conquest', 2),
 }
+# A program goal with mission_criteria_id 2 opens the exchange screen for its own ID: the Program
+# script compares GOAL[...].mission_criteria_id with 2, then passes the goal ID to
+# ArenaQuest_SetMissionID, which mission.view_exchange and mission.advance send back. The strings sit
+# together in FRONTEND.PS4 at 0x2dfe18-0x2dfec8 (base) and 0x2dee48-0x2deef8 (1.21), in the same
+# order as in the Show 23 script whose program exchanges open from Team Affinity.
+AFFINITY_EXCHANGE_CRITERIA = 2
 AFFINITY_STAT_LABELS = {'hits': 'Hits', 'home_runs': 'HR', 'rbi': 'RBI', 'extra_base_hits': 'XBH',
                         'on_base': 'Times on Base', 'total_bases': 'TB', 'pitching_strikeouts': 'K',
                         'innings_pitched': 'IP'}
@@ -2413,7 +2438,7 @@ def affinity_chapter_goals(program, state, division, chapter):
     program_name = f'{entry["name"]} S{chapter["season"]}: Chapter {chapter["chapter"]}'
     for number, key in enumerate(AFFINITY_TASK_GROUPS, 1):
         rows = [row for row in entry['tasks'] if row['group'] == key]
-        if not rows:
+        if not rows or (key == 'moments' and not PROGRAM_MOMENT_ROWS):
             continue
         title, text, mode, goal_type = AFFINITY_GROUP_TEXT[key]
         names = dict(name=entry['name'], program=program_name, conquest=rows[0]['name'])
@@ -2426,10 +2451,14 @@ def affinity_chapter_goals(program, state, division, chapter):
             scale = per // row['target']
             complete = int(not row['repeatable'] and affinity_row_cycles(units, row) == 1)
             current = count % per if row['repeatable'] else min(count, per)
-            goal = mini_node(group, 'goal', id=row['id'], type=goal_type, type_tab=0, mode_name=mode,
+            # The game takes a Moment row's id as the Moment to load (singles_mission.view_missions_by_ids);
+            # a task id there left it without a definition and it crashed (0xa7d248, live 2026-11-29).
+            row_id = row['moment_id'] if row['evaluator'] == 'moment' else row['id']
+            goal = mini_node(group, 'goal', id=row_id, type=goal_type, type_tab=0, mode_name=mode,
                              name=row['name'], description=row['description'], is_complete=complete,
                              tickets=row['ta'], progress_current=current // scale, progress_max=row['target'],
-                             mission_criteria_id=0, preview_count=0, stat=affinity_row_stat(row))
+                             mission_criteria_id=AFFINITY_EXCHANGE_CRITERIA if row['evaluator'] == 'exchange' else 0,
+                             preview_count=0, stat=affinity_row_stat(row))
             ET.SubElement(goal, 'items')
             if not complete:
                 group.set('is_complete', '0')
@@ -4286,7 +4315,9 @@ def loading_captains(report):
 from contextvars import ContextVar
 
 SHOWDOWN_RAID_ID = 7001
-SHOWDOWN_BLUE_TEST = True
+# The Blue Test is a diagnostic chase with no prizes. It stays off the select screen unless
+# SHOW24_SHOWDOWN_BLUE_TEST=1 is set for a test session.
+SHOWDOWN_BLUE_TEST = os.environ.get('SHOW24_SHOWDOWN_BLUE_TEST') == '1'
 SHOWDOWN_BLUE_RAID_ID = 7002
 SHOWDOWN_WBC_RAID_ID = 7003
 SHOWDOWN_NAME = 'STARTER'
@@ -4294,6 +4325,7 @@ SHOWDOWN_DESCRIPTION = ('Draft a squad, win short rallies, and earn upgrades for
                         'This introduction takes its inspiration from the 2022 Cy Young winners, '
                         'Justin Verlander and Sandy Alcantara.')
 SHOWDOWN_FEE = 0
+SHOWDOWN_CAPTION_ART_BASE = 521150  # Texture IDs of the captioned covers (showdown_caption_art).
 SHOWDOWN_UPGRADES = True
 SHOWDOWN_CHOICES = 4
 SHOWDOWN_ROUNDS = (
@@ -4603,12 +4635,59 @@ def showdown_catalogue(run=None, diagnostic=None, *, authored=None):
         active_run = active_runs.get(raid_id)
         resumable = showdown_ready(active_run)
         moments = tuple(ShowdownMoment(**node) for node in definition['moments'])
-        cover = authored_texture(definition['cover']) or 'BKG_SHOWDOWN_BOSS'
+        cover = showdown_cover(raid_id, definition)
         showdown_catalogue_raid(in_progress if resumable else available, active_run, raid_id,
                                definition['name'], definition['description'], moments,
                                include_progress=resumable, cover=cover,
                                entry_price=definition.get('entry_fee', SHOWDOWN_FEE))
     return mini_xml(response)
+
+
+@lru_cache(maxsize=None)
+def showdown_covers_module():
+    return load_adjacent('showdown_covers')
+
+
+def showdown_caption_requests(definitions):
+    """(raid id, stock cover, boss) for each authored Showdown whose stock cover is in the game folder."""
+    showdown_covers = showdown_covers_module()
+    requests = []
+    for raid_id, definition in sorted(definitions.items()):
+        boss = showdown_covers.boss_name(definition)
+        if boss and authored_texture(definition['cover']):
+            requests.append((raid_id, definition['cover'], boss))
+    return tuple(requests)
+
+
+@lru_cache(maxsize=8)
+def showdown_caption_art(folders, requests):
+    """Captioned covers, built in memory and published as downloaded textures (see showdown_covers).
+
+    A cover that cannot be built is left out, and its tile keeps the plain stock picture."""
+    showdown_covers = showdown_covers_module()
+    registry = {'entries': [], 'files': {}, 'names': {}}
+    for index, (raid_id, cover, boss) in enumerate(requests):
+        source = next((Path(folder, 'CROSS', 'LIVE', cover + '.WEBP') for folder in folders
+                       if Path(folder, 'CROSS', 'LIVE', cover + '.WEBP').is_file()), None)
+        data = showdown_covers.render(source, boss) if source else None
+        name = showdown_covers.texture_name(raid_id)
+        if data and register_picture(registry, name, SHOWDOWN_CAPTION_ART_BASE + index, f'showdown-caption-{index}', data):
+            registry['names'][(raid_id, cover, boss)] = name
+    return registry
+
+
+def active_showdown_caption_art():
+    folders = tuple(str(folder) for folder in (LAYOUT.update, LAYOUT.base) if folder)
+    return showdown_caption_art(folders, showdown_caption_requests(active_title_content().showdowns))
+
+
+def showdown_cover(raid_id, definition):
+    """The captioned cover announced at sign-in, else the stock picture the definition names."""
+    stock = authored_texture(definition['cover']) or 'BKG_SHOWDOWN_BOSS'
+    request = showdown_caption_requests({raid_id: definition})
+    if not request:
+        return stock
+    return active_showdown_caption_art()['names'].get(request[0], stock)
 
 
 def showdown_catalogue_raid(parent, run, raid_id, label, description, moments, *, include_progress, cover=None,
@@ -5229,7 +5308,7 @@ def program_moment_definition(parent, moment, situation, *, order=0, recorded=Fa
               Name=moment['name'], Description=moment['description'], Large_Texture=authored_texture(moment['texture_name']),
               Order=order, StartDate=0, EndDate=0, Timed='false', TimeText='', Repeatable='true', NumGames=1,
               RewardsXp=0, RewardsStubs=0 if paid else moment['stubs'], RewardsItem=0,
-              UnlockCriteriaType=0, UnlockCriteriaDesc='', UnlockCriteriaDetail='{}',
+              UnlockCriteriaInitialState=2, UnlockCriteriaType=0, UnlockCriteriaDesc='', UnlockCriteriaDetail='{}',
               WinningCriteriaType=0, WinningCriteriaDetail=moment_criteria(field, target, mode=mode, recorded=recorded),
               LosingCriteriaType=0, LosingCriteriaDetail=losing,
               PerGameOptions=options, UserJerseyTeamId=user_club, OppJerseyTeamId=opponent,
@@ -5243,7 +5322,7 @@ def program_moment_situation(parent, moment, situation):
                 scoreCPU=situation['cpu_runs'], scoreUser=situation['user_runs'], userIsHome=True,
                 balls=situation['balls'], strikes=situation['strikes'], outs=situation['outs'],
                 runnerOnFirst=first != -1, runnerOnSecond=second != -1, runnerOnThird=third != -1)
-    mini_node(parent, 'Situation', id=situation['id'], data=json.dumps(data))
+    mini_node(parent, 'Situation', id=situation['id'], data=json.dumps(data, ensure_ascii=False))
 
 
 def program_moment_launch(moment):
@@ -5313,7 +5392,9 @@ def parse_moment_score(query, *, win_target=1):
     data = query.get('data')
     if isinstance(data, str) and len(data) <= 8192:
         data = json.loads(data)
-    if not content_record(data, {'winning_totals', 'losing_totals'}):
+    # Show 24 also sends bonus_totals (seen live 2026-11-29: a won Team Affinity Moment was refused without it).
+    if not (content_record(data, {'winning_totals', 'losing_totals'})
+            or content_record(data, {'winning_totals', 'losing_totals', 'bonus_totals'})):
         raise ValueError('invalid criteria totals')
     for rows in data.values():
         if not isinstance(rows, list) or len(rows) > 16:
@@ -5448,7 +5529,7 @@ def moment_browser_reply(method, query, content):
             # Schema 19 orders the screen as recorded (the eboot reads 'order' and 'Order').
             order = {'order': list(groups).index(group['id'])} if recorded else {}
             mini_node(container, 'Group', id=group['id'], name=group['name'], Description=group['description'],
-                      textureLarge=texture, textureSmall=texture, unlockCriteriaDesc='', unlockCriteriaDetail='{}',
+                      textureLarge=texture, textureSmall=texture, unlockCriteriaInitialState=2, unlockCriteriaType=0, unlockCriteriaDesc='', unlockCriteriaDetail='{}',
                       TimeText='', EndDate=0, **order)
     elif method == 'view_sets':
         for group in moment_browser_index(groups, query, 'group_ids'):
@@ -5458,6 +5539,7 @@ def moment_browser_reply(method, query, content):
                 order = {'Order': index} if recorded else {}
                 mini_node(container, 'Set', Id=row['id'], GroupId=group['id'], Name=row['name'],
                           Description=row['description'], TextureLarge=texture, TextureSmall=texture,
+                          UnlockCriteriaInitialState=2, UnlockCriteriaType=0, NumGames=len(row['moment_ids']),
                           UnlockCriteriaDesc='', UnlockCriteriaDetail='{}', TimeText='', EndDate=0, **order)
     else:
         sets = {sid: row for group in groups.values() for sid, row in group['sets'].items()}
@@ -5482,12 +5564,12 @@ def moment_browser_reply(method, query, content):
                 for group in moment_browser_index(groups, query, 'group_ids'):
                     done = all(moment_browser_complete(state, mid)
                                for row in group['sets'].values() for mid in row['moment_ids'])
-                    mini_node(container, 'Group', group_id=group['id'], state=4 if done else 0)
+                    mini_node(container, 'Group', group_id=group['id'], state=4 if done else 2)
             else:
                 container = ET.SubElement(response, 'SinglesSetProgress')
                 for row in moment_browser_index(sets, query, 'set_ids'):
                     done = all(moment_browser_complete(state, mid) for mid in row['moment_ids'])
-                    mini_node(container, 'Set', set_id=row['id'], state=4 if done else 0)
+                    mini_node(container, 'Set', set_id=row['id'], state=4 if done else 2)
     return envelope(mini_xml(response)), 'moment browser'
 
 
@@ -5573,7 +5655,7 @@ def program_moment_reply(name, params):
         # OptionsList (0xc83f2a). Every replay needs index zero and fresh criteria.
         for row in selected:
             won = row['id'] in browser_ids and moment_browser_complete(state, row['id'])
-            mini_node(parent, 'Mission', mission_id=row['id'], state=4 if won else 0, games_completed=0,
+            mini_node(parent, 'Mission', mission_id=row['id'], state=4 if won else (2 if row['id'] in browser_ids else 0), games_completed=0,
                       data=MOMENT_EMPTY_TOTALS)
     else:
         for row in selected:
@@ -7733,15 +7815,16 @@ def card_art():
     content = active_title_content()
     covers = tuple(row['cover'] for row in content.showdowns.values())
     showdown = authored_preview_art(UPDATE_DIR, covers, 'showdown', 521100)
+    captions = active_showdown_caption_art()
     program_textures = tuple(dict.fromkeys(
         row[field] for row in content.programs.values() for field in ('texture_name', 'texture_name_bkg')
         if row[field] and not Path(LAYOUT.base, 'CROSS', 'LIVE', row[field] + '.WEBP').is_file()))
     program = authored_preview_art(UPDATE_DIR, program_textures, 'program', 521200)
     gear = equipment_faces()
     return {'entries': (players['entries'] + packs['entries'] + affinity['entries'] + conquest['entries']
-                        + showdown['entries'] + gear['entries'] + program['entries']),
+                        + showdown['entries'] + captions['entries'] + gear['entries'] + program['entries']),
             'files': ChainMap(players['files'], packs['files'], affinity['files'], conquest['files'],
-                              showdown['files'], gear['files'], program['files']),
+                              showdown['files'], captions['files'], gear['files'], program['files']),
             'override': players['override']}
 
 
@@ -8684,6 +8767,9 @@ def mini_goals(run, wins, state=None, season=None):
     rows = []
     for goal, value in mini_goal_values(run, season):
         target, reward = goal['target'], goal['reward']
+        stubs = reward.get('stubs', 0)
+        if 'card' in reward and mini_goal_item_fields(reward) is MINI_GOAL_NO_ITEM:
+            stubs += reward['fallback']  # A missing player card pays Stubs; show them on the row.
         if goal['repeat'] == 'each':  # Pays again at every multiple; progress counts toward the next one.
             current, complete = value % target, False
         else:
@@ -8691,7 +8777,7 @@ def mini_goals(run, wins, state=None, season=None):
             current = target if complete else value
         rows.append(dict(id=goal['id'], name=goal['name'], description=goal['description'],
                          current_progress=current, max_progress=target, is_complete=int(complete),
-                         xp_amount=reward.get('xp', 0), stubs_amount=reward.get('stubs', 0)))
+                         xp_amount=reward.get('xp', 0), stubs_amount=stubs))
     return rows
 
 
@@ -8703,6 +8789,28 @@ def mini_goal_item(reward):
         card = next((card for card in all_cards() if card['uuid'] == reward['uuid']), None)
         return card['name'] if card else f'{reward["fallback"]:,} Stubs'
     return f'{reward["stand_in"]} (Stubs)'
+
+
+MINI_GOAL_NO_ITEM = dict(id=0, type_id=0, name='', short_description='', texture_name='')
+
+
+def mini_goal_item_fields(reward):
+    """The goal row's item child. dd_MiniSeasons_Goal switches on item type_id: 0 shows the card the
+    screen builds from item id (REWARD_CARD), the other cases show the picture named by texture_name
+    (the picker binds it directly, the hub copies it to REWARD_TEX). The picker labels the item with
+    name and the hub with short_description. Stand-ins have no item and keep the code-goal shape, so
+    the row shows only its XP and Stubs, as the code goals did."""
+    if 'pack' in reward:
+        fields = program_pack_fields(reward['pack'])
+        label = mini_goal_item(reward)
+        return dict(id=fields['id'], type_id=fields['type_id'], name=label, short_description=label,
+                    texture_name=fields['texture_name'])
+    if 'card' in reward:
+        card = next((card for card in all_cards() if card['uuid'] == reward['uuid']), None)
+        if card is not None:
+            return dict(id=card['item_id'], type_id=0, name=card['name'], short_description=card['name'],
+                        texture_name='')
+    return MINI_GOAL_NO_ITEM
 
 
 def mini_grant(state, reward, times):
@@ -8758,9 +8866,11 @@ def mini_missions(parent, run, wins, state=None, season=None):
                          earned_xp=sum(goal['xp_amount'] for goal in goals if goal['is_complete']),  # 0x3114c8
                          ms__aadabexac__p=len(goals))  # script hash 0x8d281c2f
     for goal in goals:
-        mission = mini_node(missions, 'mission', ms__aaaaasafi_78=0, **goal)
-        item = mini_goal_item(season['goals'][goal['id'] - 1]['reward']) if season else ''
-        mini_node(mission, 'item', id=0, type_id=0, name=item, short_description='', texture_name='')
+        item = mini_goal_item_fields(season['goals'][goal['id'] - 1]['reward']) if season else MINI_GOAL_NO_ITEM
+        # ms__aaaaasafi_78 is has_reward (script hash 0x843e6860): 0 hid every goal's reward on the card.
+        has_reward = int(bool(goal.get('xp_amount') or goal.get('stubs_amount') or int(item.get('id', 0) or 0)))
+        mission = mini_node(missions, 'mission', ms__aaaaasafi_78=has_reward, **goal)
+        mini_node(mission, 'item', **item)
 
 
 def mini_challenge_row(response, state, run, goal_id, tile):
@@ -10452,7 +10562,8 @@ def exchange_rules():
 
 
 def affinity_exchange_rules(chapter):
-    """The chapter's Player Exchanges I-V rows, listed in Exchanges, Players after the retail rows."""
+    """The chapter's Player Exchanges I-V rows. They open from their Team Affinity program rows, not from
+    Collect > Exchanges > Players, and keep their mission IDs, so saved progress and receipts carry over."""
     rules = {}
     for row in chapter['rows'].values():
         if row['evaluator'] != 'exchange':
@@ -10503,19 +10614,9 @@ def exchange_missions(group_id):
         # The extras layout takes a zero-row vector and has no item preview.
         ET.SubElement(mini_node(notice, 'reward', display_index=3), 'extras')
         return mini_xml(response)
-    state = None
     for mission_id, rule in exchange_rules().items():
-        if not exchange_reward_available(rule):
-            continue
-        if rule.ta:
-            state = load_state() if state is None else state
-            done = exchange_once_done(state, rule, mission_id)
-            mission = mini_node(missions, 'mission', id=mission_id, name=f'{rule.title}^n^{rule.ta:,} TA',
-                                description=rule.description, criteria_id=2, is_complete=str(done).lower(),
-                                time_remaining=0, repeatable_tab=0,
-                                **{EXCHANGE_LIMIT_TAB: 0, EXCHANGE_REPEAT_COUNT: 0})
-            # TA has no item preview: the zero-row extras layout, as on the notice row.
-            ET.SubElement(mini_node(mission, 'reward', display_index=3), 'extras')
+        # Team Affinity exchanges open from their program rows (affinity_chapter_goals).
+        if rule.ta or not exchange_reward_available(rule):
             continue
         name = f'Exchange^n^{rule.rarity} Players for a {rule.reward_rarity} Player'
         mission = mini_node(missions, 'mission', id=mission_id, name=name, description=rule.description,
@@ -10585,6 +10686,8 @@ def exchange_feed(state, mission_id, page):
     visible = eligible[start:start + EXCHANGE_PAGE_SIZE]
     description = rule.description if rule else 'Exchange unavailable'
     target = rule.target if rule else 1
+    # A finished one-time Team Affinity exchange shows as full when reopened from its program row.
+    progress = target if rule and rule.ta and exchange_once_done(state, rule, mission_id) else 0
     items = []
     for card in visible:
         row = ET.fromstring(shop_revealed_card(card, exchange_spare(card), is_new=False))
@@ -10595,7 +10698,7 @@ def exchange_feed(state, mission_id, page):
     response = ET.Element('response')
     feed = mini_node(response, 'feed', page=page, total_pages=pages)
     mini_node(feed, 'mission', id=mission_id, display_type=0, max_progress=target,
-              current_progress=0, description=description,
+              current_progress=progress, description=description,
               **{EXCHANGE_DESCRIPTION: description})
     mini_node(feed, 'items', count=len(visible), total=len(eligible)).extend(items)
     reply = mini_xml(response)
