@@ -8,13 +8,13 @@ GPU. A small server that runs on your own machine answers the game where its onl
 Diamond Dynasty can be played offline. No game files are included: you bring your own unpacked copy of the
 game (the folder with `eboot.bin`, `PS4\`, `sce_module\` and `sce_sys\`).
 
-**Built on [victorgbd/mlb_pc](https://github.com/victorgbd/mlb_pc) 0.4.5.** This repository is a fork of it.
-The port itself (the loader and runtime, the renderer, the original launcher and the packaging) is
-victorgbd's work and that of the projects listed under [Credits](#credits). What this fork adds is listed
-under [What this fork adds](#what-this-fork-adds). Upstream's own README is kept in
+**Based on [victorgbd/mlb_pc](https://github.com/victorgbd/mlb_pc) 0.4.5.** The port itself (the loader and
+runtime, the renderer, the original launcher and the packaging) is victorgbd's work and that of the projects
+listed under [Credits](#credits). What this port adds is listed under
+[What this port adds](#what-this-port-adds). Upstream's own README is kept in
 [docs/upstream-README.md](docs/upstream-README.md).
 
-**Status:** early. No release has been published yet; the first one comes with the show-pc launcher.
+**Status:** first release, [set-v0.1.0](https://github.com/ChronoRixun/show24-pc/releases/tag/set-v0.1.0), playable through the show-pc launcher 1.1.0 and later.
 
 ## What you will need
 
@@ -24,8 +24,8 @@ under [What this fork adds](#what-this-fork-adds). Upstream's own README is kept
 
 ## How to play
 
-You play through the **show-pc launcher**, one launcher with a tile for each supported game. It is coming
-soon and is not public yet.
+You play through the [**show-pc launcher**](https://github.com/ChronoRixun/show-pc-launcher/releases) (1.1.0 or later), one launcher
+with a tile for each supported game.
 
 1. In the launcher's MLB The Show 24 tile, choose **Set up**, select your unpacked game folder and pick an
    install folder. Your game folder is used in place and is not changed.
@@ -79,14 +79,15 @@ Their layout follows the retail game; the cards, packs and rewards come from you
 - On game 1.00 the hub's season box reads "OBJSTASH99".
 - Trophies are off.
 
-## What this fork adds
+<a id="what-this-fork-adds"></a>
+## What this port adds
 
 - **A local service in the engine** (`gpu/bbnet/local_service.cpp`). When the engine is started with
   `--local-service-ca <ca.pem>` and the game folder is a supported build (MLB The Show 24 1.00 or 1.21),
   the game's online services resolve to `127.0.0.24` on the same PC and the game accepts that certificate
   authority. Without the option the engine behaves as upstream. Also: a fix that lets Play vs CPU start on
   1.00, buffered log output, build paths kept out of release builds, and the renderer changes made for MLB
-  The Show 23 (from the `show23` branch).
+  The Show 23.
 - **A local server** in [`server/`](server/README.md) (MIT licence): a stand-in for the game's online
   services that runs on the player's own PC and listens on `127.0.0.24` only. It never contacts Sony's or
   MLB's servers, and no game files are included.
@@ -99,7 +100,7 @@ Their layout follows the retail game; the cards, packs and rewards come from you
 | `gpu/`, `src/`, `third_party/`, `build.sh` | The native engine: upstream's port plus the local service |
 | `scripts/` | The preparation scripts that turn your game folder into what the engine starts |
 | [`server/`](server/README.md) | The local server (MIT) |
-| `launcher/`, `packaging/`, `run.py` | Upstream's own launcher and Windows package. They still build, but their update check points at upstream; this fork's releases are made for the show-pc launcher |
+| `launcher/`, `packaging/`, `run.py` | Upstream's own launcher and Windows package. They still build, but their update check points at upstream; this port's releases are made for the show-pc launcher |
 | [`docs/`](docs/MLB_PORT.md) | Upstream's port notes (fixes, settings, known gaps) and [its README](docs/upstream-README.md) |
 
 Branches:
@@ -107,8 +108,10 @@ Branches:
 | Branch | What it is |
 |---|---|
 | `show24-local` | MLB The Show 24: upstream's port plus the local service and the server (this README) |
-| `show23` | The same engine prepared for MLB The Show 23 (used by the show23-pc project) |
-| `main` | An unchanged mirror of upstream `victorgbd/mlb_pc` |
+| `main` | Kept frozen as the upstream mlb_pc 0.4.5 base this port was built on. Contributions back to upstream are staged in [ChronoRixun/mlb_pc-upstream](https://github.com/ChronoRixun/mlb_pc-upstream) |
+
+The MLB The Show 23 engine lives in the show23-pc project. The tags `show23-0.2.0` and `show23-0.2.7` stay
+here, so the source notices of its older builds keep resolving.
 
 ### Release layout
 
@@ -165,7 +168,7 @@ of `run.py`, and upstream's packaging and update check are described in
 
 ## Credits
 
-This fork is based on [mlb_pc](https://github.com/victorgbd/mlb_pc) by victorgbd, version 0.4.5: the port
+This port is based on [mlb_pc](https://github.com/victorgbd/mlb_pc) by victorgbd, version 0.4.5: the port
 and everything it builds on is his work and that of the projects below. The local server is derived from
 the local server of the show23-pc project.
 
