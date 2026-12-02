@@ -53,7 +53,7 @@ struct Counts {
 std::mutex mutex; // guards `running` and `thread`
 std::thread thread;
 std::atomic<bool> stop_flag{};
-std::atomic<bool> ready{};
+std::atomic<bool> relay_ready{};
 bool running = false;
 
 void Say(const std::string& text) {
@@ -210,8 +210,8 @@ void Run(SOCKET s, SOCKET leg, Client client, sockaddr_in relay, sockaddr_in gam
         if (from_relay) {
             size_t at = 0, length = 0;
             const auto received = client.Handle(buffer, size, at, length);
-            ready = ReadyToForward(client);
-            if (received == Received::Data && ready) {
+            relay_ready = ReadyToForward(client);
+            if (received == Received::Data && relay_ready) {
                 ++counts.data_in;
                 if (length != 0) {
                     send_to(game, buffer + at, length);
@@ -275,7 +275,7 @@ bool RelayTunnelStart(const std::string& match, const std::string& credential, u
         }
         running = false;
     }
-    ready = false;
+    relay_ready = false;
     const SOCKET s = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (s == INVALID_SOCKET) {
         why = "no socket";
@@ -283,7 +283,14 @@ bool RelayTunnelStart(const std::string& match, const std::string& credential, u
     }
     sockaddr_in local{};
     local.sin_family = AF_INET;
-    LocalService::ResolveLoopback(LocalService::LocalAddress(), local.sin_addr.s_addr);
+    u32 instance{};
+    if (!LocalService::LocalActive() ||
+        !LocalService::ResolveLoopback(LocalService::LocalAddress(), instance)) {
+        closesocket(s);
+        why = "the local service address is unavailable";
+        return false;
+    }
+    local.sin_addr.s_addr = instance;
     local.sin_port = 0;
     const int exclusive = 1;
     if (setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
@@ -385,13 +392,13 @@ void RelayTunnelStop() {
         thread.join();
     }
     running = false;
-    ready = false;
+    relay_ready = false;
 #endif
 }
 
 bool RelayTunnelReady() {
 #ifdef _WIN32
-    return ready.load();
+    return relay_ready.load();
 #else
     return false;
 #endif

@@ -218,6 +218,11 @@ int PosixSocket::Close() {
     std::scoped_lock lock{m_mutex};
 #ifdef _WIN32
     auto out = closesocket(sock);
+    if (out == 0) {
+        if (const auto generation = versus_generation.load(); generation) {
+            Show24::VersusMarkClosed(generation);
+        }
+    }
 #else
     auto out = ::close(sock);
 #endif
@@ -232,7 +237,7 @@ int PosixSocket::Bind(const OrbisNetSockaddr* addr, u32 addrlen) {
     auto* in = reinterpret_cast<sockaddr_in*>(&addr2);
     if (socket_type == SOCK_DGRAM && addr2.sa_family == AF_INET &&
         ntohs(in->sin_port) == Show24Versus::GamePort) {
-        const auto route = Show24::VersusGetRoute();
+        const auto route = Show24::VersusBindRoute();
         if (route.generation != 0) {
             if (!Show24Versus::CanBind(ntohl(in->sin_addr.s_addr), ntohl(route.address_nbo))) {
                 return LocalUnreachable();
@@ -328,7 +333,8 @@ static int socket_is_ready(net_socket sock, bool is_read = true) {
 
 #ifdef _WIN32
 static bool VersusRouteLive(u64 generation) {
-    return Show24::VersusGetRoute().generation == generation;
+    const auto route = Show24::VersusGetRoute();
+    return route.bound && route.generation == generation;
 }
 
 static sockaddr VersusGuestPeer() {

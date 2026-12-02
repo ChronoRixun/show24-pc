@@ -199,7 +199,7 @@ list(FILTER BBNET_SOURCES EXCLUDE REGEX
 find_package(nlohmann_json CONFIG REQUIRED)
 # Local service for supported MLB The Show builds (inert without --local-service-ca).
 add_library(bbnet STATIC ${BBNET_SOURCES} "${SHADNET_PROTO_OUT}/shadnet.pb.cc" bbnet/bbnet_glue.cpp
-    bbnet/local_service.cpp bbnet/show24_relay.cpp bbnet/show24_versus.cpp)
+    bbnet/local_service.cpp bbnet/show24_pvp.cpp bbnet/show24_relay.cpp bbnet/show24_versus.cpp)
 target_include_directories(bbnet PRIVATE bbnet shim shadps4 shadps4/shadnet "${SHADNET_PROTO_OUT}"
     third_party/imgui third_party/httplib)
 target_link_libraries(bbnet PRIVATE nlohmann_json::nlohmann_json)
@@ -310,6 +310,10 @@ if (WIN32)
     target_link_libraries(file-mods-test PRIVATE bcrypt)
 endif()
 
+add_executable(show24-pvp-test EXCLUDE_FROM_ALL ../tests/test_show24_pvp.cpp)
+target_compile_options(show24-pvp-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+target_include_directories(show24-pvp-test PRIVATE bbnet)
+target_link_libraries(show24-pvp-test PRIVATE OpenSSL::Crypto)
 add_executable(motion-history-test EXCLUDE_FROM_ALL ../tests/test_motion_history.cpp)
 target_compile_options(motion-history-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 target_compile_options(motion-history-test PRIVATE -iquote "${CMAKE_CURRENT_SOURCE_DIR}/..")

@@ -26,5 +26,6 @@ const char* LocalAddress();
 // Localhost and wildcard binds use the explicit instance, or 127.0.0.1 by default.
 const char* LocalhostAddress();
 u32 LocalBindAddress(); // network byte order
+u16 GamePort();
 u16 WebPort();
 } // namespace LocalService

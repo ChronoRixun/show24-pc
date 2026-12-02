@@ -42,15 +42,12 @@ struct Epoll {
     epoll_handle epoll_fd;
     std::deque<u32> async_resolutions{};
 
-    explicit Epoll(const char* name_) : name(name_), epoll_fd(epoll_create1(0)) {
+    explicit Epoll(const char* name_) : name(name_ ? name_ : "anon"), epoll_fd(epoll_create1(0)) {
 #ifdef _WIN32
         ASSERT(epoll_fd != nullptr);
 #else
         ASSERT(epoll_fd != -1);
 #endif
-        if (name_ == nullptr) {
-            name = "anon";
-        }
     }
 
     bool Destroyed() const noexcept {

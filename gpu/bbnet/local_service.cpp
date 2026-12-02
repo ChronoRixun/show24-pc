@@ -235,6 +235,10 @@ const char* LocalhostAddress() {
 u32 LocalBindAddress() {
     return selected.load() && instance_address[0] ? instance_address_nbo : htonl(INADDR_LOOPBACK);
 }
+u16 GamePort() {
+    const Build* build = selected.load();
+    return build ? build->game_port : 10000;
+}
 u16 WebPort() {
     const Build* build = selected.load();
     return build ? build->web_port : 10080;

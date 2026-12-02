@@ -32,11 +32,11 @@ struct File {
 class HandleTable {
 public:
     // Ids 0-2 stay unused, as stdin/stdout/stderr do on the console.
-    HandleTable() : m_files(3, nullptr) {}
+    HandleTable() : m_files(3) {}
 
     int CreateHandle() {
         std::scoped_lock lock{m_mutex};
-        auto* file = new File{};
+        auto file = std::make_shared<File>();
         for (size_t index = 3; index < m_files.size(); ++index) {
             if (!m_files[index]) {
                 m_files[index] = file;
@@ -46,19 +46,22 @@ public:
         m_files.push_back(file);
         return int(m_files.size() - 1);
     }
-    void DeleteHandle(int d) {
+    void DeleteHandle(int d, const File* expected = nullptr) {
         std::scoped_lock lock{m_mutex};
-        if (d >= 3 && size_t(d) < m_files.size()) {
-            delete m_files[d];
-            m_files[d] = nullptr;
+        if (d >= 3 && size_t(d) < m_files.size() &&
+            (!expected || expected == m_files[d].get())) {
+            m_files[d].reset();
         }
     }
     File* GetFile(int d) {
+        return PinFile(d).get();
+    }
+    // Epoll control and wait retain the file while other threads may close its descriptor.
+    std::shared_ptr<File> PinFile(int d) {
         std::scoped_lock lock{m_mutex};
         return d >= 0 && size_t(d) < m_files.size() ? m_files[d] : nullptr;
     }
     File* GetSocket(int d) { return Typed(d, FileType::Socket); }
-    File* GetEpoll(int d) { return Typed(d, FileType::Epoll); }
     File* GetResolver(int d) { return Typed(d, FileType::Resolver); }
 
 private:
@@ -67,7 +70,7 @@ private:
         return file && file->type == type ? file : nullptr;
     }
 
-    std::vector<File*> m_files;
+    std::vector<std::shared_ptr<File>> m_files;
     std::mutex m_mutex;
 };
 

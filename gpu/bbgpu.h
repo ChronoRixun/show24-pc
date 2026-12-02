@@ -58,6 +58,7 @@ int local_service_requested(void);
 void local_service_login_seen(void);
 void local_service_verify(const char *app0, const char *boot_file, const char *serial, const char *app_ver);
 void local_service_install_trust(unsigned char *image, uint64_t bytes_from_record);
+int show24_pvp_install(unsigned char *image, uint64_t size);
 /* Number of symbols registered by the vendored libraries (diagnostics). */
 unsigned bbgpu_symbol_count(void);
 #ifdef __cplusplus

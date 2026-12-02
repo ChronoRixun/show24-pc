@@ -2,6 +2,7 @@
 #include "core/show24_pvp.h"
 
 #include <mutex>
+#include <thread>
 #ifdef _WIN32
 #include <winsock2.h>
 #else
@@ -15,6 +16,7 @@ namespace {
 std::mutex mutex;
 VersusRoute route;
 u64 generation{};
+std::thread::id bind_thread;
 } // namespace
 
 bool VersusArm(u16 tunnel_port) {
@@ -28,12 +30,24 @@ bool VersusArm(u16 tunnel_port) {
         return false;
     }
     route = {++generation, address, htons(tunnel_port)};
+    bind_thread = std::this_thread::get_id();
     return true;
+}
+
+VersusRoute VersusBindRoute() {
+    std::scoped_lock guard{mutex};
+    return bind_thread == std::this_thread::get_id() && !route.bound ? route : VersusRoute{};
+}
+
+void VersusFinishBind() {
+    std::scoped_lock guard{mutex};
+    bind_thread = {};
 }
 
 void VersusDisarm() {
     std::scoped_lock guard{mutex};
     route = {};
+    bind_thread = {};
 }
 
 VersusRoute VersusGetRoute() {
@@ -44,6 +58,12 @@ void VersusMarkBound(u64 bound_generation) {
     std::scoped_lock guard{mutex};
     if (route.generation == bound_generation) {
         route.bound = true;
+    }
+}
+void VersusMarkClosed(u64 closed_generation) {
+    std::scoped_lock guard{mutex};
+    if (route.generation == closed_generation) {
+        route.bound = false;
     }
 }
 } // namespace Show24

@@ -350,7 +350,7 @@ u32 NetUtilInternal::GetNatType() const {
 bool NetUtilInternal::RetrieveIp() {
     std::scoped_lock lock{m_mutex};
     if (LocalService::LocalRequested()) {
-        ip = "127.0.0.1"; // local service: no outside probe
+        ip = LocalService::LocalhostAddress(); // local service: no outside probe
         return true;
     }
 

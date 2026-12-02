@@ -1484,7 +1484,7 @@ int main(int argc, char **argv) {
     runtime_memory_reserve();
     runtime_thread_tcb_offset();
 #endif
-    int cpu_only = 0, strict_imports = 0, list_missing = 0, local_address_given = 0;
+    int cpu_only = 0, strict_imports = 0, list_missing = 0, local_address_given = 0, show24_pvp = 0;
     unsigned timeout_seconds = 10;
     const char *content_profile=NULL, *app0=NULL, *user_dir=NULL, *patch_file=NULL, *guest_argv_file=NULL, *trophy_dir=NULL;
     for (int i = 2; i < argc; ++i) {
@@ -1513,6 +1513,10 @@ int main(int argc, char **argv) {
             }
             local_address_given=1;
         }
+        else if (!strcmp(argv[i], "--show24-pvp")) {
+            if (show24_pvp) { fprintf(stderr, "--show24-pvp given twice\n"); return 1; }
+            show24_pvp=1;
+        }
         else { fprintf(stderr, "Unknown option: %s\n", argv[i]); return 1; }
     }
     if (argc < 2) {
@@ -1536,6 +1540,10 @@ int main(int argc, char **argv) {
         fprintf(stderr, "--local-service-address requires --local-service-ca\n");
         return 1;
     }
+    if (show24_pvp && (!local_service_requested() || !app0)) {
+        fprintf(stderr, "--show24-pvp requires --app0 and --local-service-ca\n");
+        return 1;
+    }
     char app_serial[16]="";
     if (app0) {
         runtime_file_configure(app0, user_dir ? user_dir : "user");
@@ -1552,6 +1560,10 @@ int main(int argc, char **argv) {
         sfo_value(sfo,"APP_VER",version,sizeof(version),NULL);
         bbnet_configure(app0,app_serial,title,version);
         local_service_verify(app0,argv[1],app_serial,version); /* exits unless a supported build verified */
+        if (show24_pvp && (strcmp(app_serial,"CUSA43942") || strcmp(version,"01.00"))) {
+            fprintf(stderr, "--show24-pvp requires CUSA43942 version 01.00\n");
+            return 1;
+        }
     }
     if (local_service_requested() && (!app0 || patch_file)) {
         fprintf(stderr, "Local service: local mode needs --app0 and cannot use --patches\n");
@@ -1791,6 +1803,8 @@ int main(int argc, char **argv) {
                 available=segments[i].address+segments[i].size-record;
         local_service_install_trust(image, available);
     }
+    if (show24_pvp && show24_pvp_install(image, size))
+        fail("Show 24 PvP initialization refused");
     protect(traps, round_page((import_count + 1) * 32), 5);
     protect(image, round_page(size), 0);
     int executable_entry = 0;

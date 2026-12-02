@@ -16,9 +16,13 @@ struct VersusRoute {
 };
 
 bool VersusArm(u16 tunnel_port);
+// The verified RDP constructor binds synchronously on the session-dispatch thread.
+VersusRoute VersusBindRoute();
+void VersusFinishBind();
 void VersusDisarm();
 VersusRoute VersusGetRoute();
 void VersusMarkBound(u64 generation);
+void VersusMarkClosed(u64 generation);
 
 bool RelayTunnelStart(const std::string& match_prefix, const std::string& credential,
                       u32 relay_addr, u16 relay_port, bool host, u16 game_port,
