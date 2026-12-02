@@ -98,6 +98,16 @@ struct State {
     }
 };
 
+inline bool CanAdmitPairedPeer(const State& state, const MatchId& listener_match,
+                               const MatchId& stream_match, uint64_t listener_generation,
+                               uint64_t bound_generation, bool own_ready_relay,
+                               bool expected_endpoint) {
+    return state.phase == Phase::Leg && state.fixture.role == Role::Host &&
+           listener_match == state.fixture.id && stream_match == listener_match &&
+           listener_generation != 0 && listener_generation == bound_generation &&
+           own_ready_relay && expected_endpoint;
+}
+
 inline bool OnOffer(State& state, const Fixture& fixture, double now) {
     if (state.phase != Phase::Idle ||
         std::ranges::find(state.retired, fixture.id) != state.retired.end()) {

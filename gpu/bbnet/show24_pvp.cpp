@@ -37,9 +37,12 @@ struct Listener {
     const uintptr_t* vtable{};
     void* owner{};
     u64 generation{};
+    MatchId match{};
+    void* admitted_connection{};
     bool enabled{};
     bool connected{};
     bool logged_rejection{};
+    bool logged_connection_rejection{};
 };
 static_assert(offsetof(Listener, owner) == 8);
 // The two words before the six virtual functions are the native vtable header.
@@ -118,25 +121,61 @@ bool ListenerLive(const Listener* self) {
            route.bound && route.generation == self->generation;
 }
 
+bool ListenerPeerMatches(const Listener* self, const void* endpoint) {
+    const auto route = Show24::VersusGetRoute();
+    MatchId stream_match{};
+    return PrimaryIs(self->owner) &&
+           ReadField(self->owner, Base::NetmgrSessionId, stream_match) &&
+           CanAdmitPairedPeer(state, self->match, stream_match, self->generation,
+                              route.bound ? route.generation : 0,
+                              route.port_nbo == htons(tunnel_port) &&
+                                  Show24::RelayTunnelReadyFor(self->match, true, tunnel_port),
+                              EndpointIs(endpoint, htonl(Show24Versus::GamePeer.addr),
+                                         htons(Show24Versus::GamePeer.port)));
+}
+
 bool PS4_SYSV_ABI ListenerAccept(Listener* self, const void* endpoint) {
     std::scoped_lock guard{mutex};
     if (!ListenerLive(self) || self->connected) {
         return false;
     }
-    const bool ready = Show24::RelayTunnelReady();
-    const bool peer = EndpointIs(endpoint, htonl(Show24Versus::GamePeer.addr),
-                                 htons(Show24Versus::GamePeer.port));
-    if ((!ready || !peer) && !self->logged_rejection) {
+    const bool allowed = ListenerPeerMatches(self, endpoint);
+    if (!allowed && !self->logged_rejection) {
         self->logged_rejection = true;
-        std::printf("Show 24 PvP: %.8s admission refused (relay ready=%d, paired peer=%d)\n",
-                    state.fixture.match_id.c_str(), ready, peer);
+        std::printf("Show 24 PvP: %.8s paired address admission refused\n",
+                    state.fixture.match_id.c_str());
     }
-    return ready && peer;
+    return allowed;
+}
+
+bool PS4_SYSV_ABI ListenerAcceptConnection(Listener* self, void* connection, u32) {
+    std::scoped_lock guard{mutex};
+    if (!ListenerLive(self) || self->connected || !connection) {
+        return false;
+    }
+    Listener* attached{};
+    const bool allowed = (!self->admitted_connection || self->admitted_connection == connection) &&
+                         ReadField(connection, Base::ConnectionListener, attached) &&
+                         attached == self &&
+                         ListenerPeerMatches(self, static_cast<const u8*>(connection) +
+                                                       Base::ConnectionEndpoint);
+    if (allowed) {
+        if (!self->admitted_connection) {
+            self->admitted_connection = connection;
+            std::printf("Show 24 PvP: %.8s paired connection admitted at second gate\n",
+                        state.fixture.match_id.c_str());
+        }
+    } else if (!self->logged_connection_rejection) {
+        self->logged_connection_rejection = true;
+        std::printf("Show 24 PvP: %.8s paired connection refused at second gate\n",
+                    state.fixture.match_id.c_str());
+    }
+    return allowed;
 }
 
 void PS4_SYSV_ABI ListenerConnected(Listener* self, void* connection) {
     std::scoped_lock guard{mutex};
-    if (ListenerLive(self) && !self->connected) {
+    if (ListenerLive(self) && !self->connected && self->admitted_connection == connection) {
         self->connected = true;
         std::printf("Show 24 PvP: %.8s host accepted paired RDP connection\n",
                     state.fixture.match_id.c_str());
@@ -248,7 +287,11 @@ void PS4_SYSV_ABI GameSession(void* netmgr, const void* message) {
     }
     if (host) {
         listener = &listeners[listeners_used++];
-        *listener = {listener_vtable.data() + 2, netmgr, Show24::VersusGetRoute().generation, true};
+        *listener = {.vtable = listener_vtable.data() + 2,
+                     .owner = netmgr,
+                     .generation = Show24::VersusGetRoute().generation,
+                     .match = state.fixture.id,
+                     .enabled = true};
         SetField(netmgr, Base::Listener, listener);
     }
     alignas(8) std::array<u8, 16> address{};
@@ -603,6 +646,7 @@ extern "C" int show24_pvp_install(unsigned char* image, uint64_t size) {
     std::memcpy(listener_vtable.data(), image + Base::ListenerVtable - 16, sizeof(listener_vtable));
     listener_vtable[3] = reinterpret_cast<uintptr_t>(&ListenerDelete);
     listener_vtable[4] = reinterpret_cast<uintptr_t>(&ListenerAccept);
+    listener_vtable[5] = reinterpret_cast<uintptr_t>(&ListenerAcceptConnection);
     listener_vtable[6] = reinterpret_cast<uintptr_t>(&ListenerConnected);
     listener_vtable[7] = reinterpret_cast<uintptr_t>(&ListenerDisconnected);
     SetField(image, Base::JoinMatchBeginSlot, reinterpret_cast<uintptr_t>(&JoinMatch));

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 
+#include <array>
 #include <string>
 #include "common/types.h"
 
@@ -29,5 +30,6 @@ bool RelayTunnelStart(const std::string& match_prefix, const std::string& creden
                       u16& tunnel_port, std::string& why);
 void RelayTunnelStop();
 bool RelayTunnelReady();
+bool RelayTunnelReadyFor(const std::array<u8, 16>& match, bool host, u16 tunnel_port);
 
 } // namespace Show24

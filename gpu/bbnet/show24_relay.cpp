@@ -55,6 +55,9 @@ std::thread thread;
 std::atomic<bool> stop_flag{};
 std::atomic<bool> relay_ready{};
 bool running = false;
+std::array<u8, GameIdBytes> active_match{};
+bool active_host{};
+u16 active_port{};
 
 void Say(const std::string& text) {
     std::printf("Show 24 relay: %s\n", text.c_str());
@@ -367,6 +370,9 @@ bool RelayTunnelStart(const std::string& match, const std::string& credential, u
         return false;
     }
     running = true;
+    active_match = client.credential.game;
+    active_host = host;
+    active_port = tunnel_port;
     Say("match " + match + ": tunnel on " + LocalService::LocalAddress() + ":" +
         std::to_string(tunnel_port) + " to the relay at " + Show24Versus::AddressText(relay_addr) +
         ":" + std::to_string(relay_port) + " as " + (host ? "host" : "joiner") +
@@ -400,6 +406,19 @@ bool RelayTunnelReady() {
 #ifdef _WIN32
     return relay_ready.load();
 #else
+    return false;
+#endif
+}
+
+bool RelayTunnelReadyFor(const std::array<u8, 16>& match, bool host, u16 tunnel_port) {
+#ifdef _WIN32
+    std::scoped_lock guard{mutex};
+    return running && relay_ready && active_match == match && active_host == host &&
+           active_port == tunnel_port;
+#else
+    (void)match;
+    (void)host;
+    (void)tunnel_port;
     return false;
 #endif
 }

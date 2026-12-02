@@ -23,6 +23,8 @@ inline constexpr size_t Connection = 0x48;
 inline constexpr size_t Stream = 0x58;
 inline constexpr size_t NetmgrSessionId = 0xa8;
 inline constexpr size_t RdpFlags = 0x8b0;
+inline constexpr size_t ConnectionListener = 0x168;
+inline constexpr size_t ConnectionEndpoint = 0x1a0;
 
 // The native game retains ownership of both wire codecs. The engine reads the relocated
 // descriptor object at open and observes only lifecycle state for results.
@@ -122,6 +124,11 @@ inline constexpr ByteCheck Bytes[]{
     // listener publish, admission and late disconnect.
     {0xad31d7, 21, "bd6f8338faddea7da4447a4df8993674330cc08425022af2a641284020e2cc65"},
     {0x1690586, 27, "9685af77fe6958dcf0c7c3e543719e5262f7273e60489a6c4b276c454c1e71fd"},
+    // The RDP connection borrows the listener and keeps the remote endpoint for slot +0x18.
+    {0x168b2b2, 11, "c6afbb0534bfe62726c07a58cb55d3ca1d5280a36f4fd487b23ad97c5d92bf99"},
+    {0x168b319, 14, "e8bba942580713f44075da9de44085b9f3fbb6e65adf8a9a0e6951f4d728a5c8"},
+    {0x168b895, 11, "2cdf13c1c01a8258dc6a2ec38c138093dbff3a2ee4df725bebc0713a8dc3ffb6"},
+    {0xad3420, 3, "251447ee91a9067dcd6ab96703133f617565974cd6c4819021760c4688c91abf"},
     {0x168f5cc, 7, "715883aeafe380c39a28e0487d723459ebffd2d337f8302e80235e0c241f87e9"},
     {0x168fb23, 21, "cd01da471c519cab363ccd20b6c88d62d8ee86adab602dd84936a8ab30658662"},
     // listener callback and deletion.

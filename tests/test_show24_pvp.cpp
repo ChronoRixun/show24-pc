@@ -274,10 +274,39 @@ static void VerifiedProfile() {
     CHECK(ScoreInfoWireRecord == 16 && ScoreRecordVersion == 11);
 }
 
+static void PairedAdmission() {
+    using namespace Show24Pvp;
+    State s;
+    const auto host = FixtureFor("host");
+    auto foreign = host.id;
+    foreign.front() ^= 1;
+    CHECK(!CanAdmitPairedPeer(s, host.id, host.id, 7, 7, true, true));
+    CHECK(OnOffer(s, host, 0));
+    CHECK(!CanAdmitPairedPeer(s, host.id, host.id, 7, 7, true, true));
+    CHECK(OnOpen(s, true, host.id, true, true, 1));
+    CHECK(!CanAdmitPairedPeer(s, host.id, host.id, 7, 7, true, true));
+    CHECK(OnSession(s, true, true, true, 2) == SessionAction::Start);
+    CHECK(CanAdmitPairedPeer(s, host.id, host.id, 7, 7, true, true));
+    CHECK(!CanAdmitPairedPeer(s, foreign, host.id, 7, 7, true, true));
+    CHECK(!CanAdmitPairedPeer(s, host.id, foreign, 7, 7, true, true));
+    CHECK(!CanAdmitPairedPeer(s, host.id, host.id, 7, 8, true, true));
+    CHECK(!CanAdmitPairedPeer(s, host.id, host.id, 0, 0, true, true));
+    CHECK(!CanAdmitPairedPeer(s, host.id, host.id, 7, 7, false, true));
+    CHECK(!CanAdmitPairedPeer(s, host.id, host.id, 7, 7, true, false));
+    s.fixture.role = Role::Join;
+    CHECK(!CanAdmitPairedPeer(s, host.id, host.id, 7, 7, true, true));
+    s.fixture.role = Role::Host;
+    CHECK(OnBallgame(s, true));
+    CHECK(!CanAdmitPairedPeer(s, host.id, host.id, 7, 7, true, true));
+    Retire(s);
+    CHECK(!CanAdmitPairedPeer(s, host.id, host.id, 7, 7, true, true));
+}
+
 int main() {
     RelayWire();
     FixturesAndEndpoints();
     StockLifecycle();
     VerifiedProfile();
+    PairedAdmission();
     std::printf("Show 24 PvP rules: %u checks passed\n", checks);
 }
