@@ -13,6 +13,7 @@
 #include "bbport_toggles.h"
 #include "video_core/renderer_vulkan/vk_frame_capture.h"
 #include "common/debug.h"
+#include "common/elf_info.h"
 #include "core/debug_state.h"
 #include "core/emulator_settings.h"
 #include "core/memory.h"
@@ -2386,6 +2387,74 @@ void Rasterizer::DispatchDirect() {
     DispatchRecord(pipeline);
 }
 
+namespace {
+bool IsUniformCompressor(u64 hash) {
+    // The two discs ship different BC1, BC3, BC4 and BC7 programs.
+    static const std::array<u64, 4> show23{0x5c57644d, 0xaba689ab, 0x57ca550d, 0xb6fe0112};
+    static const std::array<u64, 4> show24{0xd341c22f, 0x13aa300d, 0xac6eb2e9, 0x142942c4};
+    static const auto* hashes = []() -> const std::array<u64, 4>* {
+        const char* enabled = std::getenv("BB_SHOW_UNIFORM_READBACK");
+        if (!enabled || std::strcmp(enabled, "1") != 0) {
+            return nullptr;
+        }
+        const auto serial = Common::ElfInfo::Instance().GameSerial();
+        if (serial == "CUSA35521") return &show23;
+        if (serial == "CUSA43942") return &show24;
+        return nullptr;
+    }();
+    return hashes && std::ranges::find(*hashes, hash) != hashes->end();
+}
+} // namespace
+
+void Rasterizer::ReadBackUniformMips() {
+    // The game treats these integer image texels as compressed blocks. Its CPU serializer
+    // copies the guest backing directly, then the next garment reuses the same address.
+    for (const auto& [id, desc] : image_bindings) {
+        if (!id || desc->type != VideoCore::TextureCache::BindingType::Storage) continue;
+        auto& image = texture_cache.GetImage(id);
+        const auto& info = image.info;
+        const u32 level = desc->view_info.range.base.level;
+        if (info.tile_mode != AmdGpu::TileMode::Thin1DThin ||
+            (info.pixel_format != vk::Format::eR32G32Uint &&
+             info.pixel_format != vk::Format::eR32G32B32A32Uint) ||
+            info.size.depth != 1 || info.resources.layers != 1 || info.num_samples != 1 ||
+            !info.guest_size || info.guest_size > 8_MB || level >= info.resources.levels ||
+            info.resources.levels > info.mips_layout.size()) {
+            continue;
+        }
+        const auto& written = info.mips_layout[level];
+        if (written.offset > info.guest_size || written.size > info.guest_size - written.offset) {
+            continue;
+        }
+
+        // TileImage uses the full chain's pitch, bank swizzle and offsets. Only publish the
+        // mip selected by this dispatch's storage view. Other mips can still be in use.
+        boost::container::small_vector<vk::BufferImageCopy, 16> copies;
+        for (u32 mip = 0; mip < info.resources.levels; ++mip) {
+            const auto& layout = info.mips_layout[mip];
+            copies.push_back({
+                .bufferOffset = layout.offset,
+                .bufferRowLength = layout.pitch,
+                .bufferImageHeight = layout.height,
+                .imageSubresource = {.aspectMask = vk::ImageAspectFlagBits::eColor,
+                                     .mipLevel = mip, .layerCount = 1},
+                .imageExtent = {std::max(info.size.width >> mip, 1u),
+                                std::max(info.size.height >> mip, 1u), 1},
+            });
+        }
+        const auto staging = runtime.GetStagingPool().Request(
+            info.guest_size, VideoCore::MemoryType::HostCached, 256);
+        texture_cache.GetTileManager().TileImage(image, copies, staging.buffer, staging.offset);
+        scheduler.Finish();
+        staging.Invalidate();
+        if (!memory->TryWriteBacking(reinterpret_cast<void*>(info.guest_address + written.offset),
+                                     staging.mapped + written.offset, written.size)) {
+            LOG_WARNING(Render_Vulkan, "Could not write back uniform mip {} at {:#x}", level,
+                        info.guest_address);
+        }
+    }
+}
+
 void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
     FrameCapture::Poll();
     gbuffer_draw = false;
@@ -2755,6 +2824,9 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
         });
     }
     DebugState.IncDispatch();
+    if (IsUniformCompressor(cs.pgm_hash)) {
+        ReadBackUniformMips();
+    }
 
     ResetBindings(true);
     scheduler.KickRecording();
