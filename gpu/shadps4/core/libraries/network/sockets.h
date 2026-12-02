@@ -44,6 +44,7 @@ static const GUID WSAID_WSARECVMSG = {
 #include <unistd.h>
 typedef int net_socket;
 #endif
+#include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <map>
@@ -103,7 +104,11 @@ struct PosixSocket : public Socket {
     int sockopt_ip_ttlchk = 0;
     int sockopt_ip_maxttl = 0;
     int sockopt_tcp_mss_to_advertise = 0;
-    int socket_type;
+    int socket_type{};
+#ifdef _WIN32
+    std::atomic<u64> versus_generation{};
+    bool versus_guest_connected{}; // protected by m_mutex
+#endif
     explicit PosixSocket(int domain, int type, int protocol)
         : Socket(domain, type, protocol), sock(socket(domain, type, protocol)) {
         socket_type = type;

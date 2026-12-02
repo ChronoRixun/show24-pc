@@ -7,6 +7,7 @@
 #include "core/libraries/network/net.h"
 
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <vector>
 
@@ -29,7 +30,14 @@ using epoll_handle = int;
 #endif
 
 struct Epoll {
-    std::vector<std::pair<u32 /*netId*/, OrbisNetEpollEvent>> events{};
+    struct Registration {
+        u32 id;
+        OrbisNetEpollEvent event;
+        u64 token;
+    };
+    std::shared_ptr<std::mutex> lock = std::make_shared<std::mutex>();
+    std::vector<Registration> events{};
+    u64 next_token = 1;
     std::string name;
     epoll_handle epoll_fd;
     std::deque<u32> async_resolutions{};
@@ -46,11 +54,17 @@ struct Epoll {
     }
 
     bool Destroyed() const noexcept {
+        std::scoped_lock guard{*lock};
         return destroyed;
     }
 
     void Destroy() noexcept {
+        std::scoped_lock guard{*lock};
+        if (destroyed) {
+            return;
+        }
         events.clear();
+        async_resolutions.clear();
 #ifdef _WIN32
         epoll_close(epoll_fd);
         epoll_fd = nullptr;
@@ -58,7 +72,6 @@ struct Epoll {
         close(epoll_fd);
         epoll_fd = -1;
 #endif
-        name = "";
         destroyed = true;
     }
 

@@ -199,8 +199,8 @@ list(FILTER BBNET_SOURCES EXCLUDE REGEX
 find_package(nlohmann_json CONFIG REQUIRED)
 # Local service for supported MLB The Show builds (inert without --local-service-ca).
 add_library(bbnet STATIC ${BBNET_SOURCES} "${SHADNET_PROTO_OUT}/shadnet.pb.cc" bbnet/bbnet_glue.cpp
-    bbnet/local_service.cpp)
-target_include_directories(bbnet PRIVATE shim shadps4 shadps4/shadnet "${SHADNET_PROTO_OUT}"
+    bbnet/local_service.cpp bbnet/show24_relay.cpp bbnet/show24_versus.cpp)
+target_include_directories(bbnet PRIVATE bbnet shim shadps4 shadps4/shadnet "${SHADNET_PROTO_OUT}"
     third_party/imgui third_party/httplib)
 target_link_libraries(bbnet PRIVATE nlohmann_json::nlohmann_json)
 # HTTPS (the community game server only speaks TLS) and gzip replies in cpp-httplib.

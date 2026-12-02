@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include <vector>
 #include <common/assert.h>
 #include "common/error.h"
@@ -13,6 +14,10 @@
 #include "core/local_service.h"
 #include "net_error.h"
 #include "sockets.h"
+#ifdef _WIN32
+#include "core/show24_pvp.h"
+#include "show24_versus_rule.h"
+#endif
 
 namespace Libraries::Net {
 
@@ -223,6 +228,42 @@ int PosixSocket::Bind(const OrbisNetSockaddr* addr, u32 addrlen) {
     std::scoped_lock lock{m_mutex};
     sockaddr addr2;
     convertOrbisNetSockaddrToPosix(addr, &addr2);
+#ifdef _WIN32
+    auto* in = reinterpret_cast<sockaddr_in*>(&addr2);
+    if (socket_type == SOCK_DGRAM && addr2.sa_family == AF_INET &&
+        ntohs(in->sin_port) == Show24Versus::GamePort) {
+        const auto route = Show24::VersusGetRoute();
+        if (route.generation != 0) {
+            if (!Show24Versus::CanBind(ntohl(in->sin_addr.s_addr), ntohl(route.address_nbo))) {
+                return LocalUnreachable();
+            }
+            const int off = 0, on = 1;
+            if (setsockopt(sock, SOL_SOCKET, SO_REUSEADDR,
+                           reinterpret_cast<const char*>(&off), sizeof(off)) != 0 ||
+                setsockopt(sock, SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
+                           reinterpret_cast<const char*>(&on), sizeof(on)) != 0) {
+                return ConvertReturnErrorCode(-1);
+            }
+            in->sin_addr.s_addr = route.address_nbo;
+            if (::bind(sock, &addr2, sizeof(sockaddr_in)) != 0) {
+                return ConvertReturnErrorCode(-1);
+            }
+            // The native UDP connection filters foreign sources before any RDP listener can
+            // see them. The guest still sends to and receives from its virtual peer.
+            versus_generation.store(route.generation);
+            in->sin_port = route.port_nbo;
+            BOOL report_reset = FALSE;
+            DWORD returned = 0;
+            WSAIoctl(sock, _WSAIOW(IOC_VENDOR, 12), &report_reset, sizeof(report_reset),
+                     nullptr, 0, &returned, nullptr, nullptr);
+            const int result = ::connect(sock, &addr2, sizeof(sockaddr_in));
+            if (result == 0) {
+                Show24::VersusMarkBound(route.generation);
+            }
+            return ConvertReturnErrorCode(result);
+        }
+    }
+#endif
     if (LocalService::LocalRequested() && !LocalLoopback(&addr2)) {
         auto* in = reinterpret_cast<sockaddr_in*>(&addr2);
         if (addr2.sa_family != AF_INET || in->sin_addr.s_addr != htonl(INADDR_ANY)) {
@@ -265,13 +306,17 @@ static int convertOrbisFlagsToPosix(int sock_type, int sce_flags) {
 
 // On Windows, MSG_DONTWAIT is not handled natively by recv/send.
 // This function uses select() with zero timeout to simulate non-blocking behavior.
-static int socket_is_ready(int sock, bool is_read = true) {
+static int socket_is_ready(net_socket sock, bool is_read = true) {
     fd_set fds{};
     FD_ZERO(&fds);
     FD_SET(sock, &fds);
     timeval timeout{0, 0};
-    int res =
-        select(sock + 1, is_read ? &fds : nullptr, is_read ? nullptr : &fds, nullptr, &timeout);
+#ifdef _WIN32
+    const int nfds = 0;
+#else
+    const int nfds = sock + 1;
+#endif
+    int res = select(nfds, is_read ? &fds : nullptr, is_read ? nullptr : &fds, nullptr, &timeout);
     if (res == 0) {
         *Libraries::Kernel::__Error() = ORBIS_NET_EWOULDBLOCK;
         return -1;
@@ -281,21 +326,93 @@ static int socket_is_ready(int sock, bool is_read = true) {
     return res;
 }
 
+#ifdef _WIN32
+static bool VersusRouteLive(u64 generation) {
+    return Show24::VersusGetRoute().generation == generation;
+}
+
+static sockaddr VersusGuestPeer() {
+    sockaddr peer{};
+    auto* in = reinterpret_cast<sockaddr_in*>(&peer);
+    in->sin_family = AF_INET;
+    in->sin_addr.s_addr = htonl(Show24Versus::GamePeer.addr);
+    in->sin_port = htons(Show24Versus::GamePeer.port);
+    return peer;
+}
+
+static bool VersusGuestDestination(const sockaddr& dest) {
+    const auto* in = reinterpret_cast<const sockaddr_in*>(&dest);
+    return dest.sa_family == AF_INET &&
+           Show24Versus::Endpoint{ntohl(in->sin_addr.s_addr), ntohs(in->sin_port)} ==
+               Show24Versus::GamePeer;
+}
+
+static bool DatagramBuffers(const OrbisNetMsghdr* msg, std::vector<WSABUF>& buffers, bool sending) {
+    constexpr int MaxIov = 1024;
+    constexpr ULONG MaxDatagram = 65535;
+    if (!msg || msg->msg_iovlen < 0 || msg->msg_iovlen > MaxIov ||
+        (msg->msg_iovlen && !msg->msg_iov)) {
+        *Libraries::Kernel::__Error() = ORBIS_NET_EINVAL;
+        return false;
+    }
+    ULONG total = 0;
+    for (int i = 0; i < msg->msg_iovlen; ++i) {
+        const auto& part = msg->msg_iov[i];
+        if (sending && part.iov_len > MaxDatagram - total) {
+            *Libraries::Kernel::__Error() = ORBIS_NET_EMSGSIZE;
+            return false;
+        }
+        const auto length = static_cast<ULONG>(std::min<u64>(part.iov_len, MaxDatagram - total));
+        total += length;
+        buffers.push_back({length, static_cast<char*>(part.iov_base)});
+    }
+    if (buffers.empty()) {
+        buffers.push_back({});
+    }
+    return true;
+}
+#endif
+
 int PosixSocket::SendMessage(const OrbisNetMsghdr* msg, int flags) {
     std::scoped_lock lock{m_mutex};
-    if (LocalService::LocalRequested()) {
-        sockaddr to{};
-        if (msg != nullptr && msg->msg_name != nullptr) {
-            convertOrbisNetSockaddrToPosix(static_cast<const OrbisNetSockaddr*>(msg->msg_name), &to);
+    sockaddr to{};
+    const bool named = msg != nullptr && msg->msg_name != nullptr;
+    if (named) {
+        if (msg->msg_namelen < sizeof(OrbisNetSockaddrIn)) {
+            *Libraries::Kernel::__Error() = ORBIS_NET_EINVAL;
+            return -1;
         }
-        if (!(msg != nullptr && msg->msg_name != nullptr ? LocalLoopback(&to)
-                                                         : LocalLoopbackPeer(sock)) ||
+        convertOrbisNetSockaddrToPosix(static_cast<const OrbisNetSockaddr*>(msg->msg_name), &to);
+    }
+    if (LocalService::LocalRequested()) {
+        if (!(named ? LocalLoopback(&to) : LocalLoopbackPeer(sock)) ||
             !LocalServiceDatagramEndpoint(sock)) {
             return LocalUnreachable();
         }
     }
 
 #ifdef _WIN32
+    if (socket_type == SOCK_DGRAM) {
+        const auto generation = versus_generation.load();
+        if (generation && (!VersusRouteLive(generation) ||
+                           !(named ? VersusGuestDestination(to) : versus_guest_connected))) {
+            return LocalUnreachable();
+        }
+        std::vector<WSABUF> buffers;
+        if (!DatagramBuffers(msg, buffers, true)) {
+            return -1;
+        }
+        if ((flags & ORBIS_NET_MSG_DONTWAIT) && socket_is_ready(sock, false) <= 0) {
+            return -1;
+        }
+        DWORD sent = 0;
+        const auto count = static_cast<DWORD>(buffers.size());
+        const int result = named && generation == 0 ?
+            WSASendTo(sock, buffers.data(), count, &sent, 0, &to, sizeof(sockaddr_in), nullptr,
+                      nullptr) :
+            WSASend(sock, buffers.data(), count, &sent, 0, nullptr, nullptr);
+        return ConvertReturnErrorCode(result == 0 ? static_cast<int>(sent) : result);
+    }
     int totalSent = 0;
     bool waitAll = (flags & ORBIS_NET_MSG_WAITALL) != 0;
     bool dontWait = (flags & ORBIS_NET_MSG_DONTWAIT) != 0;
@@ -371,6 +488,19 @@ int PosixSocket::SendPacket(const void* msg, u32 len, int flags, const OrbisNetS
     }
 #endif
     const auto posix_flags = convertOrbisFlagsToPosix(socket_type, flags);
+#ifdef _WIN32
+    if (const auto generation = versus_generation.load(); generation != 0) {
+        sockaddr dest{};
+        if (to && tolen >= sizeof(OrbisNetSockaddrIn)) {
+            convertOrbisNetSockaddrToPosix(to, &dest);
+        }
+        if (!VersusRouteLive(generation) ||
+            !(to ? VersusGuestDestination(dest) : versus_guest_connected)) {
+            return LocalUnreachable();
+        }
+        return ConvertReturnErrorCode(::send(sock, static_cast<const char*>(msg), len, posix_flags));
+    }
+#endif
     if (LocalService::LocalRequested()) {
         sockaddr dest{};
         convertOrbisNetSockaddrToPosix(to, &dest);
@@ -393,6 +523,54 @@ int PosixSocket::ReceiveMessage(OrbisNetMsghdr* msg, int flags) {
     std::scoped_lock lock{receive_mutex};
 
 #ifdef _WIN32
+    if (socket_type == SOCK_DGRAM) {
+        if (LocalService::LocalRequested() && !LocalServiceDatagramEndpoint(sock)) {
+            return LocalUnreachable();
+        }
+        const auto generation = versus_generation.load();
+        if (generation && !VersusRouteLive(generation)) {
+            return LocalUnreachable();
+        }
+        std::vector<WSABUF> buffers;
+        if (!DatagramBuffers(msg, buffers, false)) {
+            return -1;
+        }
+        if ((flags & ORBIS_NET_MSG_DONTWAIT) && socket_is_ready(sock) <= 0) {
+            return -1;
+        }
+        DWORD received = 0;
+        DWORD native_flags = convertOrbisFlagsToPosix(socket_type, flags);
+        sockaddr from{};
+        int from_len = sizeof(from);
+        const int result = generation ?
+            WSARecv(sock, buffers.data(), static_cast<DWORD>(buffers.size()),
+                    &received, &native_flags, nullptr, nullptr) :
+            WSARecvFrom(sock, buffers.data(), static_cast<DWORD>(buffers.size()),
+                        &received, &native_flags, &from, &from_len, nullptr, nullptr);
+        const bool truncated = result != 0 && WSAGetLastError() == WSAEMSGSIZE;
+        if (result != 0 && !truncated) {
+            return ConvertReturnErrorCode(result);
+        }
+        if (truncated) {
+            received = 0;
+            for (const auto& part : buffers) {
+                received += part.len;
+            }
+        }
+        if (generation) {
+            if (!VersusRouteLive(generation)) {
+                return LocalUnreachable();
+            }
+            from = VersusGuestPeer();
+        }
+        if (msg->msg_name && msg->msg_namelen >= sizeof(OrbisNetSockaddrIn)) {
+            convertPosixSockaddrToOrbis(&from, static_cast<OrbisNetSockaddr*>(msg->msg_name));
+            msg->msg_namelen = sizeof(OrbisNetSockaddrIn);
+        }
+        constexpr int OrbisMsgTrunc = 0x10;
+        msg->msg_flags = truncated ? OrbisMsgTrunc : 0;
+        return static_cast<int>(received);
+    }
     int totalReceived = 0;
     bool waitAll = (flags & ORBIS_NET_MSG_WAITALL) != 0;
     bool dontWait = (flags & ORBIS_NET_MSG_DONTWAIT) != 0;
@@ -475,15 +653,37 @@ int PosixSocket::ReceivePacket(void* buf, u32 len, int flags, OrbisNetSockaddr* 
     if (LocalService::LocalRequested() && !LocalServiceDatagramEndpoint(sock)) {
         return LocalUnreachable();
     }
+#ifdef _WIN32
+    if (const auto generation = versus_generation.load(); generation != 0) {
+        if (!VersusRouteLive(generation)) {
+            return LocalUnreachable();
+        }
+        res = ::recv(sock, static_cast<char*>(buf), len, posix_flags);
+        if (res >= 0) {
+            if (!VersusRouteLive(generation)) {
+                return LocalUnreachable();
+            }
+            if (from && fromlen && *fromlen >= sizeof(OrbisNetSockaddrIn)) {
+                auto peer = VersusGuestPeer();
+                convertPosixSockaddrToOrbis(&peer, from);
+                *fromlen = sizeof(OrbisNetSockaddrIn);
+            }
+        }
+        return ConvertReturnErrorCode(res);
+    }
+#endif
     if (from == nullptr) {
         res = recv(sock, (char*)buf, len, posix_flags);
     } else {
         sockaddr addr{};
         socklen_t addrlen = sizeof(addr);
-        res = recvfrom(sock, (char*)buf, len, posix_flags, &addr,
-                       (fromlen && *fromlen <= sizeof(addr) ? (socklen_t*)fromlen : &addrlen));
-        if (res > 0)
+        res = recvfrom(sock, (char*)buf, len, posix_flags, &addr, &addrlen);
+        if (res >= 0 && (!fromlen || *fromlen >= sizeof(OrbisNetSockaddrIn))) {
             convertPosixSockaddrToOrbis(&addr, from);
+        }
+        if (res >= 0 && fromlen) {
+            *fromlen = sizeof(OrbisNetSockaddrIn);
+        }
     }
 
     return ConvertReturnErrorCode(res);
@@ -522,6 +722,16 @@ int PosixSocket::Connect(const OrbisNetSockaddr* addr, u32 namelen) {
     std::scoped_lock lock{m_mutex};
     sockaddr addr2;
     convertOrbisNetSockaddrToPosix(addr, &addr2);
+#ifdef _WIN32
+    if (const auto generation = versus_generation.load(); generation != 0) {
+        if (!addr || namelen < sizeof(OrbisNetSockaddrIn) || !VersusRouteLive(generation) ||
+            !VersusGuestDestination(addr2)) {
+            return LocalUnreachable();
+        }
+        versus_guest_connected = true;
+        return 0;
+    }
+#endif
     if (LocalService::LocalRequested() && !LocalLoopback(&addr2)) {
         LOG_INFO(Lib_Net, "Local service: connect outside loopback refused");
         return LocalUnreachable();
@@ -776,6 +986,22 @@ int PosixSocket::GetSocketOptions(int level, int optname, void* optval, u32* opt
 int PosixSocket::GetPeerName(OrbisNetSockaddr* name, u32* namelen) {
     std::scoped_lock lock{m_mutex};
 
+#ifdef _WIN32
+    if (const auto generation = versus_generation.load(); generation != 0) {
+        if (!VersusRouteLive(generation) || !versus_guest_connected) {
+            *Libraries::Kernel::__Error() = ORBIS_NET_ENOTCONN;
+            return -1;
+        }
+        if (!name || !namelen || *namelen < sizeof(OrbisNetSockaddrIn)) {
+            *Libraries::Kernel::__Error() = ORBIS_NET_EINVAL;
+            return -1;
+        }
+        auto peer = VersusGuestPeer();
+        convertPosixSockaddrToOrbis(&peer, name);
+        *namelen = sizeof(OrbisNetSockaddrIn);
+        return 0;
+    }
+#endif
     sockaddr addr;
     convertOrbisNetSockaddrToPosix(name, &addr);
     if (name != nullptr) {

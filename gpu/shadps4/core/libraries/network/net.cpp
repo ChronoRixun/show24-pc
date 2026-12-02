@@ -632,8 +632,9 @@ int PS4_SYSV_ABI sceNetEpollControl(OrbisNetId epollid, OrbisNetEpollFlag op, Or
                 magic_enum::enum_name(op), id);
 
     auto find_id = [&](OrbisNetId id) {
-        return std::ranges::find_if(epoll->events, [&](auto& el) { return el.first == id; });
+        return std::ranges::find_if(epoll->events, [&](const auto& el) { return el.id == id; });
     };
+    std::scoped_lock guard{*epoll->lock};
 
     switch (op) {
     case ORBIS_NET_EPOLL_CTL_ADD: {
@@ -663,16 +664,20 @@ int PS4_SYSV_ABI sceNetEpollControl(OrbisNetId epollid, OrbisNetEpollFlag op, Or
             }
 
 #ifndef __FreeBSD__
+            const u64 token = epoll->next_token++;
             epoll_event native_event = {.events = ConvertEpollEventsIn(event->events),
-                                        .data = {.fd = id}};
-            ASSERT(epoll_ctl(epoll->epoll_fd, EPOLL_CTL_ADD, *native_handle, &native_event) == 0);
-            epoll->events.emplace_back(id, *event);
+                                        .data = {.u64 = token}};
+            if (epoll_ctl(epoll->epoll_fd, EPOLL_CTL_ADD, *native_handle, &native_event) != 0) {
+                *sceNetErrnoLoc() = ORBIS_NET_EBADF;
+                return ORBIS_NET_ERROR_EBADF;
+            }
+            epoll->events.push_back({static_cast<u32>(id), *event, token});
 #endif
             break;
         }
         case Core::FileSys::FileType::Resolver: {
             epoll->async_resolutions.emplace_back(id);
-            epoll->events.emplace_back(id, *event);
+            epoll->events.push_back({static_cast<u32>(id), *event, 0});
             break;
         }
         default: {
@@ -713,9 +718,12 @@ int PS4_SYSV_ABI sceNetEpollControl(OrbisNetId epollid, OrbisNetEpollFlag op, Or
 
 #ifndef __FreeBSD__
             epoll_event native_event = {.events = ConvertEpollEventsIn(event->events),
-                                        .data = {.fd = id}};
-            ASSERT(epoll_ctl(epoll->epoll_fd, EPOLL_CTL_MOD, *native_handle, &native_event) == 0);
-            *it = {id, *event};
+                                        .data = {.u64 = it->token}};
+            if (epoll_ctl(epoll->epoll_fd, EPOLL_CTL_MOD, *native_handle, &native_event) != 0) {
+                *sceNetErrnoLoc() = ORBIS_NET_EBADF;
+                return ORBIS_NET_ERROR_EBADF;
+            }
+            it->event = *event;
 #endif
             break;
         }
@@ -754,8 +762,12 @@ int PS4_SYSV_ABI sceNetEpollControl(OrbisNetId epollid, OrbisNetEpollFlag op, Or
                 return ORBIS_NET_ERROR_EBADF;
             }
 #ifndef __FreeBSD__
-            ASSERT(epoll_ctl(epoll->epoll_fd, EPOLL_CTL_DEL, *native_handle, nullptr) == 0);
+            const int removed = epoll_ctl(epoll->epoll_fd, EPOLL_CTL_DEL, *native_handle, nullptr);
             epoll->events.erase(it);
+            if (removed != 0) {
+                *sceNetErrnoLoc() = ORBIS_NET_EBADF;
+                return ORBIS_NET_ERROR_EBADF;
+            }
 #endif
             break;
         }
@@ -824,7 +836,19 @@ int PS4_SYSV_ABI sceNetEpollWait(OrbisNetId epollid, OrbisNetEpollEvent* events,
     LOG_DEBUG(Lib_Net, "called, epollid = {} ({}), maxevents = {}, timeout = {}", epollid,
               epoll->name, maxevents, timeout);
 
-    int sockets_waited_on = (epoll->events.size() - epoll->async_resolutions.size()) > 0;
+    if (!events || maxevents <= 0) {
+        *sceNetErrnoLoc() = ORBIS_NET_EINVAL;
+        return ORBIS_NET_ERROR_EINVAL;
+    }
+    epoll_handle native_handle{};
+    bool sockets_waited_on;
+    {
+        std::scoped_lock guard{*epoll->lock};
+        native_handle = epoll->epoll_fd;
+        sockets_waited_on = std::ranges::any_of(epoll->events, [](const auto& registration) {
+            return registration.token != 0;
+        });
+    }
 
     std::vector<epoll_event> native_events{static_cast<size_t>(maxevents)};
     int result = ORBIS_OK;
@@ -832,10 +856,10 @@ int PS4_SYSV_ABI sceNetEpollWait(OrbisNetId epollid, OrbisNetEpollEvent* events,
 #ifdef __linux__
         const timespec epoll_timeout{.tv_sec = timeout / 1000000,
                                      .tv_nsec = (timeout % 1000000) * 1000};
-        result = epoll_pwait2(epoll->epoll_fd, native_events.data(), maxevents,
+        result = epoll_pwait2(native_handle, native_events.data(), maxevents,
                               timeout < 0 ? nullptr : &epoll_timeout, nullptr);
 #else
-        result = epoll_wait(epoll->epoll_fd, native_events.data(), maxevents,
+        result = epoll_wait(native_handle, native_events.data(), maxevents,
                             timeout < 0 ? timeout : timeout / 1000);
 #endif
     }
@@ -860,24 +884,30 @@ int PS4_SYSV_ABI sceNetEpollWait(OrbisNetId epollid, OrbisNetEpollEvent* events,
     } else if (result == 0) {
         LOG_TRACE(Lib_Net, "timed out");
     } else {
-        for (; i < result; ++i) {
-            const auto& current_event = native_events[i];
-            LOG_DEBUG(Lib_Net, "native_event[{}] = ( .events = {}, .data = {:#x} )", i,
+        std::scoped_lock guard{*epoll->lock};
+        for (int n = 0; n < result; ++n) {
+            const auto& current_event = native_events[n];
+            LOG_DEBUG(Lib_Net, "native_event[{}] = ( .events = {}, .data = {:#x} )", n,
                       current_event.events, current_event.data.u64);
-            const auto it = std::ranges::find_if(
-                epoll->events, [&](auto& el) { return el.first == current_event.data.fd; });
-            ASSERT(it != epoll->events.end());
+            const auto it = std::ranges::find_if(epoll->events, [&](const auto& registration) {
+                return registration.token == current_event.data.u64;
+            });
+            if (it == epoll->events.end()) {
+                continue;
+            }
             events[i] = {
                 .events = ConvertEpollEventsOut(current_event.events),
-                .ident = static_cast<u64>(current_event.data.fd),
-                .data = it->second.data,
+                .ident = it->id,
+                .data = it->event.data,
             };
             LOG_DEBUG(Lib_Net, "event[{}] = ( .events = {:#x}, .ident = {}, .data = {:#x} )", i,
                       events[i].events, events[i].ident, events[i].data.data_u64);
+            ++i;
         }
     }
 
     if (result >= 0) {
+        std::scoped_lock guard{*epoll->lock};
         while (!epoll->async_resolutions.empty()) {
             if (i == maxevents) {
                 break;
@@ -897,12 +927,14 @@ int PS4_SYSV_ABI sceNetEpollWait(OrbisNetId epollid, OrbisNetEpollEvent* events,
             }
 
             const auto it =
-                std::ranges::find_if(epoll->events, [&](auto& el) { return el.first == rid; });
-            ASSERT(it != epoll->events.end());
+                std::ranges::find_if(epoll->events, [&](const auto& el) { return el.id == rid; });
+            if (it == epoll->events.end()) {
+                continue;
+            }
             events[i] = {
                 .events = ORBIS_NET_EPOLLDESCID,
                 .ident = static_cast<u64>(rid),
-                .data = it->second.data,
+                .data = it->event.data,
             };
             LOG_DEBUG(Lib_Net, "event[{}] = ( .events = {:#x}, .ident = {}, .data = {:#x} )", i,
                       events[i].events, events[i].ident, events[i].data.data_u64);
