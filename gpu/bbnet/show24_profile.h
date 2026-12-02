@@ -43,6 +43,9 @@ inline constexpr uint64_t JoinMatchBeginSlot = 0x2a2b7d8;
 inline constexpr uint64_t JoinMatchBegin = 0xaa77d0;
 inline constexpr uint64_t NetmgrOpenSlot = 0x2a1f2a8;
 inline constexpr uint64_t NetmgrOpen = 0x91b880;
+// OnlineRoot + 0x18 holds the derived manager, whose Open is an override.
+inline constexpr uint64_t PrimaryNetmgrOpenSlot = 0x2a2d2b8;
+inline constexpr uint64_t PrimaryNetmgrOpen = 0xad3210;
 inline constexpr std::array<uint64_t, 4> BallgameSlots{0x2a595e0, 0x2a5c458, 0x2a75400, 0x2acf770};
 inline constexpr uint64_t Ballgame = 0xe329f0;
 inline constexpr uint64_t GameSession = 0x91ca00;
@@ -65,6 +68,7 @@ struct VtableCheck { uint64_t slot; uint64_t routine; };
 
 inline constexpr VtableCheck Vtables[]{
     {JoinMatchBeginSlot, JoinMatchBegin}, {NetmgrOpenSlot, NetmgrOpen},
+    {PrimaryNetmgrOpenSlot, PrimaryNetmgrOpen},
     {BallgameSlots[0], Ballgame}, {BallgameSlots[1], Ballgame},
     {BallgameSlots[2], Ballgame}, {BallgameSlots[3], Ballgame},
     {0x2a2b7e0, 0xaa7bf0}, {0x2a2c000, 0xaa9aa0}, {0x2a2be60, 0xaa8eb0},
@@ -91,6 +95,10 @@ inline constexpr ByteCheck Bytes[]{
     {0x9980b0, 12, "e443af103d515757c02e9f9ba1e550bac76ff028c760104b9615072fb7222956"},
     // descriptor session ID copied into netmgr.
     {0x91b8a1, 14, "bc7af71b79228fcfca7c198b68a4b77e68298a5250aeb07c85502250c068824a"},
+    // The root publishes the derived object and its constructor installs the override's vtable.
+    {0x997c0f, 9, "deff9feb3131cd96567e7c38999266f0194704d5416f74debaf00bd56578ddbb"},
+    {0xad3020, 10, "6eefdabf284eb744b4850afe788988d3e7da6b5f7873c63eea12e66690beaaa5"},
+    {0xad3245, 14, "bc7af71b79228fcfca7c198b68a4b77e68298a5250aeb07c85502250c068824a"},
     // GameSession type and native dispatch.
     {0x2c163c8, 4, "d88653f4a9bf3680b1a7f4a48f63fab514a7ae615b4cf6985d8d26d02ff42784"},
     {0x91bee8, 5, "284809e33c67fbc42ed60d2356be81051253f54f27a6c59420eae81dd3307859"},

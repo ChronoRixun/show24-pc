@@ -264,6 +264,9 @@ int PosixSocket::Bind(const OrbisNetSockaddr* addr, u32 addrlen) {
             const int result = ::connect(sock, &addr2, sizeof(sockaddr_in));
             if (result == 0) {
                 Show24::VersusMarkBound(route.generation);
+                std::printf("Show 24 PvP: bound gameplay UDP %s:%u to its tunnel on port %u\n",
+                            LocalService::LocalAddress(), Show24Versus::GamePort,
+                            ntohs(route.port_nbo));
             }
             return ConvertReturnErrorCode(result);
         }

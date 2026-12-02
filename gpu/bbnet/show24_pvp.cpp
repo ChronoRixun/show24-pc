@@ -39,6 +39,7 @@ struct Listener {
     u64 generation{};
     bool enabled{};
     bool connected{};
+    bool logged_rejection{};
 };
 static_assert(offsetof(Listener, owner) == 8);
 // The two words before the six virtual functions are the native vtable header.
@@ -119,15 +120,26 @@ bool ListenerLive(const Listener* self) {
 
 bool PS4_SYSV_ABI ListenerAccept(Listener* self, const void* endpoint) {
     std::scoped_lock guard{mutex};
-    return ListenerLive(self) && !self->connected && Show24::RelayTunnelReady() &&
-           EndpointIs(endpoint, htonl(Show24Versus::GamePeer.addr),
-                      htons(Show24Versus::GamePeer.port));
+    if (!ListenerLive(self) || self->connected) {
+        return false;
+    }
+    const bool ready = Show24::RelayTunnelReady();
+    const bool peer = EndpointIs(endpoint, htonl(Show24Versus::GamePeer.addr),
+                                 htons(Show24Versus::GamePeer.port));
+    if ((!ready || !peer) && !self->logged_rejection) {
+        self->logged_rejection = true;
+        std::printf("Show 24 PvP: %.8s admission refused (relay ready=%d, paired peer=%d)\n",
+                    state.fixture.match_id.c_str(), ready, peer);
+    }
+    return ready && peer;
 }
 
 void PS4_SYSV_ABI ListenerConnected(Listener* self, void* connection) {
     std::scoped_lock guard{mutex};
     if (ListenerLive(self) && !self->connected) {
         self->connected = true;
+        std::printf("Show 24 PvP: %.8s host accepted paired RDP connection\n",
+                    state.fixture.match_id.c_str());
         using Fn = void PS4_SYSV_ABI (*)(Listener*, void*);
         // The native callback attaches the sink and takes the two references its callers expect.
         GuestFunction<Fn>(Base::ListenerConnected)(self, connection);
@@ -156,16 +168,21 @@ u64 PS4_SYSV_ABI Open(void* netmgr, void* desc, void* c, void* d, void* e, void*
         if (ReadField(desc, Base::DescriptorSessionId, id) &&
             LocalService::ResolveLoopback(LocalService::LocalAddress(), address)) {
             std::scoped_lock guard{mutex};
-            if (OnOpen(state, true, id, EndpointIs(static_cast<const u8*>(desc) + Base::Endpoint,
-                                                   address, htons(LocalService::GamePort())),
-                       tunnel_port && Show24::RelayTunnelReady(), Now())) {
+            const bool own_endpoint = EndpointIs(static_cast<const u8*>(desc) + Base::Endpoint,
+                                                 address, htons(LocalService::GamePort()));
+            const bool ready = tunnel_port && Show24::RelayTunnelReady();
+            if (OnOpen(state, true, id, own_endpoint, ready, Now())) {
                 owner = netmgr;
                 std::printf("Show 24 PvP: %.8s native game-control open\n",
                             state.fixture.match_id.c_str());
+            } else if (state.phase == Phase::Armed) {
+                std::printf("Show 24 PvP: %.8s game-control open stayed native (session id=%d, local endpoint=%d, relay ready=%d)\n",
+                            state.fixture.match_id.c_str(), id == state.fixture.id,
+                            own_endpoint, ready);
             }
         }
     }
-    return GuestFunction<Vcall>(Base::NetmgrOpen)(netmgr, desc, c, d, e, f);
+    return GuestFunction<Vcall>(Base::PrimaryNetmgrOpen)(netmgr, desc, c, d, e, f);
 }
 
 u64 PS4_SYSV_ABI Ballgame(void* a, void* b, void* c, void* d, void* e, void* f) {
@@ -203,6 +220,10 @@ void PS4_SYSV_ABI GameSession(void* netmgr, const void* message) {
                                                         htons(Show24Versus::GamePeer.port)),
                                   Show24::RelayTunnelReady(), Now());
     if (action == SessionAction::Stock) {
+        if (state.Pending() && PrimaryIs(netmgr)) {
+            std::printf("Show 24 PvP: %.8s GameSession stayed native (Open owned=%d, session id=%d)\n",
+                        state.fixture.match_id.c_str(), owner == netmgr, SameDescriptor(netmgr));
+        }
         guard.unlock();
         original_session(netmgr, message);
         return;
@@ -585,7 +606,7 @@ extern "C" int show24_pvp_install(unsigned char* image, uint64_t size) {
     listener_vtable[6] = reinterpret_cast<uintptr_t>(&ListenerConnected);
     listener_vtable[7] = reinterpret_cast<uintptr_t>(&ListenerDisconnected);
     SetField(image, Base::JoinMatchBeginSlot, reinterpret_cast<uintptr_t>(&JoinMatch));
-    SetField(image, Base::NetmgrOpenSlot, reinterpret_cast<uintptr_t>(&Open));
+    SetField(image, Base::PrimaryNetmgrOpenSlot, reinterpret_cast<uintptr_t>(&Open));
     for (const auto slot : Base::BallgameSlots) {
         SetField(image, slot, reinterpret_cast<uintptr_t>(&Ballgame));
     }
