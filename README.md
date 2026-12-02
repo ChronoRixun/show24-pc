@@ -16,6 +16,8 @@ listed under [Credits](#credits). What this port adds is listed under
 
 **Status:** first release, [set-v0.1.0](https://github.com/ChronoRixun/show24-pc/releases/tag/set-v0.1.0), playable through the show-pc launcher 1.1.0 and later.
 
+**Community:** join [The Show PC Community on Discord](https://discord.gg/uJ729Q9TYJ) for help and news.
+
 ## What you will need
 
 - Windows 10 (1903 or later) or 11, 64-bit, and a graphics card with Vulkan support and current drivers.
