@@ -192,7 +192,7 @@ static bool LocalServiceDatagramEndpoint(net_socket s) {
     }
     endpoint = {};
     endpoint.sin_family = AF_INET;
-    endpoint.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    endpoint.sin_addr.s_addr = LocalService::LocalBindAddress();
     if (::bind(s, raw, sizeof(endpoint)) == 0) {
         return true;
     }
@@ -228,7 +228,7 @@ int PosixSocket::Bind(const OrbisNetSockaddr* addr, u32 addrlen) {
         if (addr2.sa_family != AF_INET || in->sin_addr.s_addr != htonl(INADDR_ANY)) {
             return LocalUnreachable();
         }
-        in->sin_addr.s_addr = htonl(INADDR_LOOPBACK); // wildcard binds become loopback binds
+        in->sin_addr.s_addr = LocalService::LocalBindAddress();
     }
     return ConvertReturnErrorCode(::bind(sock, &addr2, sizeof(sockaddr_in)));
 }

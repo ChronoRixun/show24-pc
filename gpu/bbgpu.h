@@ -52,6 +52,7 @@ void bbgpu_trophy_notify(int grade, const char *game, const char *name, const vo
  * (0 ok). verify: title, eboot.bin and preparation record, exits on mismatch. trust_record: the
  * verified build's trust record offset. install_trust: the local CA into that record. */
 int local_service_request(const char *ca_path, const char *title);
+int local_service_set_address(const char *address);
 uint64_t local_service_trust_record(void);
 int local_service_requested(void);
 void local_service_login_seen(void);

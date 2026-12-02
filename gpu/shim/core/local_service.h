@@ -21,7 +21,10 @@ bool LocalActive();
 // The game's service names and loopback literals resolve to loopback (the title's own loopback
 // address for its service names, network byte order); false for anything else.
 bool ResolveLoopback(std::string_view host, u32& address_nbo);
-// The title's loopback address as text ("127.0.0.1" until a build is verified) and web port.
+// The verified instance's service address, or the title's default address.
 const char* LocalAddress();
+// Localhost and wildcard binds use the explicit instance, or 127.0.0.1 by default.
+const char* LocalhostAddress();
+u32 LocalBindAddress(); // network byte order
 u16 WebPort();
 } // namespace LocalService

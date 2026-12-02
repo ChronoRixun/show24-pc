@@ -960,7 +960,7 @@ static s32 RunRealHttpRequest(const SendRequestPlan& plan_in, HttpResponse& out_
                 plan.port = LocalService::WebPort();
                 plan.host = LocalService::LocalAddress();
             } else if (plan.host == "localhost") {
-                plan.host = "127.0.0.1";
+                plan.host = LocalService::LocalhostAddress();
             }
         }
         if (plan.scheme == "https" && !ORBIS_HTTP_HAS_HTTPS) {

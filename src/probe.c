@@ -1484,7 +1484,7 @@ int main(int argc, char **argv) {
     runtime_memory_reserve();
     runtime_thread_tcb_offset();
 #endif
-    int cpu_only = 0, strict_imports = 0, list_missing = 0;
+    int cpu_only = 0, strict_imports = 0, list_missing = 0, local_address_given = 0;
     unsigned timeout_seconds = 10;
     const char *content_profile=NULL, *app0=NULL, *user_dir=NULL, *patch_file=NULL, *guest_argv_file=NULL, *trophy_dir=NULL;
     for (int i = 2; i < argc; ++i) {
@@ -1506,6 +1506,13 @@ int main(int argc, char **argv) {
                 fprintf(stderr, "%s: CA file not found\n", option); return 1;
             }
         }
+        else if (!strcmp(argv[i], "--local-service-address")) {
+            if (i+1>=argc || local_service_set_address(argv[++i])) {
+                fprintf(stderr, "--local-service-address requires one IPv4 loopback address\n");
+                return 1;
+            }
+            local_address_given=1;
+        }
         else { fprintf(stderr, "Unknown option: %s\n", argv[i]); return 1; }
     }
     if (argc < 2) {
@@ -1524,6 +1531,10 @@ int main(int argc, char **argv) {
             values[i]=(uint32_t)p[0]|(uint32_t)p[1]<<8|(uint32_t)p[2]<<16|(uint32_t)p[3]<<24;
         }
         runtime_content_configure(values);
+    }
+    if (local_address_given && !local_service_requested()) {
+        fprintf(stderr, "--local-service-address requires --local-service-ca\n");
+        return 1;
     }
     char app_serial[16]="";
     if (app0) {

@@ -113,6 +113,8 @@ constexpr std::string_view Marker = "-----BEGIN CERTIFICATE-----";
 
 std::filesystem::path local_ca;
 const char* required_title{}; // --show23-local-ca: CUSA35521 only
+std::array<char, INET_ADDRSTRLEN> instance_address{};
+u32 instance_address_nbo{};
 std::atomic<bool> requested{};
 std::atomic<const Build*> selected{};
 std::atomic<uintptr_t> local_main{};
@@ -222,7 +224,16 @@ bool LocalActive() {
 }
 const char* LocalAddress() {
     const Build* build = selected.load();
+    if (build && instance_address[0]) {
+        return instance_address.data();
+    }
     return build ? build->address : "127.0.0.1";
+}
+const char* LocalhostAddress() {
+    return selected.load() && instance_address[0] ? instance_address.data() : "127.0.0.1";
+}
+u32 LocalBindAddress() {
+    return selected.load() && instance_address[0] ? instance_address_nbo : htonl(INADDR_LOOPBACK);
 }
 u16 WebPort() {
     const Build* build = selected.load();
@@ -242,12 +253,12 @@ bool ResolveLoopback(std::string_view host, u32& address) {
     });
     const Build* build = selected.load();
     if (name == "localhost") {
-        address = htonl(INADDR_LOOPBACK);
+        address = LocalBindAddress();
         return true;
     }
     if (build && (name == build->hosts[0] || name == build->hosts[1])) {
         in_addr ip{};
-        if (inet_pton(AF_INET, build->address, &ip) != 1) {
+        if (inet_pton(AF_INET, LocalAddress(), &ip) != 1) {
             return false;
         }
         address = ip.s_addr;
@@ -261,6 +272,17 @@ bool ResolveLoopback(std::string_view host, u32& address) {
     return false;
 }
 } // namespace LocalService
+
+extern "C" int local_service_set_address(const char* address) {
+    in_addr ip{};
+    if (instance_address[0] || !address || inet_pton(AF_INET, address, &ip) != 1 ||
+        (ntohl(ip.s_addr) >> 24) != 127 ||
+        !inet_ntop(AF_INET, &ip, instance_address.data(), instance_address.size())) {
+        return -1;
+    }
+    instance_address_nbo = ip.s_addr;
+    return 0;
+}
 
 // title: nullptr for any build in the table, or the one title a legacy option requires.
 extern "C" int local_service_request(const char* ca_path, const char* title) {
@@ -320,7 +342,6 @@ extern "C" void local_service_verify(const char* app0, const char* boot_file, co
         Refuse(required_title ? "local mode needs --app0 with CUSA35521 version 01.00"
                               : "this title or version has no local service");
     }
-    selected = build;
     const std::filesystem::path game{app0};
     std::string digest;
     if (!HashFile(game / "eboot.bin", build->main_size, digest) || digest != build->main_sha256) {
@@ -337,6 +358,7 @@ extern "C" void local_service_verify(const char* app0, const char* boot_file, co
         analysis.value("source_bytes", u64{0}) != build->main_size) {
         Refuse("the boot image was not prepared from this eboot.bin");
     }
+    selected = build;
     std::printf("Local service: %s %s executable verified (size and SHA-256)\n", build->title,
                 build->version);
 }
@@ -433,7 +455,7 @@ extern "C" void local_service_install_trust(unsigned char* image, uint64_t bytes
     // event queued here was consumed before the game registered its callback).
     std::printf("Local service: local CA installed in the main image (record %zu bytes); "
                 "service hosts resolve to %s:%u/%u\n",
-                original.size(), build->address, build->game_port, build->web_port);
+                original.size(), LocalService::LocalAddress(), build->game_port, build->web_port);
     std::fflush(stdout);
 #else
     (void)image;
