@@ -47,7 +47,12 @@ typedef struct {
 } GuestStat;
 _Static_assert(sizeof(GuestStat)==120,"FreeBSD stat layout");
 
-typedef struct { char *names; size_t count, *offsets; unsigned char *types; } Listing;
+typedef struct {
+    char *names;
+    size_t count, *offsets, capacity, bytes, name_capacity;
+    unsigned char *types;
+    int synthetic;
+} Listing;
 typedef struct { int used, host; Listing *dir; size_t position; char path[512]; } File;
 typedef struct { char guest[64]; char host[512]; } Mount;
 static File files[MAX_FILES];
@@ -78,11 +83,13 @@ void runtime_file_unmount(const char *guest) {
 }
 static char user_root[512]="user";
 const char *runtime_file_user_dir(void) { return user_root; }
+static void configure_mods(const char *app0);
 void runtime_file_configure(const char *app0,const char *user) {
     char path[600];
     snprintf(user_root,sizeof(user_root),"%s",user);
     runtime_file_mount("/app0",app0);
     runtime_file_mount("/hostapp",app0);
+    configure_mods(app0);
     /* download1: MLB The Show 24 keeps its music archive there (SOTSMusicArchive). */
     const char *writable[]={"temp0","download0","download1","data"};
     mkdir(user,0755);
@@ -94,6 +101,25 @@ void runtime_file_configure(const char *app0,const char *user) {
     }
 }
 #ifndef _WIN32
+/* The caller has already terminated the component at its next slash. */
+static int match_case_component(char *path,char *component) {
+    char saved=component[-1];
+    component[-1]=0;
+    DIR *d=opendir(component-1==path ? "/" : path);
+    component[-1]=saved;
+    if (!d) return 0;
+    size_t length=strlen(component);
+    int found=0;
+    struct dirent *entry;
+    while ((entry=readdir(d))) {
+        if (strlen(entry->d_name)!=length || strcasecmp(entry->d_name,component)) continue;
+        memcpy(component,entry->d_name,length);
+        found=1;
+        break;
+    }
+    closedir(d);
+    return found;
+}
 /* PS4 (and Windows) paths ignore case, Linux's do not: the game asks for
  * cubemap/train-wreck-a/Train_Wreck_a_07.dds, the dump has train_wreck_a_07.dds. Only when the
  * exact path is missing, each missing component below the mount (path+root) is matched without
@@ -106,20 +132,9 @@ static void fix_case(char *path,size_t root) {
     while (*p) {
         char *end=strchr(p,'/');
         if (end) *end=0;
-        if (stat(path,&s)) {
-            char saved=p[-1];
-            p[-1]=0;
-            DIR *d=opendir(p-1==path ? "/" : path);
-            p[-1]=saved;
-            int found=0;
-            if (d) {
-                struct dirent *e;
-                while ((e=readdir(d))) if (!strcasecmp(e->d_name,p) && strlen(e->d_name)==strlen(p)) {
-                    memcpy(p,e->d_name,strlen(p)); found=1; break;
-                }
-                closedir(d);
-            }
-            if (!found) { if (end) *end='/'; return; }
+        if (stat(path,&s) && !match_case_component(path,p)) {
+            if (end) *end='/';
+            return;
         }
         if (!end) return;
         *end='/'; p=end+1;
@@ -170,28 +185,44 @@ static int host_flags(int flags) {
     return r|O_CLOEXEC;
 }
 static void free_listing(Listing *l) { if (l) { free(l->names); free(l->offsets); free(l->types); free(l); } }
-static Listing *list_directory(const char *path) {
+static void listing_add(Listing *l,const char *name,size_t length,unsigned char type) {
+    if (l->count==l->capacity) {
+        l->capacity=l->capacity ? l->capacity*2 : 64;
+        l->offsets=realloc(l->offsets,l->capacity*sizeof(*l->offsets));
+        l->types=realloc(l->types,l->capacity);
+    }
+    size_t needed=l->bytes+length+1;
+    if (needed>l->name_capacity) {
+        l->name_capacity=needed*2;
+        l->names=realloc(l->names,l->name_capacity);
+    }
+    if (!l->offsets || !l->types || !l->names) { fputs("Out of memory listing directory\n",stderr); exit(1); }
+    memcpy(l->names+l->bytes,name,length);
+    l->names[l->bytes+length]=0;
+    l->offsets[l->count]=l->bytes;
+    l->types[l->count++]=type;
+    l->bytes=needed;
+}
+static int mod_path_info(const char *path,int *directory);
+static Listing *list_directory(const char *path,int redirected) {
     DIR *d=opendir(path);
     if (!d) return NULL;
     Listing *l=calloc(1,sizeof(*l));
-    size_t capacity=0,bytes=0,cap_names=0;
     struct dirent *e;
     while (l && (e=readdir(d))) {
-        size_t n=strlen(e->d_name)+1;
-        if (l->count==capacity) {
-            capacity=capacity ? capacity*2 : 64;
-            l->offsets=realloc(l->offsets,capacity*sizeof(size_t));
-            l->types=realloc(l->types,capacity);
+        if (redirected) {
+            char child[1300]; int directory;
+            snprintf(child,sizeof(child),"%s/%s",path,e->d_name);
+            if (!strcmp(e->d_name,".") || !strcmp(e->d_name,"..")) directory=1;
+            else if (mod_path_info(child,&directory)) continue;
+            listing_add(l,e->d_name,strlen(e->d_name),directory ? 4 : 8);
+            continue;
         }
-        if (bytes+n>cap_names) { cap_names=(bytes+n)*2; l->names=realloc(l->names,cap_names); }
-        if (!l->offsets || !l->types || !l->names) { fputs("Out of memory listing directory\n",stderr); exit(1); }
-        memcpy(l->names+bytes,e->d_name,n);
-        l->offsets[l->count]=bytes;
 #ifdef _WIN32
         /* MinGW's dirent has no d_type. */
-        char child[1100]; HostStat entry;
+        char child[1300]; HostStat entry;
         snprintf(child,sizeof(child),"%s/%s",path,e->d_name);
-        l->types[l->count]=host_stat(child,&entry) ? 0 : S_ISDIR(entry.st_mode) ? 4 : S_ISREG(entry.st_mode) ? 8 : 0;
+        unsigned char type=host_stat(child,&entry) ? 0 : S_ISDIR(entry.st_mode) ? 4 : S_ISREG(entry.st_mode) ? 8 : 0;
 #else
         unsigned char type=e->d_type;
         if (type==DT_LNK || type==DT_UNKNOWN) {
@@ -199,9 +230,9 @@ static Listing *list_directory(const char *path) {
             if (!fstatat(dirfd(d),e->d_name,&entry,0))
                 type=S_ISDIR(entry.st_mode) ? DT_DIR : S_ISREG(entry.st_mode) ? DT_REG : type;
         }
-        l->types[l->count]=type==DT_DIR ? 4 : type==DT_REG ? 8 : type==DT_LNK ? 10 : 0;
+        type=type==DT_DIR ? 4 : type==DT_REG ? 8 : type==DT_LNK ? 10 : 0;
 #endif
-        ++l->count; bytes+=n;
+        listing_add(l,e->d_name,strlen(e->d_name),type);
     }
     closedir(d);
     return l;
@@ -248,28 +279,322 @@ static int game_path(const char *p) {
     return (!strncmp(p,"/app0",5) && (!p[5] || p[5]=='/')) ||
            (!strncmp(p,"/hostapp",8) && (!p[8] || p[8]=='/'));
 }
+/* Launcher manifests use slash-separated UTF-8 paths and one tab-delimited
+ * record per entry. Both source roots are chosen by the host, not the pack. */
+#define MOD_PATH_LIMIT 480
+#define MOD_RULE_LIMIT 4096
+typedef struct {
+    char kind, directory;
+    size_t length;
+    char guest[MOD_PATH_LIMIT+1], source[MOD_PATH_LIMIT+1];
+} ModRule;
+typedef struct {
+    size_t first;
+    int active, synthetic, redirected;
+    char relative[1024];
+} ModView;
+static ModRule *mod_rules;
+static size_t mod_count;
+static char mod_root[1024], mod_game_root[1024];
+static int mod_trace_enabled;
+
+static int mod_relative_valid(const char *path) {
+    const size_t length=strlen(path);
+    if (!length || length>1023) return 0;
+    for (const char *p=path; ; ) {
+        size_t n=strcspn(p,"/");
+        if (!n || n>255 || p[n-1]=='.' || p[n-1]==' ') return 0;
+        for (size_t i=0;i<n;++i)
+            if ((unsigned char)p[i]<32 || p[i]==127 || strchr("\\:<>\"|?*",p[i])) return 0;
+        size_t stem=0;
+        while (stem<n && p[stem]!='.') ++stem;
+        while (stem && p[stem-1]==' ') --stem;
+        if (stem==3 && (!strncasecmp(p,"CON",3) || !strncasecmp(p,"AUX",3) ||
+                        !strncasecmp(p,"PRN",3) || !strncasecmp(p,"NUL",3))) return 0;
+        if (stem>=4 && (!strncasecmp(p,"COM",3) || !strncasecmp(p,"LPT",3)) &&
+            ((stem==4 && p[3]>='0' && p[3]<='9') ||
+             (stem==5 && (unsigned char)p[3]==0xc2 && strchr("\xb9\xb2\xb3",p[4])))) return 0;
+        if (stem==6 && (!strncasecmp(p,"CONIN$",6))) return 0;
+        if (stem==7 && (!strncasecmp(p,"CONOUT$",7))) return 0;
+        if (!p[n]) return 1;
+        p+=n+1;
+    }
+}
+
+static int mod_path_info(const char *path,int *directory) {
+#ifdef _WIN32
+    DWORD attrs=GetFileAttributesA(path);
+    if (attrs==INVALID_FILE_ATTRIBUTES) return compat_errno_from_win32(GetLastError());
+    if (attrs&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DEVICE)) return EACCES;
+    *directory=(attrs&FILE_ATTRIBUTE_DIRECTORY)!=0;
+#else
+    struct stat s;
+    if (lstat(path,&s)) return errno ? errno : EIO;
+    if (!S_ISDIR(s.st_mode) && !S_ISREG(s.st_mode)) return EACCES;
+    *directory=S_ISDIR(s.st_mode);
+#endif
+    return 0;
+}
+
+/* Check each component below the chosen root, including any suffix read
+ * through a folder redirect. Reparse points and symlinks cannot supply bytes. */
+static int mod_source(const char *root,const char *relative,const char *suffix,
+                      char *out,size_t size,int *directory) {
+    size_t prefix=strlen(root);
+    if ((size_t)snprintf(out,size,"%s/%s%s",root,relative,suffix)>=size) return ENAMETOOLONG;
+    if (!mod_relative_valid(out+prefix+1)) return EACCES;
+    int e=mod_path_info(root,directory);
+    if (e || !*directory) return e ? e : ENOTDIR;
+    for (char *component=out+prefix+1; ; ) {
+        char *end=component+strcspn(component,"/");
+        char saved=*end;
+        *end=0;
+        e=mod_path_info(out,directory);
+#ifndef _WIN32
+        if (e==ENOENT && match_case_component(out,component)) e=mod_path_info(out,directory);
+#endif
+        *end=saved;
+        if (e || !saved) return e;
+        if (!*directory) return ENOTDIR;
+        component=end+1;
+    }
+}
+
+/* Bounded line reader with explicit NUL refusal. EOF is legal after a record. */
+static int mod_line(FILE *file,char *line,size_t capacity) {
+    size_t n=0;
+    int c;
+    while ((c=fgetc(file))!=EOF && c!='\n') {
+        if (!c || n+2==capacity) return -1;
+        line[n++]=(char)c;
+    }
+    if (ferror(file)) return -1;
+    if (c==EOF && !n) return 0;
+    if (n && line[n-1]=='\r') --n;
+    line[n]=0;
+    return 1;
+}
+
+static void configure_mods(const char *app0) {
+    free(mod_rules);
+    mod_rules=NULL;
+    mod_count=0;
+    const char *manifest=getenv("BB_MODS_MANIFEST");
+    if (!manifest || !*manifest) return;
+    const char *trace=getenv("BB_MOD_TRACE");
+    mod_trace_enabled=trace && *trace=='1';
+    FILE *file=NULL;
+    ModRule *rules=NULL;
+    size_t count=0, capacity=0;
+    const char *name=manifest;
+    for (const char *p=manifest;*p;++p)
+#ifdef _WIN32
+        if (*p=='/' || *p=='\\') name=p+1;
+#else
+        if (*p=='/') name=p+1;
+#endif
+    size_t root_length=(size_t)(name-manifest);
+    /* Preserve the trailing separator for a drive or filesystem root. */
+    if (root_length>=sizeof(mod_root) || strlen(app0)>=sizeof(mod_game_root)) goto invalid;
+    if (root_length) {
+        memcpy(mod_root,manifest,root_length);
+        mod_root[root_length]=0;
+    } else strcpy(mod_root,".");
+    strcpy(mod_game_root,app0);
+    int directory;
+    if (mod_path_info(manifest,&directory) || directory || !(file=fopen(manifest,"rb"))) goto invalid;
+    char line[2*MOD_PATH_LIMIT+6], resolved[1024];
+    if (mod_line(file,line,sizeof(line))!=1 || strcmp(line,"BBMODS1")) goto invalid;
+    int status;
+    while ((status=mod_line(file,line,sizeof(line)))==1) {
+        if (count==MOD_RULE_LIMIT || (line[0]!='F' && line[0]!='R') || line[1]!='\t') goto invalid;
+        char *guest=line+2, *source=strchr(guest,'\t');
+        if (!source) goto invalid;
+        *source++=0;
+        if (strlen(guest)>MOD_PATH_LIMIT || strlen(source)>MOD_PATH_LIMIT ||
+            !mod_relative_valid(guest) || !mod_relative_valid(source)) goto invalid;
+        if (line[0]=='F' && (!strchr(source,'/') || *source=='.')) goto invalid;
+        const int e=mod_source(line[0]=='F' ? mod_root : mod_game_root,source,"",
+                               resolved,sizeof(resolved),&directory);
+        if (e || (line[0]=='F' && directory)) goto invalid;
+        if (count==capacity) {
+            capacity=capacity ? capacity*2 : 16;
+            ModRule *next=realloc(rules,capacity*sizeof(*rules));
+            if (!next) goto invalid;
+            rules=next;
+        }
+        ModRule *rule=&rules[count++];
+        rule->kind=line[0];
+        rule->directory=(char)directory;
+        rule->length=strlen(guest);
+        strcpy(rule->guest,guest);
+        strcpy(rule->source,source);
+    }
+    if (status<0) goto invalid;
+    fclose(file);
+    mod_rules=rules;
+    mod_count=count;
+    if (count) printf("Mods: loaded %zu overlay entries\n",count);
+    return;
+invalid:
+    if (file) fclose(file);
+    free(rules);
+    fputs("Mods: rejected invalid overlay manifest\n",stderr);
+}
+
+/* Match on component boundaries and collapse guest separators/dot components.
+ * The original guest path is still used for ordinary mount translation. */
+static int mod_guest_relative(const char *guest,char *out,size_t size) {
+    if (*guest=='/') {
+        guest=strchr(guest+1,'/');
+        if (!guest) guest="";
+    }
+    size_t used=0;
+    while (*guest) {
+#ifdef _WIN32
+        size_t n=strcspn(guest,"/\\");
+#else
+        size_t n=strcspn(guest,"/");
+#endif
+        if (n && !(n==1 && *guest=='.')) {
+            if (n==2 && guest[0]=='.' && guest[1]=='.') return EACCES;
+            if (used+n+1>=size) return ENAMETOOLONG;
+            if (used) out[used++]='/';
+            memcpy(out+used,guest,n);
+            used+=n;
+        }
+        guest+=n;
+        if (*guest) ++guest;
+    }
+    out[used]=0;
+    return 0;
+}
+
+static int mod_prefix(const char *path,const char *prefix,size_t n) {
+    return !n || (!strncasecmp(path,prefix,n) && (!path[n] || path[n]=='/'));
+}
+
+/* Highest priority ancestor supplies the backing subtree. A more recent
+ * descendant can create a virtual directory over a missing path or file. */
+static int read_path(const char *guest,char *out,size_t size,ModView *view) {
+    view->first=0;
+    view->active=view->synthetic=view->redirected=0;
+    if (!mod_count || !game_path(guest)) return translate(guest,out,size);
+    int e=mod_guest_relative(guest,view->relative,sizeof(view->relative));
+    if (e) return e;
+    const size_t n=strlen(view->relative);
+    size_t child=0;
+    const ModRule *selected=NULL;
+    for (size_t i=mod_count;i>0;--i) {
+        const ModRule *rule=&mod_rules[i-1];
+        if (mod_prefix(view->relative,rule->guest,rule->length)) {
+            selected=rule;
+            view->first=i;
+            break;
+        }
+        if (rule->length>n && mod_prefix(rule->guest,view->relative,n)) child=i;
+    }
+    view->active=selected || child;
+    if (!view->active) return translate(guest,out,size);
+    int directory=0;
+    if (selected) {
+        const char *suffix=view->relative+selected->length;
+        if (*suffix && !selected->directory) {
+            e=ENOTDIR;
+            for (size_t i=view->first;i<mod_count;++i)
+                if (mod_prefix(mod_rules[i].guest,selected->guest,selected->length)) {
+                    e=ENOENT;
+                    break;
+                }
+        }
+        else {
+            e=mod_source(selected->kind=='F' ? mod_root : mod_game_root,selected->source,suffix,out,size,&directory);
+            if (!e && !*suffix && directory!=selected->directory) e=EACCES;
+            view->redirected=selected->kind=='R' && directory;
+        }
+    } else {
+        HostStat info;
+        e=translate(guest,out,size);
+        if (!e) {
+            if (host_stat(out,&info)) e=errno;
+            else directory=S_ISDIR(info.st_mode);
+        }
+    }
+    if (child && ((!e && !directory) || e==ENOENT || e==ENOTDIR)) {
+        view->synthetic=1;
+        return 0;
+    }
+    if (!e && selected && mod_trace_enabled) {
+        static unsigned traced;
+        if (__atomic_fetch_add(&traced,1,__ATOMIC_RELAXED)<32)
+            printf("Mods: mapped %s -> %s\n",guest,selected->source);
+    }
+    return e;
+}
+
+static void synthetic_stat(GuestStat *out) {
+    memset(out,0,sizeof(*out));
+    out->mode=0040555;
+    out->nlink=1;
+    out->blksize=4096;
+}
+
+static void merge_mod_listing(Listing *listing,const ModView *view) {
+    if (!view->active) return;
+    size_t n=strlen(view->relative);
+    for (size_t i=view->first;i<mod_count;++i) {
+        const ModRule *rule=&mod_rules[i];
+        if (rule->length<=n || !mod_prefix(rule->guest,view->relative,n)) continue;
+        const char *child=rule->guest+n+(n!=0);
+        size_t length=strcspn(child,"/");
+        char guest[1024], host[1024];
+        snprintf(guest,sizeof(guest),"/app0/%.*s",(int)(child+length-rule->guest),rule->guest);
+        ModView next;
+        HostStat info;
+        if (read_path(guest,host,sizeof(host),&next) || (!next.synthetic && host_stat(host,&info))) continue;
+        unsigned char type=next.synthetic || S_ISDIR(info.st_mode) ? 4 : 8;
+        size_t j=0;
+        for (;j<listing->count;++j) {
+            const char *name=listing->names+listing->offsets[j];
+            if (strlen(name)==length && !strncasecmp(name,child,length)) {
+                listing->types[j]=type;
+                break;
+            }
+        }
+        if (j==listing->count) listing_add(listing,child,length,type);
+    }
+}
+
 /* All operations return >=0 or -(host errno); wrappers adapt the convention. */
 static int64_t do_open(const char *guest,int flags,int mode) {
     if (game_path(guest) && (flags & (3|0x8|0x400|0x800))) return -EROFS;
     char path[1024];
-    int e=translate(guest,path,sizeof(path));
+    ModView view;
+    int e=read_path(guest,path,sizeof(path),&view);
     if (e) return -e;
     /* O_CREAT on a read-only mount opens an existing file for reading, as FreeBSD does (U1
        reads its sound configuration this way); only creating a new file fails. */
     if (game_path(guest) && (flags & 0x200)) {
         HostStat existing;
-        if (host_stat(path,&existing)) return -EROFS;
+        if (!view.synthetic && host_stat(path,&existing)) return -EROFS;
         flags&=~0x200;
     }
+    HostStat s={0};
+    Listing *dir=NULL;
+    int host=-1;
+    if (view.synthetic) {
+        dir=calloc(1,sizeof(*dir));
+        if (!dir) return -ENOMEM;
+        dir->synthetic=1;
+        listing_add(dir,".",1,4);
+        listing_add(dir,"..",2,4);
+    } else {
 #ifdef _WIN32
     /* Windows cannot open a directory as a CRT descriptor: directories are listings only. */
     (void)mode;
-    HostStat s;
-    Listing *dir=NULL;
-    int host=-1;
     if (!host_stat(path,&s) && S_ISDIR(s.st_mode)) {
         if (flags&3) return -EISDIR;
-        if (!(dir=list_directory(path))) return -EACCES;
+        if (!(dir=list_directory(path,view.redirected))) return -EACCES;
     } else if (flags&0x20000) {
         e=errno==ENOENT ? ENOENT : ENOTDIR;
         if (e==ENOENT) { ++missing; printf("Runtime: open(%s) -> not found\n",guest); }
@@ -284,16 +609,20 @@ static int64_t do_open(const char *guest,int flags,int mode) {
         if (host_fstat(host,&s)) memset(&s,0,sizeof(s));
     }
 #else
-    int host=open(path,host_flags(flags),mode ? mode : 0644);
+    host=open(path,host_flags(flags),mode ? mode : 0644);
     if (host<0) {
         e=errno;
         if (e==ENOENT) { ++missing; printf("Runtime: open(%s) -> not found\n",guest); }
         return -e;
     }
-    struct stat s;
-    Listing *dir=NULL;
-    if (!fstat(host,&s) && S_ISDIR(s.st_mode)) dir=list_directory(path);
+    if (!host_fstat(host,&s) && S_ISDIR(s.st_mode) && !(dir=list_directory(path,view.redirected))) {
+        e=errno;
+        close(host);
+        return -(e ? e : ENOMEM);
+    }
 #endif
+    }
+    if (dir) merge_mod_listing(dir,&view);
     pthread_mutex_lock(&lock);
     int fd=-1;
     for (int i=3;i<MAX_FILES;++i) if (!files[i].used) { fd=i; break; }
@@ -304,7 +633,7 @@ static int64_t do_open(const char *guest,int flags,int mode) {
     pthread_mutex_unlock(&lock);
     if (audio_trace() && strstr(guest,"sound")) printf("Audio trace: open(%s) -> fd %d, %lld bytes\n",guest,fd,(long long)s.st_size);
     const char *mod_trace=getenv("BB_MOD_TRACE"), *mod_root=getenv("BB_MODS_DIR");
-    if (mod_trace && mod_trace[0]=='1' && mod_root) {
+    if (mod_trace && mod_trace[0]=='1' && mod_root && !view.synthetic) {
         char actual[PATH_MAX],root[PATH_MAX];
         static unsigned traced;
         if (realpath(path,actual) && realpath(mod_root,root)) {
@@ -442,6 +771,12 @@ static int64_t do_lseek(int fd,int64_t offset,int whence) {
     return r<0 ? -errno : r;
 }
 static int64_t do_fstat(int fd,GuestStat *out) {
+    File *file=get(fd);
+    if (file && file->dir && file->dir->synthetic) {
+        if (!out) return -EFAULT;
+        synthetic_stat(out);
+        return 0;
+    }
     int h=host_fd(fd);
     HostStat s;
 #ifdef _WIN32
@@ -449,7 +784,8 @@ static int64_t do_fstat(int fd,GuestStat *out) {
         File *f=get(fd); char path[1024];
         if (!f || !f->dir) return -EBADF;
         if (!out) return -EFAULT;
-        if (translate(f->path,path,sizeof(path)) || host_stat(path,&s)) return -EBADF;
+        ModView view;
+        if (read_path(f->path,path,sizeof(path),&view) || host_stat(path,&s)) return -EBADF;
         convert_stat(&s,out); return 0;
     }
 #else
@@ -461,9 +797,11 @@ static int64_t do_fstat(int fd,GuestStat *out) {
 }
 static int64_t do_stat(const char *guest,GuestStat *out) {
     char path[1024]; HostStat s;
-    int e=translate(guest,path,sizeof(path));
+    ModView view;
+    int e=read_path(guest,path,sizeof(path),&view);
     if (e) return -e;
     if (!out) return -EFAULT;
+    if (view.synthetic) { synthetic_stat(out); return 0; }
     if (host_stat(path,&s)) return -errno;
     convert_stat(&s,out); return 0;
 }
@@ -544,8 +882,11 @@ static int64_t do_truncate(const char *guest,int64_t length) {
 static int64_t do_fsync(int fd) { int h=host_fd(fd); if (h<0) return -EBADF; return fsync(h) ? -errno : 0; }
 static int64_t do_access(const char *guest,int mode) {
     char path[1024];
-    int e=translate(guest,path,sizeof(path));
+    ModView view;
+    int e=read_path(guest,path,sizeof(path),&view);
     if (e) return -e;
+    if (view.active && (mode&2)) return -EROFS;
+    if (view.synthetic) return 0;
 #ifdef _WIN32
     return access(path,mode&6) ? -errno : 0; /* X_OK is invalid for the CRT */
 #else

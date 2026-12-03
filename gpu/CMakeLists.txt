@@ -301,15 +301,24 @@ if (WIN32)
 endif()
 
 # Explicit test targets; neither launches the game nor needs a Vulkan device.
+add_executable(file-mods-test EXCLUDE_FROM_ALL ../tests/test_file_mods.c)
+set_target_properties(file-mods-test PROPERTIES C_STANDARD 11 C_EXTENSIONS OFF)
+target_compile_options(file-mods-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+target_link_libraries(file-mods-test PRIVATE -pthread)
+if (WIN32)
+    target_sources(file-mods-test PRIVATE ../src/compat_win.c)
+    target_link_libraries(file-mods-test PRIVATE bcrypt)
+endif()
+
 add_executable(motion-history-test EXCLUDE_FROM_ALL ../tests/test_motion_history.cpp)
 target_compile_options(motion-history-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
-target_include_directories(motion-history-test PRIVATE ..)
+target_compile_options(motion-history-test PRIVATE -iquote "${CMAKE_CURRENT_SOURCE_DIR}/..")
 add_executable(motion-shader-test EXCLUDE_FROM_ALL ../tests/test_motion_shaders.cpp ../tests/test_gpu_runtime_stubs.cpp)
 target_include_directories(motion-shader-test PRIVATE shim shadps4 third_party/gcn/include)
 target_link_libraries(motion-shader-test PRIVATE bbgpu)
 add_executable(ui-composition-test EXCLUDE_FROM_ALL ../tests/test_ui_composition.cpp)
 target_compile_options(ui-composition-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
-target_include_directories(ui-composition-test PRIVATE ..)
+target_compile_options(ui-composition-test PRIVATE -iquote "${CMAKE_CURRENT_SOURCE_DIR}/..")
 
 add_executable(scene-resolution-test EXCLUDE_FROM_ALL ../tests/test_scene_resolution.cpp ../tests/test_gpu_runtime_stubs.cpp)
 target_include_directories(scene-resolution-test PRIVATE shim shadps4 third_party/gcn/include)
@@ -337,9 +346,11 @@ add_executable(pascal-interp-test EXCLUDE_FROM_ALL ../tests/test_pascal_interpol
     ../tests/test_gpu_runtime_stubs.cpp)
 target_include_directories(pascal-interp-test PRIVATE shim shadps4 third_party/gcn/include)
 target_link_libraries(pascal-interp-test PRIVATE bbgpu)
+
 if (WIN32)
-    target_compile_definitions(pascal-interp-test PRIVATE sigjmp_buf=jmp_buf)
-    target_link_libraries(pascal-interp-test PRIVATE onecore)
+    foreach(renderer_test motion-shader-test scene-resolution-test taa-shader-test camera-motion-test pascal-interp-test)
+        target_link_libraries(${renderer_test} PRIVATE onecore)
+    endforeach()
 endif()
 
 # bbport: FSR 4 benchmark outside the game (tools/fsr4_bench.cpp): ninja -C out/gpu fsr4-bench.

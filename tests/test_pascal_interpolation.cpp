@@ -11,10 +11,6 @@
 #include "shader_recompiler/ir/passes/ir_passes.h"
 #include "shader_recompiler/profile.h"
 
-#ifdef _WIN32
-extern "C" void bb_longjmp(void*, int) { std::abort(); }
-#endif
-
 int main(int argc, char** argv) {
     using namespace Shader;
     Info info{};
