@@ -17,8 +17,9 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
-SITE = 'https://mlb23.theshow.com'
-IMAGE_HOSTS = {'mlb23.theshow.com', 'theshownationsite-production-active-storage.s3.amazonaws.com'}
+SITE_HOST = 'mlb24.theshow.com'
+SITE = 'https://' + SITE_HOST
+IMAGE_HOSTS = {SITE_HOST, 'theshownationsite-production-active-storage.s3.amazonaws.com'}
 DATE = re.compile(r'\d{4}-\d{2}-\d{2}\Z')
 UUID = re.compile(r'[a-f0-9]{32}\Z')
 ASSET = re.compile(r'AS_([A-Z0-9_]+)_([0-9]+)\.WEBP\Z', re.I | re.ASCII)
@@ -31,7 +32,7 @@ def is_live(card):
 def card_ids(cards):
     remaining = {c['uuid'] for c in cards if not is_live(c)}
     found = {}
-    # Covers the observed publisher IDs (~39,000–61,000) with headroom.
+    # Covers the observed Show 24 publisher IDs with headroom.
     # Hash decimal IDs once and retain only hashes requested by the catalogue.
     for item_id in range(1, 100001):
         if not remaining:
@@ -120,7 +121,7 @@ def roster_identity(decoder, name, blocks, teams, edition):
 
 
 def update_records(decoder, stats, update):
-    """Records of the 1.21 tables, unless the active roster already is the update's."""
+    """Records of the update tables, unless the active roster already is the update's."""
     if not update:
         return
     folder = Path(update) / 'FRONTEND/STATS'
@@ -362,9 +363,9 @@ def people(rows):
     return list(groups.values())
 
 
-# The 1.00 roster gives current players their age in the 2023 season. Legend
+# The 1.00 roster gives current players their age in the 2024 season. Legend
 # and era versions carry the age of their era instead.
-ROSTER_SEASON = 2023
+ROSTER_SEASON = 2024
 OUTFIELD = {'LF', 'CF', 'RF'}
 
 
@@ -432,9 +433,7 @@ def match_physical(card, by_height, places, births):
 
 
 def special_cards(site, pictures, decoder, stats, base, update, teams, live, positions, rarities,
-                  update_roster=None):
-    if update_roster is None:
-        update_roster = os.environ.get('SHOW23_UPDATE_ROSTER_SPECIALS') == '1'
+                  update_roster=False):
     by_name = defaultdict(list)
     by_height = defaultdict(list)
     for row in roster_identities(decoder, stats, base, update, teams, live, update_roster):
@@ -520,7 +519,8 @@ def complete_catalogue(root):
                 continue
             try:
                 manifest = read_json(folder / 'manifest.json')
-                if manifest.get('complete') is not True or manifest.get('date') != folder.name:
+                if (manifest.get('complete') is not True or manifest.get('date') != folder.name
+                        or manifest.get('source') != SITE_HOST):
                     continue
                 cards = validate_cards(read_json(folder / 'items-mlb_card.json'))
                 if len(cards) == manifest.get('cards') and len({c['uuid'] for c in cards}) == len(cards):
@@ -533,7 +533,7 @@ def complete_catalogue(root):
 def allowed_image_url(url):
     parts = urlsplit(url)
     return (parts.scheme == 'https' and parts.netloc in IMAGE_HOSTS and
-            (parts.netloc != 'mlb23.theshow.com' or parts.path.startswith('/rails/active_storage/')))
+            (parts.netloc != SITE_HOST or parts.path.startswith('/rails/active_storage/')))
 
 
 class ImageRedirect(HTTPRedirectHandler):
@@ -672,6 +672,66 @@ def convert_cached_pictures(art):
     return converted
 
 
+PICTURE_EXTENSIONS = ('.webp', '.png', '.jpg')
+
+
+def earlier_picture_folders(root, folder):
+    """The picture folders of the other import days, newest first."""
+    try:
+        return [other / 'art' / 'img' for other in sorted(Path(root).iterdir(), reverse=True)
+                if other < folder and DATE.fullmatch(other.name) and (other / 'art' / 'img').is_dir()]
+    except OSError:
+        return []
+
+
+def reuse_picture(art, uuid, earlier):
+    """Take a card's pictures from an earlier import day (a hard link, else a copy) instead of downloading."""
+    for source in earlier:
+        taken = False
+        for extension in PICTURE_EXTENSIONS:
+            path = source / (uuid + extension)
+            try:
+                if not path.is_file() or path.is_symlink() or path.stat().st_size > 2 * 1024 * 1024:
+                    continue
+                data = path.read_bytes()
+            except OSError:
+                continue
+            if picture_suffix(data) != extension:
+                continue
+            target = art / (uuid + extension)
+            try:
+                os.link(path, target)
+            except OSError:
+                atomic_write(target, data)
+            taken = True
+        if taken:
+            return True
+    return False
+
+
+def missing_pictures(art, cards, base, update, earlier=()):
+    """The (uuid, url) of each picture to download: not a Live card, not in the game files, from the
+    publisher's site, and neither in this import's folder nor taken from an earlier import's."""
+    on_disc = disc_pictures(base, update)
+    ids = card_ids(cards)
+    wanted = []
+    reused = 0
+    for card in cards:
+        uuid = card['uuid']
+        url = card.get('img')
+        if is_live(card) or ids.get(uuid) in on_disc or not isinstance(url, str):
+            continue
+        if not allowed_image_url(url):
+            continue
+        if any((art / (uuid + ext)).is_file() for ext in PICTURE_EXTENSIONS):
+            continue
+        if reuse_picture(art, uuid, earlier):
+            reused += 1
+            continue
+        wanted.append((uuid, url))
+    return wanted, reused
+
+
 def import_day(root):
     today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     if root.is_dir():
@@ -699,6 +759,10 @@ def import_catalogue(root, base, update, pictures=False, *, fetch=None, output=p
         path = raw / f'items-mlb_card-p{number:03d}.json'
         try:
             pages, batch = validate_page(read_json(path), number, total)
+            # The earlier Show 24 importer wrote Show 23 pages into this same cache.
+            if any(isinstance(card.get('img'), str) and
+                   urlsplit(card['img']).netloc == 'mlb23.theshow.com' for card in batch):
+                raise ValueError('cached page belongs to another title')
         except (OSError, ValueError):
             data = fetch(f'{SITE}/apis/items.json?type=mlb_card&page={number}')
             pages, batch = validate_page(json.loads(data), number, total)
@@ -713,27 +777,25 @@ def import_catalogue(root, base, update, pictures=False, *, fetch=None, output=p
     if pictures:
         art = folder / 'art' / 'img'
         art.mkdir(parents=True, exist_ok=True)
-        on_disc = disc_pictures(base, update)
-        ids = card_ids(cards.values())
-        for card in cards.values():
-            uuid = card['uuid']
-            url = card.get('img')
-            if is_live(card) or ids.get(uuid) in on_disc or not isinstance(url, str):
-                continue
-            if not allowed_image_url(url):
-                continue
-            if any((art / (uuid + ext)).is_file() for ext in ('.webp', '.png', '.jpg')):
-                continue
+        wanted, reused = missing_pictures(art, cards.values(), base, update, earlier_picture_folders(root, folder))
+        if reused:
+            output(f'import: reused {reused} pictures from an earlier import')
+        # "import: pictures N/M" counts the downloads; launchers that predate it ignore the line.
+        fetched = 0
+        output(f'import: pictures 0/{len(wanted)} 0 bytes')
+        for done, (uuid, url) in enumerate(wanted, 1):
             data = fetch(url, picture=True)
             extension = picture_suffix(data)
             if extension:
                 atomic_write(art / (uuid + extension), data)
+                fetched += len(data)
+            output(f'import: pictures {done}/{len(wanted)} {fetched} bytes')
         convert_cached_pictures(art)
     write_json(folder / 'items-mlb_card.json', list(cards.values()))
     write_json(folder / 'manifest.json', {
         'complete': True, 'cards': len(cards), 'date': day,
         'finished_utc': datetime.datetime.now(datetime.timezone.utc).isoformat(),
-        'pages': total, 'source': 'mlb23.theshow.com',
+        'pages': total, 'source': SITE_HOST,
     })
     output(f'import: done {len(cards)} cards')
 

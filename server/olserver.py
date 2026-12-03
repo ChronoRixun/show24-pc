@@ -22,13 +22,16 @@
 # Optional public catalogue: python server\olserver.py import-cards --install <folder> [--pictures]
 # The install launcher passes --show23-local-ca with the ca.pem from data\profiles\default\server.
 # Development runs keep their own working folder outside the install layout.
-import asyncio, base64, csv, datetime, hashlib, json, math, os, random, re, secrets, ssl, struct, sys, tempfile, time, zipfile
+import asyncio, base64, csv, datetime, hashlib, ipaddress, json, math, os, random, re, secrets, ssl, struct, sys, tempfile, time, zipfile
 import xml.etree.ElementTree as ET
 from collections import ChainMap, Counter
 from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
 from uuid import uuid4
+
+DEFAULT_ADDRESS = '127.0.0.24'
+
 
 class ServerLayout(NamedTuple):
     install: str | None
@@ -41,6 +44,7 @@ class ServerLayout(NamedTuple):
     messages: str
     catalogue: str
     executables: tuple = ()
+    address: str = DEFAULT_ADDRESS
 
 
 def install_option(args):
@@ -58,16 +62,46 @@ def install_option(args):
     return install, command
 
 
+def instance_option(args):
+    instance = None
+    command = []
+    it = iter(args)
+    for arg in it:
+        if arg == '--instance' or arg.startswith('--instance='):
+            value = next(it, '') if arg == '--instance' else arg.split('=', 1)[1]
+            if not value or value.startswith('--') or instance is not None:
+                sys.exit('give one IPv4 loopback address with --instance')
+            instance = value
+        else:
+            command.append(arg)
+    return instance, command
+
+
 TITLE_ID = 'CUSA43942'
 GAME_BUILD = os.environ.get('SHOW24_BUILD', '0100')
+# Diagnostics: SHOW24_LOG_REPLIES="universal_profile.,online.,arena_created_player." logs the reply body
+# (first 2 KB) of every request whose name starts with one of the prefixes.
+REPLY_LOG_PREFIXES = tuple(part.strip() for part in os.environ.get('SHOW24_LOG_REPLIES', '').split(',')
+                           if part.strip())
 if GAME_BUILD not in ('0100', '0121'):
     sys.exit('SHOW24_BUILD must be 0100 or 0121')
 
 
-def resolve_layout(here, root, install):
+def resolve_layout(here, root, install, *, instance=None):
+    address = DEFAULT_ADDRESS if instance is None else instance
+    try:
+        if not ipaddress.IPv4Address(address).is_loopback:
+            raise ValueError()
+    except ValueError:
+        sys.exit('--instance requires an IPv4 loopback address')
+    alternate = address != DEFAULT_ADDRESS
     packaged_table = os.path.join(here, 'tables', f'ol-messages-{TITLE_ID}-{GAME_BUILD}.csv')
     if install is None:
         work = os.path.join(root, 'work')
+        logs = os.path.join(root, 'logs', 'server')
+        if alternate:
+            work = os.path.join(work, 'instances', address)
+            logs = os.path.join(logs, address)
         base = os.environ.get('SHOW24_BASE')
         update = os.environ.get('SHOW24_UPDATE') or None
         if not base or not os.path.isdir(base):
@@ -75,9 +109,8 @@ def resolve_layout(here, root, install):
         if update is not None and not os.path.isdir(update):
             sys.exit('development layout: SHOW24_UPDATE is not a folder')
         return ServerLayout(None, os.path.abspath(base), update and os.path.abspath(update),
-                            work, os.path.join(work, 'state.json'),
-                            os.path.join(root, 'logs', 'server'), os.path.join(here, 'replies'),
-                            packaged_table, os.path.join(work, 'import-cache'))
+                            work, os.path.join(work, 'state.json'), logs, os.path.join(here, 'replies'),
+                            packaged_table, os.path.join(work, 'import-cache'), address=address)
 
     data = os.path.join(install, 'data')
     record_path = os.path.join(data, 'games', TITLE_ID, 'game.json')
@@ -111,12 +144,13 @@ def resolve_layout(here, root, install):
         sys.exit('install layout: packaged replies folder is missing beside olserver.py')
     if not os.path.isfile(packaged_table):
         sys.exit('install layout: packaged tables/ol-messages.csv is missing beside olserver.py')
-    work = os.path.join(data, 'profiles', 'default', 'server')
+    work = os.path.join(data, 'profiles', address if alternate else 'default', 'server')
+    logs = os.path.join(data, 'logs', address) if alternate else os.path.join(data, 'logs')
+    catalogue = os.path.join(work if alternate else data, 'import-cache')
     return ServerLayout(install, base, update, work, os.path.join(work, 'state.json'),
-                        os.path.join(data, 'logs'), replies, packaged_table,
-                        os.path.join(data, 'import-cache'),
+                        logs, replies, packaged_table, catalogue,
                         tuple(json.dumps(record.get(kind, {}).get('executable'), sort_keys=True)
-                              for kind in ('base', 'update')))
+                              for kind in ('base', 'update')), address)
 
 
 def load_adjacent(module_name):
@@ -146,17 +180,18 @@ def use_vendor(vendor):
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)  # the repository folder (server is one level down)
 _install, _command_args = install_option(sys.argv[1:] if __name__ == '__main__' else [])
+_instance, _command_args = instance_option(_command_args)
 if _command_args[:1] == ['setup']:
     sys.exit(load_adjacent('manual_mode').setup_cli(_install, _command_args[1:]))
 use_vendor(os.path.join(HERE, 'vendor'))
-LAYOUT = globals().get('_INHERITED_LAYOUT') or resolve_layout(HERE, ROOT, _install)
+LAYOUT = globals().get('_INHERITED_LAYOUT') or resolve_layout(HERE, ROOT, _install, instance=_instance)
 WORK = LAYOUT.work
 REPLIES_DIR = LAYOUT.replies
 LOGDIR = LAYOUT.logs
 CATALOGUE_DIR = LAYOUT.catalogue
 HOSTS = ['production.mlb.mlbtheshow.net', 'production.mlb24.mlbtheshow.net']
 # The runtime's local service resolves this title's service names to its own loopback address.
-ADDRESS = '127.0.0.24'
+ADDRESS = LAYOUT.address
 PORT = 10000
 ACCOUNT_ID = 0x0123456789abcdef  # the emulator's local account id (scout_online.h)
 USER_NAME = 'ScoutLocal'
@@ -344,9 +379,9 @@ def auth_ticket(w):
     return w.string(expiry()).raw(b'SCOUT-AUTH-TKT01').blob(b'scout-token').blob(b'scout-signature')
 
 
-def session_ticket(w):
+def session_ticket(w, name=USER_NAME):
     # two 64-bit numbers, name, expiry, 16 bytes, two blocks
-    return (w.u64(ACCOUNT_ID).u64(ACCOUNT_ID).string(USER_NAME).string(expiry())
+    return (w.u64(ACCOUNT_ID).u64(ACCOUNT_ID).string(name).string(expiry())
             .raw(b'SCOUT-SESS-TKT01').blob(b'scout-session').blob(b'scout-signature'))
 
 
@@ -356,9 +391,9 @@ def build_auth_result():
     return frame('olAuthLoginResultV3', w.u32(0).string('').u64(0))
 
 
-def build_account_response():
+def build_account_response(name=USER_NAME):
     w = Writer().u8(0)
-    return frame('olAccountLoginResponse', session_ticket(w))
+    return frame('olAccountLoginResponse', session_ticket(w, name))
 
 
 def build_service_answer():
@@ -2625,7 +2660,7 @@ def affinity_upload_clubs(state, record):
     setup, _affinity_lineup = _affinity_lineup, None
     if setup and setup[0] == ids:
         return setup[1]
-    return affinity_squad_clubs(current_squad(state.get('squad') or default_squad()))
+    return affinity_squad_clubs(current_squad(active_saved_squad(state) or default_squad()))
 
 
 def affinity_grant_tiers(state, division, points):
@@ -2777,7 +2812,7 @@ def match_stat_cards(state, record, card_ids=None):
     if card_ids is None:
         ids = [record['ids'][side] for side in SUMMARY_SIDES]
         setup = _affinity_lineup
-        card_ids = setup[2] if setup and len(setup) == 3 and setup[0] == ids else squad_ids(state.get('squad') or {})
+        card_ids = setup[2] if setup and len(setup) == 3 and setup[0] == ids else squad_ids(active_saved_squad(state) or {})
     if not card_ids:
         return {}
     selected, cards = set(card_ids), {}
@@ -2981,7 +3016,7 @@ def owned_parallel_levels(state, owned=None):
     if not editions:
         return {}
     if owned is None:
-        owned = cards(state)
+        owned = playable_cards(state)
     levels = {}
     for card in owned:
         uuid = card['uuid']
@@ -3042,7 +3077,7 @@ def settle_batting_pxp(state, record, won, receipt, *, card_ids=None):
     if not match_cards:
         return gains
     try:
-        owned = {card['uuid'] for card in cards(state) if card['quantity'] > 0}
+        owned = {card['uuid'] for card in playable_cards(state) if card['quantity'] > 0}
     except (OSError, ValueError, KeyError, TypeError, struct.error):
         return gains   # A catalogue problem must not prevent the game from settling.
     updates = []
@@ -3127,12 +3162,19 @@ def xp_grant_amount(index, difficulty):
     return -magnitude if base < 0 else magnitude
 
 
-def xp_grant_answer(body):
+def xp_grant_answer(body, *, record_grants=True):
     # Writers 0x164ec70 / 0x167f040: count, 18-byte entries, zero and send time (two u64s).
     r = Reader(body)
     n = r.u32()
     if r.left() != n * 18 + 16:
         raise ValueError(f'XP grant count {n} does not match body length {len(body)}')
+    if not record_grants:
+        profile = load_state(migrate_team=False).get('profile', {})
+        xp = profile.get('xp', 0)
+        level, prog, into, need = up_levels(xp)
+        answer = (Writer().u32(xp).u32(level).u32(prog).u32(profile.get('prestige', 0))
+                  .u32(into).u32(need).u8(1).u64(0))
+        return frame('olUniversalProfileXPGrantEventResponse', answer), 'DD Casual result-only progression'
     state = load_state()
     p = state.setdefault('profile', {})
     mark = p.get('grant_mark', {})
@@ -3225,17 +3267,18 @@ def game_create(params, game_data=None):
     return '<response/>'
 
 
-def view_post_game(params):
+def view_post_game(params, *, consume=True):
     # 0xbfbd30 reads every threshold and the newly crossed tiers. Generic rewards
     # stay empty so only the dedicated tier widgets see the Stubs and packs.
     state = load_state()
     p = state.setdefault('profile', {})
-    earned = max(0, p.get('pending_xp', 0))
+    earned = max(0, p.get('pending_xp', 0)) if consume else 0
     before = program_tickets(p)
     after = before + earned
-    p['program_tickets'], p['last_game_tickets'], p['pending_xp'] = after, earned, 0
     season = effective_season_path()
-    grant_program_tiers(state, after, season)
+    if consume:
+        p['program_tickets'], p['last_game_tickets'], p['pending_xp'] = after, earned, 0
+        grant_program_tiers(state, after, season)
     response = ET.Element('response')
     post = mini_node(response, 'post_game', earned_tickets=earned)
     ET.SubElement(post, 'rewards')
@@ -3253,7 +3296,8 @@ def view_post_game(params):
         else:
             program_extra(extras, 'reward', tier.stubs)
     reply = mini_xml(response)
-    save_state(state)
+    if consume:
+        save_state(state)
     return reply
 
 
@@ -3346,14 +3390,13 @@ def arena_state(params):
 
 
 # ---------------------------------------------------------------- cards and the squad
-# A card of the site catalogue (snapshots\\theshow23-site, local) is joined to a player of the
-# roster we serve by name; the roster gives the player number, the catalogue the card's ratings.
+# The disc provides the Live Series pool and player identities for imported special editions.
 # The account's collection is every card that has a roster player ("all") or the user's real
 # collection from the inventory snapshot ("mine"). FIRST ATTEMPT, NOT YET CONFIRMED BY THE GAME:
 # the meaning of team_id, roster_player_id, position and new_position in a card entry is read
 # from the handlers and the front-end script (see HANDOFF) but has not been seen working.
 COLLECTION = 'all'
-CARD_SOURCE = 'disc'  # Show 24 cards come from the disc roster (no site catalogue)
+CARD_SOURCE = 'disc'
 RARITY_ID = {'Common': 0, 'Bronze': 1, 'Silver': 2, 'Gold': 3, 'Diamond': 4}
 FIELD_NUMBER = {'SP': 0, 'RP': 0, 'CP': 0, 'C': 1, '1B': 2, '2B': 3, '3B': 4, 'SS': 5, 'LF': 6, 'CF': 7, 'RF': 8, 'DH': 9}
 RATINGS = ['ovr', 'stamina', 'pitching_clutch', 'hits_per_bf', 'k_per_bf', 'bb_per_bf', 'hr_per_bf', 'pitch_velocity',
@@ -3461,7 +3504,7 @@ def choose_disc_starter(pool):
             pictured = {int(key) for key in json.load(file)}
     except (OSError, ValueError):
         pictured = set()
-    commons = sorted((c for c in pool if c['rarity'] == 'Common'),
+    commons = sorted((c for c in pool if c['rarity'] == 'Common' and not c.get('imported_special')),
                      key=lambda c: (c['roster_player_id'] not in pictured, c['ovr'], c['roster_player_id']))
     chosen = []
     names = set()
@@ -3523,12 +3566,12 @@ def load_disc_cards():
     prepare_disc_roster()
     with open(derived_roster_path('disc-cards.json'), encoding='utf-8') as file:
         pool = sorted(json.load(file), key=lambda c: (-c['ovr'], c['name'], c['roster_player_id']))
-    starter = load_state().get('disc_starter')
+    starter = load_state(migrate_team=False).get('disc_starter')
     if starter is None:
         starter, _ = choose_disc_starter(pool)
     starter = set(starter)
     owned = [c for c in pool if c['uuid'] in starter]
-    if LAYOUT.install and os.path.isdir(CATALOGUE_DIR):
+    if os.path.isdir(CATALOGUE_DIR):
         add_imported_specials(pool)
     return owned, pool
 
@@ -3629,6 +3672,49 @@ def all_cards():
     return _all_cards
 
 
+@lru_cache(maxsize=8)
+def read_unlock_setting(path):
+    """Hold the profile setting for the lifetime of this Play server."""
+    try:
+        with open(path, 'rb') as file:
+            raw = file.read(4097)
+        if len(raw) > 4096:
+            return False
+        pairs = json.loads(raw.decode('utf-8'), object_pairs_hook=tuple)
+    except (OSError, ValueError, RecursionError):
+        return False
+    return (isinstance(pairs, tuple) and len(pairs) == 1
+            and pairs[0][0] == 'unlock_all_cards' and pairs[0][1] is True)
+
+
+def unlock_all_cards_enabled():
+    return read_unlock_setting(os.path.join(WORK, 'unlock-all-cards.json'))
+
+
+_playable_cards_cache = None
+
+
+def playable_cards(state=None):
+    """Overlay one copy of each edition for play, preserving earned copy counts."""
+    if not unlock_all_cards_enabled():
+        return cards(state)
+    global _playable_cards_cache
+    state = load_state() if state is None else state
+    catalogue = all_cards()
+    earned = cards(state)
+    quantities = {row['uuid']: row['quantity'] for row in earned}
+    if _playable_cards_cache is not None:
+        old_catalogue, old_quantities, rows = _playable_cards_cache
+        if old_catalogue is catalogue and old_quantities == quantities:
+            return rows
+    rows = []
+    for card in catalogue:
+        quantity = max(1, quantities.get(card['uuid'], 0))
+        rows.append(card if card['quantity'] == quantity else dict(card, quantity=quantity))
+    _playable_cards_cache = catalogue, quantities, rows
+    return rows
+
+
 ACTIONSHOT_DIR = os.path.join(LAYOUT.base, 'PS4', 'UI', 'ART', 'ACTIONSHOTS')
 # Programme pictures on the disc are <prefix>_<TEAM>_[n_]LAST_FIRST (GUESS from the badge names)
 SERIES_SHOT = {'All-Star': 'AS', 'Rookie': 'RC', 'Veteran': 'V', 'Breakout': 'B', '2nd Half Heroes': '2H', 'Postseason': 'P'}
@@ -3703,16 +3789,19 @@ def card_attrs(c, *, parallels=None, **extra):
 
 def pick_squad(pool=None):
     """Best card per fielding position, then bench, five starters and eight relievers."""
-    pool = cards() if pool is None else pool
+    pool = playable_cards() if pool is None else pool
     used = set()
+    players = set()
 
     def take(test, count=1):
         out = []
         for c in pool:
             if len(out) == count:
                 break
-            if c['name'] not in used and test(c):       # one card per person in a squad
+            player = c.get('roster_player_id') or c['name']
+            if c['name'] not in used and player not in players and test(c):
                 used.add(c['name'])
+                players.add(player)
                 out.append(c)
         return out
     lineup = []
@@ -3741,12 +3830,20 @@ def card_by_id(item_id):
     return None
 
 
-def squad_state():
-    state = load_state()
-    sq = state.get('squad')
+def squad_storage_key(key='squad'):
+    return 'unlocked_' + key if unlock_all_cards_enabled() else key
+
+
+def active_saved_squad(state):
+    return state.get(squad_storage_key()) or state.get('squad')
+
+
+def squad_state(state=None):
+    state = load_state() if state is None else state
+    sq = active_saved_squad(state)
     if not sq:
         sq = default_squad()
-        if sq['lineup']:
+        if sq['lineup'] and not unlock_all_cards_enabled():
             state['squad'] = sq
             save_state(state)
     return sq
@@ -3782,14 +3879,14 @@ def _place(sq, group, slot):
     return places if 0 <= slot < len(places) else None
 
 
-def assign_squad_slot(sq, q):
+def assign_squad_slot(sq, q, *, owned_ids=None):
     group = q.get('type', 'lineup')
     try:
         slot, new_id = int(q.get('slot', -1)), int(q.get('item_mlb_player_id', -1))
     except (TypeError, ValueError):
         slot, new_id = -1, -1
     places = _place(sq, group, slot)
-    if places is not None and card_by_id(new_id):
+    if places is not None and (owned_ids is None or new_id in owned_ids) and card_by_id(new_id):
         old = places[slot][0] if group == 'lineup' else places[slot]
         # a card that already sits elsewhere in the squad changes places with the one it replaces
         for g in GROUPS:
@@ -3808,10 +3905,12 @@ def assign_squad_slot(sq, q):
 
 
 def squad_assign(params):
+    from copy import deepcopy
     state = load_state()
-    sq = squad_state()
-    if assign_squad_slot(sq, params_of(params)):
-        state['squad'] = sq
+    sq = deepcopy(squad_state(state))
+    owned_ids = {c['item_id'] for c in playable_cards(state) if c['quantity'] > 0}
+    if assign_squad_slot(sq, params_of(params), owned_ids=owned_ids):
+        state[squad_storage_key()] = sq
         save_state(state)
     return view_lineup(params)
 
@@ -3842,10 +3941,11 @@ def swap_squad_slots(sq, q):
 
 
 def squad_swap(params):
+    from copy import deepcopy
     state = load_state()
-    sq = squad_state()
+    sq = deepcopy(squad_state(state))
     if swap_squad_slots(sq, params_of(params)):
-        state['squad'] = sq
+        state[squad_storage_key()] = sq
         save_state(state)
     return view_lineup(params)
 
@@ -3883,9 +3983,10 @@ def filter_inventory(params, squad=None, *, state=None):
         return own if kind == 0 else (second and not own if kind == 1 else not own and not second)
     seen, pool = set(), []
     state = load_state() if state is None else state
-    owned = cards(state)
+    owned = playable_cards(state)
+    unlocked = unlock_all_cards_enabled()
     for c in owned:
-        if wanted(c) and c['name'] not in seen:        # one card per person, the best first
+        if wanted(c) and (unlocked or c['name'] not in seen):
             seen.add(c['name'])
             pool.append(c)
     # Page numbers (study of 2026-11-19, reports\online\proposals\manage-squad-polish.md): the REQUEST's page
@@ -3898,9 +3999,9 @@ def filter_inventory(params, squad=None, *, state=None):
     chosen = pool[page * per_page:(page + 1) * per_page]
     # The run 85 crash blamed on extra attributes here was the script's IF_Q_ELSE_INT (see compare_attrs and the
     # emulator fix d61abd60), so a card may carry more than a collection card.
-    eligible = 'false' if squad is None else '0'
+    # IF_Q_ELSE_INT reads REPLACEMENT.OUT_OF_SEASON as an integer even for a non-season squad.
     parallels = owned_parallel_levels(state, chosen)
-    items = ''.join('<arena_card %s/>' % card_attrs(c, parallels=parallels, position=code_of(c), new_position=max(pos, 0), type_id=0, out_of_season=eligible,
+    items = ''.join('<arena_card %s/>' % card_attrs(c, parallels=parallels, position=code_of(c), new_position=max(pos, 0), type_id=0, out_of_season=0,
                                                     order=page * per_page + i + 1, display_order=page * per_page + i + 1,
                                                     **compare_attrs(c, pos), **squad_card_text(c, pos), **captain_flags(c))
                     for i, c in enumerate(chosen))
@@ -3928,7 +4029,7 @@ def view_item(params):
                   player_stats='255', is_active='true', type_id=0, has_actionshot='false')
     state = load_state(migrate_team=False)
     uuid = c['uuid']
-    if not any(owned['uuid'] == uuid and owned['quantity'] > 0 for owned in cards(state)):
+    if not any(owned['uuid'] == uuid and owned['quantity'] > 0 for owned in playable_cards(state)):
         return '<response><player %s/></response>' % card_attrs(c, **fields)
     xp = mission_count(parallel_editions(state).get(uuid), 'xp')
     level = parallel_level(xp)
@@ -3986,9 +4087,10 @@ def rarity_counts(params, squad=None, team=None):
     # has_curr_szn_squad, SQUAD rows with name, ovr, is_active, is_season_squad, season_name.
     # SQUAD_OPTIONS.EXISTING / NEW must both exist: an IF_Q_ELSE_INT reads OPT.VCOUNT of both.
     rows = []
+    pool = playable_cards()
     for i, pos in enumerate(POSAMT_ORDER):
         amounts = [0] * 5
-        for c in cards():
+        for c in pool:
             if (c.get('is_hitter') if pos == 'DH' else c['display_position'] == pos):
                 amounts[RARITY_ID.get(c['rarity'], 0)] += 1
         rows.append('<position id="%d">%s</position>' % (i, ''.join('<rarity id="%d" amount="%d"/>' % (k, n) for k, n in enumerate(amounts))))
@@ -4106,8 +4208,10 @@ def captain_description(c):
 def captain_assignments(state=None):
     """{'position': card or None, 'pitcher': card or None} for the main squad; stale picks drop out."""
     state = load_state() if state is None else state
-    saved = state.get('captains') if isinstance(state.get('captains'), dict) else {}
-    owned = {c['item_id']: c for c in cards(state) if c['quantity'] > 0}
+    saved = state.get(squad_storage_key('captains'), state.get('captains'))
+    if not isinstance(saved, dict):
+        saved = {}
+    owned = {c['item_id']: c for c in playable_cards(state) if c['quantity'] > 0}
     picks = {}
     for kind in ('position', 'pitcher'):
         c = owned.get(saved.get(kind))
@@ -4135,7 +4239,7 @@ def captain_status(c, squad):
 def captain_report(squad=None, state=None):
     """Active captains of the main squad: {kind: (card, status)}; a captain outside the squad gives no boost."""
     state = load_state() if state is None else state
-    squad = current_squad(state.get('squad') or None) if squad is None else squad
+    squad = current_squad(active_saved_squad(state)) if squad is None else squad
     report = {}
     for kind, c in captain_assignments(state).items():
         if c is not None:
@@ -4223,10 +4327,10 @@ def captains_info(params):
         return None
     kind = 'pitcher' if str(q.get('is_pitcher', 0)) == '1' else 'position'
     state = load_state()
-    squad = current_squad(state.get('squad') or None)
+    squad = current_squad(active_saved_squad(state))
     picked = captain_ids(captain_report(squad, state))[kind]
     seen, rows = set(), []
-    owned = cards(state)
+    owned = playable_cards(state)
     parallels = owned_parallel_levels(state, owned)
     for c in owned:
         if c['quantity'] > 0 and is_captain_card(c) and captain_kind(c) == kind and c['item_id'] not in seen:
@@ -4246,7 +4350,7 @@ def captains_info2(params):
     if not is_captain_card(c):
         return None
     state = load_state()
-    squad = current_squad(state.get('squad') or None)
+    squad = current_squad(active_saved_squad(state))
     picked = captain_ids(captain_report(squad, state))[captain_kind(c)]
     return '<response>%s</response>' % captain_row('captain', c, captain_status(c, squad), c['item_id'] == picked,
                                                      parallels=owned_parallel_levels(state))
@@ -4268,12 +4372,12 @@ def assign_captain(params):
     if item_id <= 0:
         saved = {'position': 0, 'pitcher': 0}
     else:
-        c = next((x for x in cards(state) if x['item_id'] == item_id and x['quantity'] > 0), None)
+        c = next((x for x in playable_cards(state) if x['item_id'] == item_id and x['quantity'] > 0), None)
         if not is_captain_card(c):
             return envelope(status=1, message='That card is not one of your Captains.'), 'refused'
         kind = captain_kind(c)
         saved[kind] = 0 if saved[kind] == item_id else item_id
-    state['captains'] = saved
+    state[squad_storage_key('captains')] = saved
     save_state(state)
     return envelope(view_lineup(params) or '<response/>'), 'made'
 
@@ -7953,7 +8057,8 @@ def team_reply(squad, team, captains=None, *, parallels=None):
             '<arena_players total="%d" appearance_names="%s" attribute_names="%s" stat_names="ENERGY">%s</arena_players>'
             '</response>'
             % (team_id, esc(team.get('name', 'Squad')), esc(team.get('location', '')), esc(team.get('abbreviation', '')),
-               team.get('mini_cpu', 0), team.get('mini_wins', 0), team.get('mini_losses', 0),
+               team.get('mini_cpu', 0), team.get('casual_wins', team.get('mini_wins', 0)),
+               team.get('casual_losses', team.get('mini_losses', 0)),
                picked['pitcher'], picked['position'],
                # Both Show 24 builds read home/away into logic+0x880/+0x878. A low word >= 10000
                # selects the generated kit (01.00 VA 0x18f7c98, 01.21 VA 0x192b73f).
@@ -8012,6 +8117,187 @@ def loading_cards(home, away, captains=(None, None), *, parallels=(None, None)):
     # VERIFIED 0xb602f0: the callback stashes this response as arena_ls_stash.
     return (f'<response><tourncheck home="0" away="0"/><cards>{"".join(rows)}</cards>'
             f'{captains}</response>')
+
+
+# DD Casual exchanges the inputs to the native team builders. The LE77 cards
+# and their ratings, appearances and art handles are resolved on each server.
+DD_SNAPSHOT_MAX_BYTES = 4096
+_DD_ROSTER_SIZES = {'lineup': 9, 'bench': 4, 'starters': 5, 'relief': 8}
+_DD_LABELS = {'name': 40, 'location': 40, 'abbreviation': 8}
+_DD_COLOURS = {f'{colour}_{part}' for colour in ('primary', 'secondary', 'tertiary')
+               for part in ('hue', 'saturation', 'brightness')}
+_DD_NUMBERS = _DD_COLOURS | {'audio_comm_location', 'audio_comm_name'}
+_DD_RECORDS = {'casual_wins', 'casual_losses'}
+_DD_UNIFORMS = {'home_uniform_id', 'away_uniform_id'}
+_DD_PALETTES = {f'uniform_{part}_{side}' for side in ('home', 'away')
+                for part in ('cap', 'jersey', 'sleeve', 'namenum', 'pants', 'helmet', 'sockshoes',
+                             'batting_gloves', 'jacket', 'catcher_gear')} | {'uniform_favorite_colors'}
+_DD_TEAM_FIELDS = _DD_LABELS.keys() | _DD_NUMBERS | _DD_RECORDS | _DD_UNIFORMS | _DD_PALETTES
+_DD_STOCK_PRESENTATION = {key: value for key, value in _cpu_team(0, '', '', '').items() if key in _DD_NUMBERS}
+
+
+class DDPlayingSquad(NamedTuple):
+    view: str
+    roster: tuple
+    captains: dict
+    parallels: dict
+    team: dict
+
+
+class DDMatch(NamedTuple):
+    peer_id: int
+    own_view: str
+    peer_view: str
+    loading: str
+    teams: dict
+    stadium_id: int
+
+
+def dd_view_digest(view):
+    return hashlib.sha256(ET.canonicalize(view).encode('utf-8')).hexdigest()
+
+
+def dd_roster_ids(saved):
+    if not isinstance(saved, dict) or saved.keys() != _DD_ROSTER_SIZES.keys():
+        raise ValueError('invalid DD roster groups')
+    for group, size in _DD_ROSTER_SIZES.items():
+        if not isinstance(saved[group], list) or len(saved[group]) != size:
+            raise ValueError('incomplete DD roster')
+    if (any(not isinstance(row, list) or len(row) != 2 or type(row[1]) is not int
+            for row in saved['lineup']) or {row[1] for row in saved['lineup']} != set(range(1, 10))):
+        raise ValueError('invalid DD field positions')
+    ids = squad_ids(saved)
+    if any(type(item) is not int or not 1 <= item <= 0xffffffff for item in ids) or len(set(ids)) != 26:
+        raise ValueError('invalid DD card IDs')
+    return ids
+
+
+def dd_team_field_ok(key, value):
+    if key in _DD_LABELS:
+        return isinstance(value, str) and len(value) <= _DD_LABELS[key] and (not value or value.isprintable())
+    if key in _DD_UNIFORMS:
+        if type(value) is not int and not (isinstance(value, str) and re.fullmatch(r'-?[0-9]{1,20}', value)):
+            return False
+        value = int(value)
+        # Show 24 uses 16-bit kit lanes. The fallback alone uses kits 552 and 554.
+        return value == -1 or 10000 <= value <= 0xffff or (
+            0 <= value <= 0xffffffffffffffff and (value & 0xffff) <= 999)
+    if key in _DD_RECORDS:
+        return type(value) is int and 0 <= value <= 0xffffffff
+    if key in _DD_NUMBERS:
+        numeric = type(value) is int or isinstance(value, str) and re.fullmatch(r'-?[0-9]{1,10}', value)
+        return numeric and -(2**31) <= int(value) <= 0xffffffff
+    return (isinstance(value, str) and len(value) <= 512 and re.fullmatch(r'(?:-?[0-9]{1,5},)*', value)
+            and all(-1 <= int(part) <= 255 for part in value.split(',')[:-1]))
+
+
+def freeze_dd_squad():
+    try:
+        state = load_state(migrate_team=False)
+        migrate_local_team(state)  # Work on the copy, including when an older save needs migration.
+        team = state.get('arena_team')
+        if not isinstance(team, dict) or not team:
+            raise ValueError('create a DD team before searching')
+        saved = state.get('squad') or default_squad(cards(state))
+    except StateUnreadable as error:
+        raise ValueError('DD progress could not be read') from error
+    if isinstance(saved, dict):
+        saved = {group: saved.get(group, []) for group in _DD_ROSTER_SIZES}
+    ids = dd_roster_ids(saved)
+    roster = current_squad(saved)
+    by_id = {card['item_id']: card['uuid'] for group in roster for card in group}
+    if len(by_id) != len(ids):
+        raise ValueError('a DD card is missing from the local catalogue')
+    captains = captain_report(roster, state)
+    levels = owned_parallel_levels(state)
+    fields = _DD_STOCK_PRESENTATION | {key: value for key, value in team.items() if key in _DD_TEAM_FIELDS}
+    record = state.get('h2h', {}).get('dd_casual', {})
+    fields.update(casual_wins=record.get('wins', 0), casual_losses=record.get('losses', 0))
+    view = team_reply(roster, {'id': DD_TEAM_ID, **fields}, captains, parallels=levels)
+    picks = captain_ids(captains)
+    snapshot = dict(version=1, roster=saved, team=fields,
+                    captains=[picks['position'], picks['pitcher']],
+                    levels=[levels.get(by_id[item_id], 0) for item_id in ids],
+                    view_sha256=dd_view_digest(view))
+    return snapshot, restore_dd_squad(snapshot)
+
+
+def restore_dd_squad(snapshot):
+    fields = {'version', 'roster', 'team', 'captains', 'levels', 'view_sha256'}
+    if (not isinstance(snapshot, dict) or snapshot.keys() != fields
+            or type(snapshot['version']) is not int or snapshot['version'] != 1
+            or len(json.dumps(snapshot).encode('utf-8')) > DD_SNAPSHOT_MAX_BYTES):
+        raise ValueError('invalid DD squad snapshot')
+    ids = dd_roster_ids(snapshot['roster'])
+    levels, picks = snapshot['levels'], snapshot['captains']
+    for values, count, highest in ((levels, 26, 5), (picks, 2, 0xffffffff)):
+        if (not isinstance(values, list) or len(values) != count
+                or any(type(item) is not int or not 0 <= item <= highest for item in values)):
+            raise ValueError('invalid DD parallel levels or captain IDs')
+    team = snapshot['team']
+    if (not isinstance(team, dict) or team.keys() - _DD_TEAM_FIELDS
+            or any(not dd_team_field_ok(key, value) for key, value in team.items())):
+        raise ValueError('invalid DD team presentation')
+    digest = snapshot['view_sha256']
+    if not isinstance(digest, str) or not re.fullmatch(r'[a-f0-9]{64}', digest):
+        raise ValueError('invalid DD playing view digest')
+
+    roster = current_squad(snapshot['roster'])
+    by_id = {card['item_id']: card['uuid'] for group in roster for card in group}
+    if len(by_id) != len(ids):
+        raise ValueError('a DD card is missing from the local catalogue')
+    captains = {}
+    for kind, item in zip(('position', 'pitcher'), picks):
+        if item:
+            card = card_by_id(item)
+            if not is_captain_card(card) or captain_kind(card) != kind:
+                raise ValueError('a DD captain is missing from the local catalogue')
+            captains[kind] = (card, captain_status(card, roster))
+    parallels = {by_id[item]: level for item, level in zip(ids, levels) if level}
+    view = team_reply(roster, {'id': DD_TEAM_ID, **team}, captains, parallels=parallels)
+    if view is None or dd_view_digest(view) != digest:
+        raise ValueError('DD playing views differ between card catalogues')
+    return DDPlayingSquad(view, roster, captains, parallels, team)
+
+
+def bind_dd_squads(own, peer, role, peer_id, stadium_id):
+    home, away = (own, peer) if role == 'host' else (peer, own)
+    loading = loading_cards(home.roster, away.roster, (home.captains, away.captains),
+                            parallels=(home.parallels, away.parallels))
+    if loading is None:
+        raise ValueError('could not build both DD loading sides')
+    teams = {}
+    for side, squad in (('home', home), ('away', away)):
+        local = squad is own
+        team = squad.team
+        teams[side] = dict(id=DD_TEAM_ID, name=team.get('name', 'Squad'), location=team.get('location', ''),
+                           owner_id=ACCOUNT_ID if local else peer_id,
+                           **{key: team.get(key, 0) for key in _DD_COLOURS})
+    return DDMatch(peer_id, own.view, peer.view, loading, teams, stadium_id)
+
+
+def h2h_dd_reply(name, q, session):
+    match = session.dd
+    if match is None:
+        return None
+    if name == 'arena_team.view' and q.get('squad_type') == 0 and q.get('is_cpu_game') is not True:
+        if q.get('player_id') == ACCOUNT_ID:
+            return envelope(match.own_view), 'DD Casual: own squad'
+        if q.get('player_id') == match.peer_id:
+            return envelope(match.peer_view), 'DD Casual: peer squad'
+        return envelope(status=1, message='Unknown DD Casual player.'), 'DD Casual: refused'
+    if (name == 'arena_squad.get_loading_screen' and q.get('home_team_id') == q.get('away_team_id') == DD_TEAM_ID
+            and q.get('home_squad_type') == q.get('away__squad_type', q.get('away_squad_type')) == 0):
+        return envelope(match.loading), 'DD Casual: loading squads'
+    if name == 'game_option.view' and q.get('game_type') == 'ARENA':
+        response = ET.Element('response')
+        mini_node(response, 'game_options', innings=session.owner.cfg.innings, stadium_id=match.stadium_id,
+                  hitting_difficulty='All-Star', pitching_difficulty='All-Star',
+                  guess_pitch='Off', quick_counts='Off', strike_zone='On', hot_zones='On',
+                  balks='Off', umpire_accuracy='Personalized', umpire_close_plays='Average',
+                  ejections='Off', injuries='On', presentation_mode='Hybrid', extra_innings_runner='On')
+        return envelope(mini_xml(response)), 'DD Casual: home park'
+    return None
 
 
 # ---------------------------------------------------------------- Play vs. CPU postgame summary
@@ -8107,29 +8393,32 @@ def read_stat_box(r, side, team_id, words, diagnostics):
                 diagnostics.append(f'{side} {label} {fields[index]}={value} vs aggregate={words[index]}')
 
 
-def read_card_game_stats(r, team_id, *, v11):
+def read_card_game_stats(r, team_id, *, v11, project=True):
     # Show 24 row writers 0x9e9b50 / 0x9f7ab0. The injury and trailing
     # strings can vary in length even on players with no game activity.
     cards = {}
     for _ in range(stat_vector_count(r)):
         item, _, team, lookup = struct.unpack('<iiQi', r.take(20))
-        if item <= 0 or item != lookup or team != team_id or item in cards:
-            raise ValueError('ambiguous game stat card or team')
         r.take(32)  # eight more i32
         r.take(4 if v11 else 3)  # one more flag precedes the injury string in v11
         r.string(check_length=True)
-        batting = struct.unpack('<17h29B', r.take(63))
-        pitching = struct.unpack('<22h22B', r.take(66))
+        batting_bytes, pitching_bytes = r.take(63), r.take(66)
         r.string(check_length=True)
+        if not project:
+            continue
+        if item <= 0 or item != lookup or team != team_id or item in cards:
+            raise ValueError('ambiguous game stat card or team')
+        batting = struct.unpack('<17h29B', batting_bytes)
+        pitching = struct.unpack('<22h22B', pitching_bytes)
         bat = {field: batting[index] for field, index in CARD_BATTING_WORDS.items()}
         pitch = {field: pitching[index] for field, index in CARD_PITCHING_WORDS.items()}
         cards[item] = {'batting': bat, 'pitching': pitch}
-    if not cards:
+    if project and not cards:
         raise ValueError('empty game stat card vector')
     return cards
 
 
-def decode_game_stats(r, aggregates, ids, record, *, v11=False):
+def decode_game_stats(r, aggregates, ids, record, *, v11=False, validate_only=False, strict=False):
     """Validate the optional tail independently of the accepted result header."""
     diagnostics = GAME_STAT_DIAGNOSTICS.get()
     if diagnostics is None:
@@ -8149,11 +8438,13 @@ def decode_game_stats(r, aggregates, ids, record, *, v11=False):
             read_stat_box(r, side, ids[side], aggregates[side], diagnostics)
         r.take(37)              # game metadata
         challenge = r.u32()     # final word, interpreted as challenge ID for Conquest
-        if record['game_type'] == 'ARENA' and record['sub_mode'] == 8:
+        if not validate_only and record['game_type'] == 'ARENA' and record['sub_mode'] == 8:
             record['conquest_challenge_id'] = challenge
         sides = {}
         for side in SUMMARY_SIDES:
-            cards = read_card_game_stats(r, ids[side], v11=v11)
+            cards = read_card_game_stats(r, ids[side], v11=v11, project=not validate_only)
+            if validate_only:
+                continue
             words = aggregates[side]
             team = {field: words[index] for field, index in TEAM_STAT_WORDS.items()}
             totals = dict(team, pitching_outs=words[22])
@@ -8176,6 +8467,8 @@ def decode_game_stats(r, aggregates, ids, record, *, v11=False):
             raise ValueError('unexpected bytes after game stat records')
         return sides
     except (ValueError, struct.error) as error:
+        if strict:
+            raise
         diagnostics.append(f'dropped stat tail: {error}')
         return None
 
@@ -8196,13 +8489,18 @@ def decode_log_difficulty(log):
     return min(found)
 
 
-def decode_summary_record(data, *, include_stats=False):
-    # Both Show 24 senders write version 11 as 0x16 before the record
-    # (01.00 0x9f1cac / 01.21 0x9ffc0c). Archived Show 23 reports start
-    # directly with the game-type string. See docs/game-data-24.md.
+def decode_summary_record(data, *, include_stats=False, record_version=None, require_complete=False):
+    # Uploads write version 11 as 0x16 (01.00 0x9f1cac / 01.21 0x9ffc0c).
+    # ScoreInfo writes the same v11 record directly after its session ID.
+    # Archived uploads without the version byte retain the legacy layout.
     r = Reader(data)
-    v11 = data[:1] == b'\x16'
-    if v11:
+    if record_version is None:
+        v11 = data[:1] == b'\x16'
+    elif record_version == 11:
+        v11 = True
+    else:
+        raise ValueError('unsupported game record version')
+    if v11 and record_version is None:
         r.u8()
     game_type, outcome, uuid = (r.string(check_length=True) for _ in range(3))
     r.u32()
@@ -8234,8 +8532,11 @@ def decode_summary_record(data, *, include_stats=False):
                   players=players, ids=ids, scheduled=scheduled, totals=totals,
                   log=r.string(check_length=True))
     record['difficulty'] = decode_log_difficulty(record['log'])
-    if include_stats:
-        record['stats'] = decode_game_stats(r, aggregates, ids, record, v11=v11)
+    if include_stats or require_complete:
+        stats = decode_game_stats(r, aggregates, ids, record, v11=v11,
+                                  validate_only=not include_stats, strict=require_complete)
+        if include_stats:
+            record['stats'] = stats
     return record
 
 
@@ -8562,7 +8863,7 @@ def mini_generate_squad(state, season):
     from copy import deepcopy
     rule = season and season['squad_filter']
     if not rule:
-        return deepcopy(state.get('squad') or default_squad())
+        return deepcopy(state.get('squad') or default_squad(cards(state)))
     owned = [card for card in cards(state) if mini_card_allowed(card, rule)]
     have = {card['uuid'] for card in owned}
     # Cards the collection lacks fill the remaining places, best overall first.
@@ -8584,6 +8885,9 @@ def mini_new_run(state, goal_id, run_id, *, squad=None, clubs=MINI_CLUBS):
            'results': [], 'uploads': {}, 'pending': None, 'seconds': 0}
     if season is not None:
         run.update(goal_id=goal_id, content_goals=1)
+    if squad is None and state.get('unlocked_squad') and not (season and season['squad_filter']):
+        from copy import deepcopy
+        run['unlocked_squad'] = deepcopy(state['unlocked_squad'])
     return run
 
 
@@ -8607,7 +8911,7 @@ def mini_run(state, query, *, allow_create=False, goal_id=None):
 def mini_roster(run, slot):
     rule = (mini_season_def(run) or {}).get('squad_filter')
     if slot == 0:
-        squad = current_squad(run['squad'])
+        squad = current_squad(active_saved_squad(run))
     else:  # Opposing squads follow an enforced theme too.
         squad = mini_cpu_squad(run['clubs'][slot - 1], rule) if rule else cpu_squad(run['clubs'][slot - 1])
     lineup, dh, bench, starters, relief = squad
@@ -8986,6 +9290,8 @@ def mini_restart(state, old):
     from copy import deepcopy
     state.setdefault('mini_season_archive', {})[str(old['id'])] = old
     run = mini_new_run(state, mini_goal_id(old), mini_next_id(state), squad=deepcopy(old['squad']), clubs=old['clubs'])
+    if 'unlocked_squad' in old:
+        run['unlocked_squad'] = deepcopy(old['unlocked_squad'])
     state['mini_season'] = run
     return run
 
@@ -9193,7 +9499,8 @@ def mini_awards(run):
 
 def mini_start_game(state, run):
     day, slots = mini_fixture(run)
-    if run['pending'] is None:
+    unlocked = unlock_all_cards_enabled()
+    if run['pending'] is None or run['pending'].get('unlock_all_cards', False) != unlocked:
         teams, card_ids = {}, {}
         for side, slot in slots.items():
             card_ids[side] = [card['item_id'] for group in mini_roster(run, slot) for card in group]
@@ -9202,6 +9509,8 @@ def mini_start_game(state, run):
             else:
                 teams[side] = summary_local_team(state)
         run['pending'] = {'day': day, 'teams': teams, 'card_ids': card_ids, 'started_at': int(time.time())}
+        if unlocked:
+            run['pending']['unlock_all_cards'] = True
         save_state(state)
     return mini_ack(run, cur_game=day)
 
@@ -9297,7 +9606,7 @@ def mini_finish(state, run, data):
         pxp = settle_batting_pxp(state, record, won, digest, card_ids=match_ids)
         units = affinity_game_units(state, record, card_ids=match_ids, pxp=pxp)
         clubs = (affinity_card_clubs(card_by_id(item_id) for item_id in cards[:9] + cards[13:18])
-                 if len(cards) == 26 else affinity_squad_clubs(current_squad(run['squad'])))
+                 if len(cards) == 26 else affinity_squad_clubs(current_squad(active_saved_squad(run))))
         affinity_record_game(state, digest, clubs, won, units, record['difficulty'])
         settle_game_missions(state, mission_game_credits(state, record, won, card_ids=match_ids))
         mini_advance_league(state, run)
@@ -9443,7 +9752,7 @@ def mini_shared(name, state, run, query, params):
         raise MiniSeasonRefusal('Only the player squad is editable in Mini Seasons.')
     if name in ('arena_squad.view_inventory', 'arena_squad.generate_lineup'):
         return mini_ack(run)
-    squad = run['squad']
+    squad = active_saved_squad(run)
     if name in ('arena_squad.filter_inventory', MINI_PREFIX + 'filtered_players'):
         reply = filter_inventory(params, squad, state=state)
         if ET.fromstring(reply).find('arena_cards/arena_card') is None:
@@ -9457,17 +9766,22 @@ def mini_shared(name, state, run, query, params):
     if name in ('arena_squad.assign_player', 'arena_squad.swap_player', 'arena_squad.swap_position'):
         if run['pending'] is not None:
             raise MiniSeasonRefusal('Finish the current Mini Seasons game before editing its squad.')
-        edit = assign_squad_slot if name.endswith('assign_player') else swap_squad_slots
         from copy import deepcopy
-        before = deepcopy(squad)
-        if not edit(squad, query):
+        squad = deepcopy(squad)
+        if name.endswith('assign_player'):
+            # The mode can lend roster-rule fillers even with the switch off.
+            owned_ids = {c['item_id'] for c in playable_cards(state) if c['quantity'] > 0}
+            changed = assign_squad_slot(squad, query, owned_ids=owned_ids | set(squad_ids(squad)))
+        else:
+            changed = swap_squad_slots(squad, query)
+        if not changed:
             raise MiniSeasonRefusal('Invalid Mini Seasons lineup change.')
         rule = (mini_season_def(run) or {}).get('squad_filter')
         if rule and not all(mini_card_allowed(card, rule) for group in current_squad(squad) for card in group):
-            squad.clear()
-            squad.update(before)
             raise MiniSeasonRefusal('That player does not meet the roster rule of this Mini Season.')
-        reply = lineup_reply(mini_roster(run, 0), team, mini=True)
+        key = squad_storage_key()
+        reply = lineup_reply(mini_roster(dict(run, **{key: squad}), 0), team, mini=True)
+        run[key] = squad
         save_state(state)
         return reply
     raise MiniSeasonRefusal('This Mini Seasons request is unavailable on the local server.')
@@ -9589,6 +9903,7 @@ def live_module():
             module._IS_RELOAD = True
             module._INHERITED_LAYOUT = LAYOUT
             spec.loader.exec_module(module)
+            module.read_unlock_setting = read_unlock_setting
             module.GAME_STAT_DIAGNOSTICS = GAME_STAT_DIAGNOSTICS
             module.active_title_content()
             module.COLLECTION, module.ROSTER_SOURCE = COLLECTION, ROSTER_SOURCE
@@ -9676,15 +9991,17 @@ SHOP_PACKS = {
     510013: ShopPack('NL East Live Pack', 'PACK_NLEAST_LIVE', 'base', 250, (PackDraw(4, teams=('ATL', 'MIA', 'NYM', 'PHI', 'WAS')),)),
     510014: ShopPack('NL Central Live Pack', 'PACK_NLCENTRAL_LIVE', 'base', 250, (PackDraw(4, teams=('CHC', 'CIN', 'MIL', 'PIT', 'STL')),)),
     510015: ShopPack('NL West Live Pack', 'PACK_NLWEST_LIVE', 'base', 250, (PackDraw(4, teams=('ARI', 'COL', 'LAD', 'SD', 'SF')),)),
-    510020: ShopPack('All-Star Pack', 'PACK_RANKEDSEASON_AS', 'base', 450, (PackDraw(2, ('All-Star', 'All-Star Game', '2023 All-Star')),)),
-    510021: ShopPack('Awards Pack', 'PACK_CAREERTRIBUTE', 'update', 450, (PackDraw(2, ('Awards',)),)),
+    510020: ShopPack('All-Star Pack', 'PACK_RANKEDSEASON_AS', 'base', 450,
+                     (PackDraw(2, ('All-Star', 'All-Star Game', '2023 All-Star', '2024 All-Star')),)),
+    510021: ShopPack('Awards Pack', 'PACK_CAREERTRIBUTE', 'update', 450, (PackDraw(2, ('Awards', 'Season Awards')),)),
     510022: ShopPack('Milestone Pack', 'PACK_DIAMONDDREAM', 'base', 450, (PackDraw(2, ('Milestone',)),)),
     510023: ShopPack('Signature Pack', 'PACK_HEADLINERS_01', 'base', 450, (PackDraw(2, ('Signature',)),)),
     510024: ShopPack('Topps Now Pack', 'PACK_SCOUTINGREPORT', 'base', 450, (PackDraw(2, ('Topps Now',)),)),
-    510025: ShopPack('Finest Pack', 'PACK_THESHOW', 'base', 450, (PackDraw(2, ('Finest', '2023 Finest')),)),
+    510025: ShopPack('Finest Pack', 'PACK_THESHOW', 'base', 450, (PackDraw(2, ('Finest', '2023 Finest', '2024 Finest')),)),
     510026: ShopPack('Future Stars Pack', 'PACK_SCOUTINGREPORT', 'base', 450, (PackDraw(2, ('Future Stars',)),)),
     510027: ShopPack('Monthly Awards Pack', 'PACK_SCOUTINGREPORT_SEPTEMBER', 'update', 450, (PackDraw(2, ('Monthly Awards',)),)),
-    510028: ShopPack('Postseason Pack', 'PACK_PENNANTCHASE', 'update', 450, (PackDraw(2, ('Postseason', '2023 Postseason')),)),
+    510028: ShopPack('Postseason Pack', 'PACK_PENNANTCHASE', 'update', 450,
+                     (PackDraw(2, ('Postseason', '2023 Postseason', '2024 Postseason')),)),
     510029: ShopPack('Captain Pack', 'PACK_THESHOW', 'base', 250, (PackDraw(1, ('Captain',)),),
                      description='One random Diamond Captain. Assign him in My Squad, Captains, to boost players of his division.'),
     510030: ShopPack('Kaiju Pack', 'PACK_THESHOW_KAIJUTAKEOVER', 'update', 450, (PackDraw(2, ('Kaiju',)),)),
@@ -9839,7 +10156,7 @@ LIVE_OHTANI_UUIDS = {'disc-player-16578', 'f1105c2f23b2c673114e6c8a16b135b2'}
 
 
 def imported_pack_cards():
-    if not LAYOUT.install or CARD_SOURCE != 'disc':
+    if CARD_SOURCE != 'disc' or not os.path.isdir(CATALOGUE_DIR):
         return {}
     return {card['uuid']: card for card in all_cards() if card.get('imported_special')}
 
@@ -10650,13 +10967,14 @@ def exchange_protected_cards(state):
             for entry in node.get('draft', ()):
                 if isinstance(entry, dict) and entry.get('group') != 'perk':
                     protected.update(exchange_card_number(card) for card in entry.get('offers', ()))
-            for child in node.values():
-                visit(child)
+            for key, child in node.items():
+                if key != 'unlocked_squad':
+                    visit(child)
         elif isinstance(node, (tuple, list)):
             for child in node:
                 visit(child)
 
-    visit(state.get('squad') or default_squad())
+    visit(state.get('squad') or default_squad(cards(state)))
     for key in ('mini_season', 'mini_season_parked', 'mini_season_archive', 'conquest', 'showdown'):
         visit(state.get(key))
     return protected
@@ -12034,6 +12352,113 @@ def reply_body(name, mode, params='', game_data=None):
 
 
 # ---------------------------------------------------------------- server
+def h2h_record_result(view):
+    """Commit the pairing service's guarded final result once per session."""
+    settlement = view['settlement']
+    outcome = view['outcome']
+    count = {'win': 'wins', 'loss': 'losses', 'tie': 'ties',
+             'no_contest': 'no_contest', 'disputed': 'disputed'}.get(outcome)
+    mode = view['mode']
+    bucket = {'online_rated': 'rated', 'dd_casual': 'dd_casual'}.get(mode)
+    if settlement.get('final') is not True or count is None or bucket is None:
+        return False
+    state = load_state(migrate_team=False)
+    h2h = state.setdefault('h2h', {})
+    matches = h2h.setdefault('matches', {})
+    match_id = view['match_id']
+    if match_id in matches:
+        return False
+    counts = h2h.setdefault(bucket, {})
+    counts[count] = counts.get(count, 0) + 1
+    record = view['summary'] or {}
+    matches[match_id] = dict(at=int(time.time()), outcome=outcome, side=view['side'], role=view['role'],
+                             mode=mode, settlement=settlement, report=view['report'],
+                             game=record.get('uuid'), teams=record.get('ids'), totals=record.get('totals'),
+                             innings=record.get('scheduled'))
+    save_state(state)
+    return True
+
+
+def pvp_configuration(env):
+    if not env.get('SHOW24_PVP_SERVICE', '').strip():
+        return None
+    import pvp_match
+    enable_casual = env.get('SHOW24_PVP_DD_CASUAL', '0')
+    if enable_casual not in ('0', '1'):
+        raise ValueError('SHOW24_PVP_DD_CASUAL must be 0 or 1')
+    config = pvp_match.Config.from_environment(
+        env, ADDRESS, lambda name: bytes(session_ticket(Writer(), name).b), USER_NAME,
+        [__file__, pvp_match.__file__, LAYOUT.messages], base=LAYOUT.base,
+        roster_dir=ROSTER_DIRS[ROSTER_SOURCE], build=GAME_BUILD, port=PORT, on_settled=h2h_record_result)
+    if enable_casual == '1':
+        # Hash the resolved card definitions too, including locally imported editions.
+        catalogue = sorted(all_cards(), key=lambda card: card['item_id'])
+        content = (config.identity['data_hash'], pvp_match.file_hash(MLB_UNIS), catalogue)
+        config.dd_data_hash = hashlib.sha256(json.dumps(content, sort_keys=True).encode('ascii')).hexdigest()
+        config.dd_freeze, config.dd_restore, config.dd_bind = freeze_dd_squad, restore_dd_squad, bind_dd_squads
+    return config
+
+
+RATED_COEFFICIENTS = {
+    f'coeff_f{index}{lane}': value
+    for lane, coefficients in (('a', (3, 4, 67.307, 0.0436, 0, 45)),
+                               ('b', (3, 4, 67.307, 0.0436, 5, 35)))
+    for index, value in enumerate(coefficients, 1)
+}
+
+
+def pvp_service_reply(req, matcher, control):
+    name = req['name']
+    q = params_of(req['params'])
+    if matcher.arena_menu is not None:
+        matcher.arena_menu.observe(name, q)
+    if not isinstance(q, dict):
+        return None
+    response = ET.Element('response')
+    session = control or matcher.session
+    if session is not None and session.mode == 'dd_casual':
+        if name == 'arena_game.summary' and session.record and q.get('uuid') == session.record['uuid']:
+            record, teams = session.record, session.dd_teams
+            try:
+                innings, runs, errors = decode_line_score(record, teams)
+            except ValueError:
+                innings, runs, errors = 0, {}, {}
+            summary = ET.fromstring(summary_response(teams, record, innings, runs, errors))
+            summary.find('arena_game_summary').attrib.update(game_type='DD Casual', is_ai_game='false')
+            return envelope(mini_xml(summary)), 'DD Casual: paired summary'
+        if not session.closed:
+            if reply := h2h_dd_reply(name, q, session):
+                return reply
+        if name == 'mlb_game.view_post_game' and session.dd_postgame:
+            return envelope(view_post_game(req['params'], consume=False)), 'DD Casual: postgame'
+        if name == 'game_option.view' and session.closed:
+            session.dd_postgame = False
+    if name == 'pitcher_rotation_energy.view' and str(q.get('player_id', ACCOUNT_ID)) == str(ACCOUNT_ID):
+        matcher.menu_seen = True
+        fresh = {f'{group}_slot_{n}': 100 for group, count in
+                 (('sp', 5), ('releiver', 7), ('closer', 1)) for n in range(1, count + 1)}
+        mini_node(response, 'pitcher_rotation', **fresh)
+    elif name == 'player.info' and str(q.get('id')) == str(ACCOUNT_ID):
+        matcher.menu_seen = True
+        rated = load_state(migrate_team=False).get('h2h', {}).get('rated', {})
+        mini_node(response, 'player', elo=max(0, 1500 + 10 * (rated.get('wins', 0) - rated.get('losses', 0))))
+    elif name == 'playnow_settings.view' and q.get('type') == 'GLOBAL':
+        matcher.menu_seen = True
+        mini_node(response, 'playnow_settings', **RATED_COEFFICIENTS)
+    elif session is None or session.closed or session.mode != 'online_rated':
+        return None
+    elif name == 'game_option.view' and q.get('game_type') == 'EXHIBITION':
+        mini_node(response, 'game_options', innings=matcher.cfg.innings, hitting_difficulty='Veteran',
+                  pitching_difficulty='Veteran', guess_pitch='Off', quick_counts='Off', strike_zone='On',
+                  hot_zones='Off', balks='Off', umpire_accuracy='Perfect', umpire_close_plays='Perfect',
+                  ejections='Off', injuries='Off', presentation_mode='Broadcast', extra_innings_runner='On')
+    elif name == 'mlb_game.view_post_game':
+        return envelope(view_post_game(req['params'], consume=False)), 'Online Rated postgame'
+    elif name != 'mlb_game.create':
+        return None
+    return envelope(mini_xml(response)), 'Online Rated'
+
+
 class Log:
     def __init__(self, path=None):
         self.f = open(path, 'a', encoding='utf-8') if path else None
@@ -12060,11 +12485,22 @@ async def handle(reader, writer, log, opts, counter=[0]):
         f'{sslobj.cipher()[0] if sslobj else ""}')
     seen = {}
     conquest_receipts = {}
+    pvp = opts.get('pvp')
+    control = None
 
     async def send(data, what):
         writer.write(chunk(data))
         await writer.drain()
         log(f'[c{cid}] -> {what} ({len(data)} bytes)')
+
+    matcher = None
+    if pvp is not None:
+        from pvp_match import Matcher
+
+        async def send_pvp(name, body, what):
+            await send(frame(name, body), what)
+
+        matcher = Matcher(pvp, send_pvp, log)
 
     plain = bytearray()
     chunks = [0]
@@ -12089,7 +12525,7 @@ async def handle(reader, writer, log, opts, counter=[0]):
     async def pinger():
         try:
             while opts['ping'] > 0:
-                await asyncio.sleep(opts['ping'])
+                await asyncio.sleep(min(opts['ping'], 10) if control is not None else opts['ping'])
                 await send(frame('olServerPing', Writer().u8(0)), 'olServerPing')
         except (ConnectionError, asyncio.CancelledError):
             pass
@@ -12108,19 +12544,31 @@ async def handle(reader, writer, log, opts, counter=[0]):
                     continue
                 log(f'[c{cid}] <- request #{req["id"]} {req["name"]} {req["params"]}'
                     + (f' attachments {req["attachments"]}' if req['attachments'] else ''))
-                game_data = None
-                if 'game_data' in req['blobs']:
+                game_data = req['blobs'].get('game_data')
+                session = control or (matcher.session if matcher else None)
+                dd_upload = False
+                if matcher and matcher.arena_menu is not None and req['name'] == 'mlb_game.create':
+                    from pvp_match import DD_SUBMODE
+                    dd_upload = bool(session and session.dd_postgame and (not session.closed or game_data is None))
+                    if not dd_upload:
+                        try:
+                            dd_upload = mini_game_mode(game_data) == DD_SUBMODE
+                        except (ValueError, struct.error):
+                            pass
+                if game_data is not None and not dd_upload:
                     try:
                         os.makedirs(WORK, exist_ok=True)
                         with open(os.path.join(WORK, 'last-game_data.bin'), 'wb') as f:
-                            f.write(req['blobs']['game_data'])
-                        game_data = req['blobs']['game_data']
+                            f.write(game_data)
                     except OSError as e:
                         log(f'[c{cid}] game_data capture failed: {e!r}')
                 stat_diagnostics = []
                 diagnostic_token = GAME_STAT_DIAGNOSTICS.set(stat_diagnostics)
                 try:
-                    text, kind = conquest_transport_reply(conquest_receipts, req, opts['reply'], game_data)
+                    paired = ((envelope(), 'DD Casual: result via ScoreInfo') if dd_upload else
+                              pvp_service_reply(req, matcher, control) if matcher else None)
+                    text, kind = (paired if paired is not None
+                                  else conquest_transport_reply(conquest_receipts, req, opts['reply'], game_data))
                 except Exception as e:      # a reply that cannot be made must not end the connection
                     log(f'[c{cid}] reply for {req["name"]} failed: {e!r}')
                     if req['name'] == 'mlb_game.view_post_game':
@@ -12139,6 +12587,9 @@ async def handle(reader, writer, log, opts, counter=[0]):
                     log(_reload['note'])
                     _reload['note'] = None
                 if text is not None:
+                    if REPLY_LOG_PREFIXES and req['name'].startswith(REPLY_LOG_PREFIXES):
+                        body_text = text.decode('utf-8', 'replace') if isinstance(text, bytes) else str(text)
+                        log(f'[c{cid}] reply body #{req["id"]} {req["name"]}: {body_text[:2048]}')
                     await send(build_service_response(req['id'], req['name'], text),
                                f'reply #{req["id"]} {req["name"]} ({kind})')
             elif name.startswith('olAuthLogin') and not name.startswith('olAuthLoginResult'):
@@ -12146,7 +12597,7 @@ async def handle(reader, writer, log, opts, counter=[0]):
                 await send(build_auth_result(), 'olAuthLoginResultV3 (accepted)')
             elif name in ('olAccountLoginRequest', 'olAccountLoginWithFlagsRequest'):
                 log(f'[c{cid}] <- {name}: {hexdump(body, 96)}')
-                await send(build_account_response(), 'olAccountLoginResponse (accepted)')
+                await send(build_account_response(pvp.name if pvp else USER_NAME), 'olAccountLoginResponse (accepted)')
             elif name == 'olQueryService':
                 log(f'[c{cid}] <- olQueryService: {hexdump(body, 48)}')
                 await send(build_service_answer(), f'olServiceAnswer ({ADDRESS}:{PORT})')
@@ -12160,11 +12611,40 @@ async def handle(reader, writer, log, opts, counter=[0]):
             elif name == 'olClientPong':
                 if seen[name] <= 3:
                     log(f'[c{cid}] <- olClientPong {body.hex()}')
+            elif matcher and name == 'olChallengeRequestMatchH2H' and control is None:
+                await matcher.on_request(body)
+            elif matcher and name == 'olChallengeCancelRequest' and control is None:
+                if len(body) == 1:
+                    await matcher.on_cancel()
+            elif matcher and name in ('olChallengeUdsInfo', 'olUniversalProfileChallengeOptionEvent'):
+                if matcher.arena_menu is not None:
+                    matcher.arena_menu.observe(name, None)
+                log(f'[c{cid}] <- {name}: {len(body)} bytes')
+            elif matcher and name == 'olGameRequestSession':
+                session = pvp.game_control.accept(body) if control is None and matcher.session is None else None
+                if session is None:
+                    mode = 'PvP' if matcher.arena_menu is not None else 'Rated'
+                    await send(frame('olGameSessionDenied', Writer().string(f'No active local {mode} session')),
+                               'olGameSessionDenied')
+                else:
+                    control = session
+                    for message, response in control.enter():
+                        await send(frame(message, response), message)
+            elif matcher and name == 'olGameScoreInfo':
+                if control is not None:
+                    try:
+                        control.score(body, decode_summary_record)
+                    except (ValueError, struct.error) as error:
+                        log(f'[c{cid}] ignored ScoreInfo ({error})')
             elif name == 'olUniversalProfileXPGrantMultipleEvent':
                 try:
-                    live = live_module()
-                    fn = live.xp_grant_answer if live is not None else xp_grant_answer
-                    answer, note = fn(body)
+                    session = control or (matcher.session if matcher else None)
+                    if session is not None and session.dd_postgame:
+                        answer, note = xp_grant_answer(body, record_grants=False)
+                    else:
+                        live = live_module()
+                        fn = live.xp_grant_answer if live is not None else xp_grant_answer
+                        answer, note = fn(body)
                 except Exception as e:
                     answer, note = None, f'xp grant answer failed: {e!r}'
                 if _reload['note']:
@@ -12174,6 +12654,8 @@ async def handle(reader, writer, log, opts, counter=[0]):
                 if answer:
                     await send(answer, 'olUniversalProfileXPGrantEventResponse')
             else:
+                if matcher and matcher.arena_menu is not None:
+                    matcher.arena_menu.observe(name, None)
                 log(f'[c{cid}] <- {name} (no answer known): {hexdump(body)}')
     except asyncio.IncompleteReadError as e:
         log(f'[c{cid}] closed by the game' + (f'; {len(e.partial)} bytes of an unfinished chunk: {e.partial[:48].hex(" ")}' if e.partial else '')
@@ -12189,6 +12671,10 @@ async def handle(reader, writer, log, opts, counter=[0]):
             writer.close()
         except Exception:
             pass
+        if control is not None:
+            control.finish()
+        if matcher is not None:
+            await matcher.stop()
 
 
 def server_context():
@@ -12234,7 +12720,7 @@ def web_answer(method, path):
     return 200, {}
 
 
-async def handle_web(reader, writer, log):
+async def handle_web(reader, writer, log, opts=None):
     try:
         while True:
             head = await reader.readuntil(b'\r\n\r\n')
@@ -12242,18 +12728,36 @@ async def handle_web(reader, writer, log):
             method, path, _ = (lines[0].split(' ') + ['', ''])[:3]
             headers = {k.strip().lower(): v.strip() for k, _, v in (l.partition(':') for l in lines[1:] if l)}
             body = await reader.readexactly(int(headers.get('content-length', '0') or 0))
-            status, obj = web_answer(method, path)
-            if isinstance(obj, bytes):
-                log(f'[web] {method} {path} -> {status} file of {len(obj)} bytes' + (f' ({headers["range"]})' if 'range' in headers else ''))
-                data, kind = obj, 'application/zip'
+            pvp = opts.get('pvp') if opts else None
+            pvp_route = method == 'GET' and path.partition('?')[0] in ('/__pvp/status', '/__pvp/fixture')
+            cache_header = ''
+            if pvp_route:
+                status = 200
+                if pvp is not None:
+                    obj = pvp.web_reply(path)
+                else:
+                    obj = b'disabled\n' if path.partition('?')[0].endswith('/status') else {'fixture': None}
+                cache_header = 'Cache-Control: no-store\r\n'
             else:
-                log(f'[web] {method} {path}' + (f' body {body[:300]!r}' if body else '')
-                    + (f' -> {status} {json.dumps(obj)[:200]}' if obj != {} else f' -> {status} {{}} (no answer known)'))
+                status, obj = web_answer(method, path)
+            if isinstance(obj, bytes):
+                if not pvp_route:
+                    log(f'[web] {method} {path} -> {status} file of {len(obj)} bytes' + (f' ({headers["range"]})' if 'range' in headers else ''))
+                data, kind = obj, 'text/plain; charset=utf-8' if pvp_route else 'application/zip'
+            else:
+                if not pvp_route:
+                    log(f'[web] {method} {path}' + (f' body {body[:300]!r}' if body else '')
+                        + (f' -> {status} {json.dumps(obj)[:200]}' if obj != {} else f' -> {status} {{}} (no answer known)'))
                 data, kind = json.dumps(obj).encode(), 'application/json; charset=utf-8'
+            close = any(token.strip().lower() == 'close'
+                        for token in headers.get('connection', '').split(','))
+            connection = 'close' if close else 'keep-alive'
             head = (f'HTTP/1.1 {status} {"OK" if status == 200 else "Not Found"}\r\nContent-Type: {kind}\r\n'
-                    f'Content-Length: {len(data)}\r\nConnection: keep-alive\r\n\r\n').encode()
+                    f'Content-Length: {len(data)}\r\n{cache_header}Connection: {connection}\r\n\r\n').encode()
             writer.write(head if method == 'HEAD' else head + data)
             await writer.drain()
+            if close:
+                return
     except (asyncio.IncompleteReadError, ConnectionError):
         pass
     finally:
@@ -12261,6 +12765,10 @@ async def handle_web(reader, writer, log):
             writer.close()
         except Exception:
             pass
+
+
+async def serve_web(host, port, log, opts):
+    return await asyncio.start_server(lambda r, w: handle_web(r, w, log, opts), host, port)
 
 
 # ---------------------------------------------------------------- certificates
@@ -12613,6 +13121,10 @@ def main():
                 opts['log'] = next(option_iter, '')
                 if not opts['log'] or opts['log'].startswith('--'):
                     sys.exit('install layout: --log requires a path')
+        try:
+            opts['pvp'] = pvp_configuration(os.environ)
+        except (OSError, ValueError) as error:
+            sys.exit(f'cannot enable Online Rated: {error}')
         if not os.path.exists(os.path.join(WORK, 'server.pem')):
             gen_certs()
         if 'log' not in opts:
@@ -12649,6 +13161,8 @@ def main():
         build_content(log)
         try:
             log(f'cards: collection "{COLLECTION}", {len(cards())} cards with a roster player')
+            if unlock_all_cards_enabled():
+                log(f'cards: unlock mode active, {len(playable_cards())} playable editions')
         except StateUnreadable as error:
             sys.exit(str(error))
         except Exception as e:  # the snapshot or the roster may be absent; the server still runs
@@ -12656,7 +13170,12 @@ def main():
 
         async def go():
             srv = await serve(ADDRESS, PORT, log, opts)
-            web = await asyncio.start_server(lambda r, w: handle_web(r, w, log), ADDRESS, WEB_PORT)
+            try:
+                web = await serve_web(ADDRESS, WEB_PORT, log, opts)
+            except OSError:
+                srv.close()
+                await srv.wait_closed()
+                raise
             log(f'{TITLE_ID} build {GAME_BUILD}: listening on {ADDRESS}:{PORT} for {", ".join(HOSTS)}; '
                 f'ping every {opts["ping"]} s, replies: {opts["reply"]}; web API on http://{ADDRESS}:{WEB_PORT}')
             async with srv, web:

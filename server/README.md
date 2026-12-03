@@ -61,7 +61,7 @@ server.
 |---|---|
 | `olserver.py` | Transport, message codec and every request handler |
 | `roster_decode.py` | Reads the game's roster files: player records, looks, pitch data, the disc card pool and picture index |
-| `card_import.py` | Card matching and picture helpers shared with the Show 23 server; the Show 24 tile has no card import |
+| `card_import.py` | Imports special cards and their pictures from the official MLB The Show 24 site into the local catalogue (`olserver.py import-cards --install <folder> [--pictures]`) |
 | `showdown_covers.py` | Builds the captioned Showdown cover pictures from the game's own Showdown art at server start |
 | `replies/` | Fixed answers for a handful of requests, as XML written for this project |
 | `tables/ol-messages-CUSA43942-<build>.csv` | Names and type ids of the game's message kinds, for builds 1.00 and 1.21 |
