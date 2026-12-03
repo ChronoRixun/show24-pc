@@ -12346,6 +12346,8 @@ def reply_body(name, mode, params='', game_data=None):
         return (envelope(text) if text.startswith('<response') else text), 'file'
     if name == 'mlb_game.view_post_game':
         return POST_GAME_FALLBACK, 'required post_game fallback'
+    if name == 'mlb_players.player_changes':
+        return envelope(status=1, message='Player updates are unavailable on the local server.'), 'refused'
     if mode == 'none':
         return None, 'none'
     return EMPTY_XML, 'empty'
