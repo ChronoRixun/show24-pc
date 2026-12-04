@@ -2393,8 +2393,8 @@ bool IsUniformCompressor(u64 hash) {
     static const std::array<u64, 4> show23{0x5c57644d, 0xaba689ab, 0x57ca550d, 0xb6fe0112};
     static const std::array<u64, 4> show24{0xd341c22f, 0x13aa300d, 0xac6eb2e9, 0x142942c4};
     static const auto* hashes = []() -> const std::array<u64, 4>* {
-        const char* enabled = std::getenv("BB_SHOW_UNIFORM_READBACK");
-        if (!enabled || std::strcmp(enabled, "1") != 0) {
+        const char* readback = std::getenv("BB_SHOW_UNIFORM_READBACK");
+        if (readback && std::strcmp(readback, "0") == 0) {
             return nullptr;
         }
         const auto serial = Common::ElfInfo::Instance().GameSerial();

@@ -1525,6 +1525,7 @@ int main(int argc, char **argv) {
         }
         runtime_content_configure(values);
     }
+    char app_serial[16]="";
     if (app0) {
         runtime_file_configure(app0, user_dir ? user_dir : "user");
 #ifdef _WIN32
@@ -1534,12 +1535,12 @@ int main(int argc, char **argv) {
         snprintf(sfo,sizeof(sfo),"%s/sce_sys/param.sfo",app0);
         if (sfo_value(sfo,"INSTALL_DIR_SAVEDATA",id,sizeof(id),NULL) || sfo_value(sfo,"TITLE_ID",id,sizeof(id),NULL))
             runtime_savedata_configure(id);
-        char serial[16]="", title[128]="", version[16]="";
-        sfo_value(sfo,"TITLE_ID",serial,sizeof(serial),NULL);
+        char title[128]="", version[16]="";
+        sfo_value(sfo,"TITLE_ID",app_serial,sizeof(app_serial),NULL);
         sfo_value(sfo,"TITLE",title,sizeof(title),NULL);
         sfo_value(sfo,"APP_VER",version,sizeof(version),NULL);
-        bbnet_configure(app0,serial,title,version);
-        local_service_verify(app0,argv[1],serial,version); /* exits unless a supported build verified */
+        bbnet_configure(app0,app_serial,title,version);
+        local_service_verify(app0,argv[1],app_serial,version); /* exits unless a supported build verified */
     }
     if (local_service_requested() && (!app0 || patch_file)) {
         fprintf(stderr, "Local service: local mode needs --app0 and cannot use --patches\n");
@@ -1691,6 +1692,7 @@ int main(int argc, char **argv) {
 #endif
     if (fread(image, 1, size, f) != size || fgetc(f) != EOF) fail("incorrect memory image size");
     fclose(f);
+    runtime_uniform_repair(app_serial);
     if (!cpu_only) {
         char title[128]="Bloodborne", serial[16]="UNKNOWN", sfo[4096];
         uint32_t attributes=0;

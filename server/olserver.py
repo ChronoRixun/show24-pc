@@ -7977,7 +7977,6 @@ def view_cpu_teams(params):
                                                                            for level in levels)
 
 
-CUSTOM_UNIFORM_WORKS = False      # The captured Show 24 GeneratedUniform.bin jersey textures are blank.
 FALLBACK_UNIFORM_CLUB = 126       # Combine Gray (EXTRA/CMB2) in both Show 24 MLBUNIS.JSON catalogues.
 FALLBACK_UNIFORM_KITS = {'home': 552, 'away': 554}
 
@@ -7988,7 +7987,7 @@ def worn_uniform(value, side):
         value = int(value)
     except (TypeError, ValueError):
         value = -1
-    if CUSTOM_UNIFORM_WORKS or (value & 0xffff) < 10000:
+    if (value & 0xffff) < 10000 or (value >= 0 and os.environ.get('BB_SHOW_UNIFORM_READBACK') != '0'):
         return value
     # 01.00 / 01.21 look up each high lane by the catalogue's global kit id
     # (0x7a5b10 / 0x7b3020). Use the same kit for all three uniform pieces.
