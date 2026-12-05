@@ -52,6 +52,8 @@ typedef struct {
     size_t count, *offsets, capacity, bytes, name_capacity;
     unsigned char *types;
     int synthetic;
+    int has_redirect_stat;
+    GuestStat redirect_stat;
 } Listing;
 typedef struct { int used, host; Listing *dir; size_t position; char path[512]; } File;
 typedef struct { char guest[64]; char host[512]; } Mount;
@@ -283,8 +285,11 @@ static int game_path(const char *p) {
  * record per entry. Both source roots are chosen by the host, not the pack. */
 #define MOD_PATH_LIMIT 480
 #define MOD_RULE_LIMIT 4096
+enum { MOD_SOURCE_MISSING=-1, MOD_SOURCE_FILE=0, MOD_SOURCE_DIRECTORY=1 };
 typedef struct {
-    char kind, directory;
+    char kind;
+    signed char directory;
+    unsigned missing_logged;
     size_t length;
     char guest[MOD_PATH_LIMIT+1], source[MOD_PATH_LIMIT+1];
 } ModRule;
@@ -297,6 +302,21 @@ static ModRule *mod_rules;
 static size_t mod_count;
 static char mod_root[1024], mod_game_root[1024];
 static int mod_trace_enabled;
+
+static int mod_utf8_valid(const char *text) {
+    const unsigned char *p=(const unsigned char *)text;
+    while (*p) {
+        unsigned char lead=*p++;
+        if (lead<0x80) continue;
+        if (lead<0xc2 || lead>0xf4) return 0;
+        if ((lead==0xe0 && *p<0xa0) || (lead==0xed && *p>=0xa0) ||
+            (lead==0xf0 && *p<0x90) || (lead==0xf4 && *p>=0x90)) return 0;
+        int trail=lead<0xe0 ? 1 : lead<0xf0 ? 2 : 3;
+        while (trail--)
+            if ((*p++&0xc0)!=0x80) return 0;
+    }
+    return 1;
+}
 
 static int mod_relative_valid(const char *path) {
     const size_t length=strlen(path);
@@ -337,26 +357,40 @@ static int mod_path_info(const char *path,int *directory) {
 }
 
 /* Check each component below the chosen root, including any suffix read
- * through a folder redirect. Reparse points and symlinks cannot supply bytes. */
+ * through a folder redirect. A missing suffix is normal for directory merges.
+ * Reparse points and symlinks cannot supply bytes. */
 static int mod_source(const char *root,const char *relative,const char *suffix,
-                      char *out,size_t size,int *directory) {
-    size_t prefix=strlen(root);
-    if ((size_t)snprintf(out,size,"%s/%s%s",root,relative,suffix)>=size) return ENAMETOOLONG;
-    if (!mod_relative_valid(out+prefix+1)) return EACCES;
+                      char *out,size_t size,int *directory,int *source_missing) {
+    if (*suffix && (*suffix!='/' || !mod_relative_valid(suffix+1))) return EACCES;
+    size_t used=strlen(root);
+    if (used>=size) return ENAMETOOLONG;
+    memcpy(out,root,used+1);
     int e=mod_path_info(root,directory);
-    if (e || !*directory) return e ? e : ENOTDIR;
-    for (char *component=out+prefix+1; ; ) {
-        char *end=component+strcspn(component,"/");
-        char saved=*end;
-        *end=0;
+    if (e || !*directory) {
+        if (source_missing && e==ENOENT) *source_missing=1;
+        return e ? e : ENOTDIR;
+    }
+    int in_source=1;
+    for (const char *part=relative; ; ) {
+        size_t length=strcspn(part,"/");
+        if (used+length+2>size) return ENAMETOOLONG;
+        out[used++]='/';
+        memcpy(out+used,part,length);
+        out[used+length]=0;
         e=mod_path_info(out,directory);
 #ifndef _WIN32
-        if (e==ENOENT && match_case_component(out,component)) e=mod_path_info(out,directory);
+        if (e==ENOENT && match_case_component(out,out+used)) e=mod_path_info(out,directory);
 #endif
-        *end=saved;
-        if (e || !saved) return e;
+        if (source_missing && e==ENOENT && in_source) *source_missing=1;
+        int more=*suffix && in_source;
+        if (e || (!part[length] && !more)) return e;
         if (!*directory) return ENOTDIR;
-        component=end+1;
+        used+=length;
+        if (part[length]) part+=length+1;
+        else {
+            part=suffix+1;
+            in_source=0;
+        }
     }
 }
 
@@ -373,6 +407,11 @@ static int mod_line(FILE *file,char *line,size_t capacity) {
     if (n && line[n-1]=='\r') --n;
     line[n]=0;
     return 1;
+}
+
+static void log_missing_mod_source(ModRule *rule) {
+    if (!__atomic_exchange_n(&rule->missing_logged,1,__ATOMIC_RELAXED))
+        printf("Mods: missing source %s for %s; falling back to stock\n",rule->source,rule->guest);
 }
 
 static void configure_mods(const char *app0) {
@@ -412,11 +451,13 @@ static void configure_mods(const char *app0) {
         if (!source) goto invalid;
         *source++=0;
         if (strlen(guest)>MOD_PATH_LIMIT || strlen(source)>MOD_PATH_LIMIT ||
+            !mod_utf8_valid(guest) || !mod_utf8_valid(source) ||
             !mod_relative_valid(guest) || !mod_relative_valid(source)) goto invalid;
         if (line[0]=='F' && (!strchr(source,'/') || *source=='.')) goto invalid;
         const int e=mod_source(line[0]=='F' ? mod_root : mod_game_root,source,"",
-                               resolved,sizeof(resolved),&directory);
-        if (e || (line[0]=='F' && directory)) goto invalid;
+                               resolved,sizeof(resolved),&directory,NULL);
+        if (e==ENOENT) directory=MOD_SOURCE_MISSING;
+        else if (e || (line[0]=='F' && directory==MOD_SOURCE_DIRECTORY)) goto invalid;
         if (count==capacity) {
             capacity=capacity ? capacity*2 : 16;
             ModRule *next=realloc(rules,capacity*sizeof(*rules));
@@ -425,7 +466,8 @@ static void configure_mods(const char *app0) {
         }
         ModRule *rule=&rules[count++];
         rule->kind=line[0];
-        rule->directory=(char)directory;
+        rule->directory=(signed char)directory;
+        rule->missing_logged=0;
         rule->length=strlen(guest);
         strcpy(rule->guest,guest);
         strcpy(rule->source,source);
@@ -435,11 +477,13 @@ static void configure_mods(const char *app0) {
     mod_rules=rules;
     mod_count=count;
     if (count) printf("Mods: loaded %zu overlay entries\n",count);
+    for (size_t i=0;i<count;++i)
+        if (rules[i].directory==MOD_SOURCE_MISSING) log_missing_mod_source(&rules[i]);
     return;
 invalid:
     if (file) fclose(file);
     free(rules);
-    fputs("Mods: rejected invalid overlay manifest\n",stderr);
+    fputs("Mods: rejected invalid overlay manifest; using stock files\n",stderr);
 }
 
 /* Match on component boundaries and collapse guest separators/dot components.
@@ -474,9 +518,34 @@ static int mod_prefix(const char *path,const char *prefix,size_t n) {
     return !n || (!strncasecmp(path,prefix,n) && (!path[n] || path[n]=='/'));
 }
 
+static int stock_path_info(const char *guest,char *out,size_t size,int *directory) {
+    int e=translate(guest,out,size);
+    if (e) return e;
+    HostStat info;
+    if (host_stat(out,&info)) return errno ? errno : EIO;
+    *directory=S_ISDIR(info.st_mode);
+    return 0;
+}
+
+static int lookup_read_path(const char *guest,char *out,size_t size,ModView *view,int virtual_dirs);
+
+/* Check actual winners so missing or masked rules cannot create empty parents
+ * or conceal a stock file. The descendant lookup never synthesizes parents. */
+static int readable_mod_descendant(const char *relative,size_t length,size_t first) {
+    for (size_t i=mod_count;i>first;--i) {
+        const ModRule *rule=&mod_rules[i-1];
+        if (rule->length<=length || !mod_prefix(rule->guest,relative,length)) continue;
+        char guest[MOD_PATH_LIMIT+7], host[1024];
+        ModView view;
+        snprintf(guest,sizeof(guest),"/app0/%s",rule->guest);
+        if (!lookup_read_path(guest,host,sizeof(host),&view,0)) return 1;
+    }
+    return 0;
+}
+
 /* Highest priority ancestor supplies the backing subtree. A more recent
  * descendant can create a virtual directory over a missing path or file. */
-static int read_path(const char *guest,char *out,size_t size,ModView *view) {
+static int lookup_read_path(const char *guest,char *out,size_t size,ModView *view,int virtual_dirs) {
     view->first=0;
     view->active=view->synthetic=view->redirected=0;
     if (!mod_count || !game_path(guest)) return translate(guest,out,size);
@@ -484,9 +553,9 @@ static int read_path(const char *guest,char *out,size_t size,ModView *view) {
     if (e) return e;
     const size_t n=strlen(view->relative);
     size_t child=0;
-    const ModRule *selected=NULL;
+    ModRule *selected=NULL;
     for (size_t i=mod_count;i>0;--i) {
-        const ModRule *rule=&mod_rules[i-1];
+        ModRule *rule=&mod_rules[i-1];
         if (mod_prefix(view->relative,rule->guest,rule->length)) {
             selected=rule;
             view->first=i;
@@ -497,39 +566,50 @@ static int read_path(const char *guest,char *out,size_t size,ModView *view) {
     view->active=selected || child;
     if (!view->active) return translate(guest,out,size);
     int directory=0;
+    int mapped=0;
     if (selected) {
         const char *suffix=view->relative+selected->length;
-        if (*suffix && !selected->directory) {
-            e=ENOTDIR;
-            for (size_t i=view->first;i<mod_count;++i)
-                if (mod_prefix(mod_rules[i].guest,selected->guest,selected->length)) {
-                    e=ENOENT;
-                    break;
-                }
-        }
-        else {
-            e=mod_source(selected->kind=='F' ? mod_root : mod_game_root,selected->source,suffix,out,size,&directory);
-            if (!e && !*suffix && directory!=selected->directory) e=EACCES;
+        const int file_rule=selected->kind=='F' || selected->directory==MOD_SOURCE_FILE;
+        int source_missing=0;
+        e=mod_source(selected->kind=='F' ? mod_root : mod_game_root,selected->source,
+                     file_rule ? "" : suffix,out,size,&directory,&source_missing);
+        if (e==ENOENT) {
+            if (source_missing) log_missing_mod_source(selected);
+            e=stock_path_info(guest,out,size,&directory);
+            if (!e && *suffix && !source_missing && virtual_dirs && mod_trace_enabled) {
+                static unsigned traced_stock;
+                if (__atomic_fetch_add(&traced_stock,1,__ATOMIC_RELAXED)<32)
+                    printf("Mods: merged %s -> stock\n",guest);
+            }
+        } else if (!e && ((file_rule && directory) ||
+                          (!*suffix && selected->directory!=MOD_SOURCE_MISSING &&
+                           directory!=selected->directory))) {
+            e=EACCES;
+        } else if (!e && *suffix && file_rule) {
+            e=virtual_dirs && readable_mod_descendant(selected->guest,selected->length,view->first)
+                ? ENOENT : ENOTDIR;
+        } else if (!e) {
+            mapped=1;
             view->redirected=selected->kind=='R' && directory;
         }
     } else {
-        HostStat info;
-        e=translate(guest,out,size);
-        if (!e) {
-            if (host_stat(out,&info)) e=errno;
-            else directory=S_ISDIR(info.st_mode);
-        }
+        e=stock_path_info(guest,out,size,&directory);
     }
-    if (child && ((!e && !directory) || e==ENOENT || e==ENOTDIR)) {
+    if (virtual_dirs && child && ((!e && !directory) || e==ENOENT || e==ENOTDIR) &&
+        readable_mod_descendant(view->relative,n,child-1)) {
         view->synthetic=1;
         return 0;
     }
-    if (!e && selected && mod_trace_enabled) {
+    if (virtual_dirs && mapped && mod_trace_enabled) {
         static unsigned traced;
         if (__atomic_fetch_add(&traced,1,__ATOMIC_RELAXED)<32)
             printf("Mods: mapped %s -> %s\n",guest,selected->source);
     }
     return e;
+}
+
+static int read_path(const char *guest,char *out,size_t size,ModView *view) {
+    return lookup_read_path(guest,out,size,view,1);
 }
 
 static void synthetic_stat(GuestStat *out) {
@@ -539,30 +619,81 @@ static void synthetic_stat(GuestStat *out) {
     out->blksize=4096;
 }
 
+static size_t listing_index(const Listing *listing,const char *child,size_t length) {
+    size_t index=0;
+    for (;index<listing->count;++index) {
+        const char *name=listing->names+listing->offsets[index];
+        if (strlen(name)==length && !strncasecmp(name,child,length)) break;
+    }
+    return index;
+}
+
+static void listing_remove(Listing *listing,size_t index) {
+    const size_t remaining=--listing->count-index;
+    memmove(listing->offsets+index,listing->offsets+index+1,remaining*sizeof(*listing->offsets));
+    memmove(listing->types+index,listing->types+index+1,remaining*sizeof(*listing->types));
+}
+
+static unsigned char mod_listing_type(const char *guest) {
+    char host[1024];
+    ModView view;
+    HostStat info;
+    if (read_path(guest,host,sizeof(host),&view)) return 0;
+    if (view.synthetic) return 4;
+    if (host_stat(host,&info)) return 0;
+    return S_ISDIR(info.st_mode) ? 4 : 8;
+}
+
+/* A directory redirect supplies the first listing. Add stock-only names
+ * whose guest paths resolve through the same overlay used for open/stat. */
+static void merge_stock_listing(Listing *listing,const char *guest,const ModView *view) {
+    if (!view->redirected) return;
+    char path[1024];
+    HostStat info;
+    if (translate(guest,path,sizeof(path)) || host_stat(path,&info) || !S_ISDIR(info.st_mode)) return;
+    Listing *stock=list_directory(path,0);
+    if (!stock) return;
+    for (size_t i=0;i<stock->count;++i) {
+        const char *name=stock->names+stock->offsets[i];
+        size_t length=strlen(name);
+        if (listing_index(listing,name,length)!=listing->count) continue;
+        char child[1024];
+        if ((size_t)snprintf(child,sizeof(child),"/app0/%s/%s",view->relative,name)>=sizeof(child)) continue;
+        unsigned char type=mod_listing_type(child);
+        if (type) listing_add(listing,name,length,type);
+    }
+    free_listing(stock);
+}
+
 static void merge_mod_listing(Listing *listing,const ModView *view) {
     if (!view->active) return;
     size_t n=strlen(view->relative);
+    Listing candidates={0};
     for (size_t i=view->first;i<mod_count;++i) {
         const ModRule *rule=&mod_rules[i];
         if (rule->length<=n || !mod_prefix(rule->guest,view->relative,n)) continue;
         const char *child=rule->guest+n+(n!=0);
         size_t length=strcspn(child,"/");
-        char guest[1024], host[1024];
-        snprintf(guest,sizeof(guest),"/app0/%.*s",(int)(child+length-rule->guest),rule->guest);
-        ModView next;
-        HostStat info;
-        if (read_path(guest,host,sizeof(host),&next) || (!next.synthetic && host_stat(host,&info))) continue;
-        unsigned char type=next.synthetic || S_ISDIR(info.st_mode) ? 4 : 8;
-        size_t j=0;
-        for (;j<listing->count;++j) {
-            const char *name=listing->names+listing->offsets[j];
-            if (strlen(name)==length && !strncasecmp(name,child,length)) {
-                listing->types[j]=type;
-                break;
-            }
-        }
-        if (j==listing->count) listing_add(listing,child,length,type);
+        if (listing_index(&candidates,child,length)==candidates.count)
+            listing_add(&candidates,child,length,0);
     }
+    /* Resolve each child once, including candidates whose rules are all missing. */
+    for (size_t i=0;i<candidates.count;++i) {
+        const char *child=candidates.names+candidates.offsets[i];
+        size_t length=strlen(child);
+        char guest[1024];
+        if ((size_t)snprintf(guest,sizeof(guest),"/app0/%s%s%s",view->relative,n ? "/" : "",child)>=sizeof(guest))
+            continue;
+        unsigned char type=mod_listing_type(guest);
+        size_t j=listing_index(listing,child,length);
+        if (!type) {
+            if (j<listing->count) listing_remove(listing,j);
+        } else if (j==listing->count) listing_add(listing,child,length,type);
+        else listing->types[j]=type;
+    }
+    free(candidates.names);
+    free(candidates.offsets);
+    free(candidates.types);
 }
 
 /* All operations return >=0 or -(host errno); wrappers adapt the convention. */
@@ -622,7 +753,15 @@ static int64_t do_open(const char *guest,int flags,int mode) {
     }
 #endif
     }
-    if (dir) merge_mod_listing(dir,&view);
+    if (dir) {
+        /* Keep the listing and its directory metadata tied to the same view. */
+        if (view.redirected) {
+            dir->has_redirect_stat=1;
+            convert_stat(&s,&dir->redirect_stat);
+        }
+        merge_stock_listing(dir,guest,&view);
+        merge_mod_listing(dir,&view);
+    }
     pthread_mutex_lock(&lock);
     int fd=-1;
     for (int i=3;i<MAX_FILES;++i) if (!files[i].used) { fd=i; break; }
@@ -777,15 +916,20 @@ static int64_t do_fstat(int fd,GuestStat *out) {
         synthetic_stat(out);
         return 0;
     }
+    if (file && file->dir && file->dir->has_redirect_stat) {
+        if (!out) return -EFAULT;
+        *out=file->dir->redirect_stat;
+        return 0;
+    }
     int h=host_fd(fd);
     HostStat s;
 #ifdef _WIN32
     if (h<0) { /* directory: a listing only, stat the path it was opened with */
-        File *f=get(fd); char path[1024];
-        if (!f || !f->dir) return -EBADF;
+        char path[1024];
+        if (!file || !file->dir) return -EBADF;
         if (!out) return -EFAULT;
         ModView view;
-        if (read_path(f->path,path,sizeof(path),&view) || host_stat(path,&s)) return -EBADF;
+        if (read_path(file->path,path,sizeof(path),&view) || host_stat(path,&s)) return -EBADF;
         convert_stat(&s,out); return 0;
     }
 #else
