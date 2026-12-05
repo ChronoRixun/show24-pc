@@ -7,8 +7,10 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <cstdlib>
 
 #include "common/assert.h"
 #include "common/types.h"
@@ -19,11 +21,31 @@ namespace Vulkan {
 
 class ConstantRing {
 public:
-    static constexpr u64 Capacity = 32ull << 20;
+    /// MLB The Show's batting view copies about 45 MiB of constants a frame, and about three
+    /// frames are in flight before a region retires: 32 MiB served a fifth of that, the rest
+    /// fell back to the draw recording thread's stream copies.
+    static constexpr u64 DefaultCapacity = 96ull << 20;
+    /// BB_CONSTANT_RING_MB=N: N MiB instead (64 to 1024), for scenes that copy more. The Show
+    /// 23's widest stadium views bind about 150 MiB a frame before the copy reuse.
+    static u64 ConfiguredCapacity() {
+        const char* env = std::getenv("BB_CONSTANT_RING_MB");
+        const u64 mib = env ? std::strtoull(env, nullptr, 10) : 0;
+        return mib ? std::clamp<u64>(mib, 64, 1024) << 20 : DefaultCapacity;
+    }
+    /// Toggle 1 << 58 (RingMemo) off: the ring behaves as the 32 MiB one without a reuse guard.
+    static constexpr u64 LegacyWindow = 32ull << 20;
+    /// A copy may be bound again by a later packet (Rasterizer::CollectRingBindings) while it
+    /// lies at most ReuseSpan behind the write position. Bytes are handed out again only once
+    /// the GPU is done with everything up to ReuseGuard past them, which covers that packet:
+    /// its own allocations end less than ReuseGuard - ReuseSpan after the write position it
+    /// started at (five graphics stages of 40 buffers at the stream threshold: 3.2 MiB).
+    static constexpr u64 ReuseGuard = 8ull << 20;
+    static constexpr u64 ReuseSpan = 2ull << 20;
 
     ConstantRing(const Instance& instance, Scheduler& scheduler_)
         : scheduler{scheduler_},
-          buffer{instance, 0, Capacity, VideoCore::MemoryType::Stream, "bbport constant ring"} {
+          capacity{ConfiguredCapacity()},
+          buffer{instance, 0, capacity, VideoCore::MemoryType::Stream, "bbport constant ring"} {
         ASSERT(!buffer.mapped_data.empty());
     }
 
@@ -35,10 +57,15 @@ public:
     /// still in use by the GPU (the caller leaves the binding to stage B).
     std::optional<u64> Allocate(u64 size, u64 alignment) {
         u64 at = (position + alignment - 1) & ~(alignment - 1);
-        if (at % Capacity + size > Capacity) {
-            at += Capacity - at % Capacity; // wrap to the ring start
+        if (at % capacity + size > capacity) {
+            at += capacity - at % capacity; // wrap to the ring start
         }
-        const auto in_use = [&] { return at + size > Capacity && at + size - Capacity > retired; };
+        const bool legacy = BbToggle::Disabled(BbToggle::RingMemo);
+        const u64 window = legacy ? LegacyWindow : capacity;
+        const auto in_use = [&] {
+            const u64 end = at + size + (legacy ? 0 : ReuseGuard);
+            return end > window && end - window > retired;
+        };
         if (in_use()) {
             Retire();
             if (in_use()) {
@@ -46,7 +73,7 @@ public:
             }
         }
         position = at + size;
-        return at % Capacity;
+        return at % capacity;
     }
 
     [[nodiscard]] u8* Data(u64 offset) noexcept {
@@ -66,12 +93,15 @@ public:
     /// Stage B, after recording a packet whose allocations end at `end`. Stamps of one
     /// submission tick are merged: only the last end per tick is published.
     void Stamp(u64 end) {
-        if (end == pending_end) {
-            return;
-        }
         const u64 tick = scheduler.CurrentTick();
+        // Also when nothing was allocated since: a full ring allocates nothing, and without
+        // this the last stamp of a submission waited for an allocation that could not come.
+        // Packets that only bind earlier copies again stay covered by the reuse guard.
         if (tick != pending_tick && pending_end != last_published) {
             Publish(pending_end, pending_tick);
+        }
+        if (end == pending_end) {
+            return;
         }
         pending_end = end;
         pending_tick = tick;
@@ -105,6 +135,7 @@ private:
         u64 tick;
     };
     Scheduler& scheduler;
+    const u64 capacity;
     VideoCore::Buffer buffer;
     u64 position = 0;     ///< stage A
     u64 retired = 0;      ///< stage A: the GPU is done with everything before this

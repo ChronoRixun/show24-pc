@@ -530,6 +530,19 @@ private:
     float sampler_lod_bias = 0.0f; ///< bbport: extra bias of this draw's samplers
     bool scene_debug_frame = false; ///< BB_SCENE_DEBUG: this frame's passes are printed
     bool PendingWriteOverlaps(VAddr address, u64 size);
+    /// Stage A: recent ring copies of guest buffers, bound again when the guest's bytes still
+    /// hash to what was copied (RingMemo).
+    struct RingMemo {
+        VAddr address = 0;
+        u32 size = 0;
+        u64 offset = 0;   ///< in the ring
+        u64 position = 0; ///< the ring's write position after the copy
+        u64 hash = 0;     ///< of the copied bytes
+    };
+    std::array<RingMemo, 256> ring_memos{};
+    std::vector<u8> ring_memo_scratch;
+    /// Statistics: bound again, copied, no room.
+    u64 ring_memo_hits = 0, ring_memo_misses = 0, ring_memo_bytes = 0, ring_full = 0;
     /// Stage B: the ring bindings of the stages of the packet being recorded.
     struct RingStage {
         const Shader::Info* info;

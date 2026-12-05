@@ -701,14 +701,52 @@ void Rasterizer::CollectRingBindings(const Shader::Info& stage, const PreparedDr
     }
     const u64 alignment = std::max<u64>(instance.StorageMinAlignment(),
                                         instance.UniformMinAlignment());
+    // bbport: draws and dispatches bind the same guest buffers over and over (MLB's cloth
+    // normals: ~2400 dispatches a frame, each with the same 400-byte and 16 KiB tables, 38 MiB
+    // a frame through a 32 MiB ring). A recent copy of the same range is bound again when the
+    // bytes read now hash to what was copied then. The bytes are read and compared every
+    // time: the guest may rewrite a buffer between two packets of one submission (after a
+    // wait in the stream that was already met, or through a result the GPU thread itself
+    // writes), so nothing is taken as unchanged. Only the write into the ring is saved, and
+    // with it the ring space. Toggle 1 << 58: copy every time.
+    const bool memo_enabled = !BbToggle::Disabled(BbToggle::RingMemo);
+    constexpr u64 MemoMinSize = 128;
     const auto copy = [&](u32 index, const void* source, VAddr address, u64 size) {
+        RingMemo* memo = nullptr;
+        const u8* bytes = static_cast<const u8*>(source);
+        u64 hash = 0;
+        if (memo_enabled && !source && size >= MemoMinSize) {
+            memo = &ring_memos[((address >> 4) ^ (address >> 12) ^ size) % ring_memos.size()];
+            const bool recent = memo->address == address && memo->size == size &&
+                                constant_ring->Position() - memo->position <=
+                                    ConstantRing::ReuseSpan;
+            // Read once into cached memory (the range may be sparse; the ring is write-only
+            // memory): the hash and the ring copy both come from this snapshot.
+            if (ring_memo_scratch.size() < size) {
+                ring_memo_scratch.resize(VideoCore::BufferCache::STREAM_THRESHOLD);
+            }
+            memory->CopySparseMemory(address, ring_memo_scratch.data(), size);
+            bytes = ring_memo_scratch.data();
+            hash = XXH3_64bits(bytes, size);
+            if (recent && memo->hash == hash) {
+                ++ring_memo_hits;
+                ring_memo_bytes += size;
+                out.push_back({index, static_cast<u32>(size), memo->offset, address});
+                return;
+            }
+            ++ring_memo_misses;
+        }
         const auto offset = constant_ring->Allocate(size, alignment);
         if (!offset) {
+            ++ring_full;
             return;
         }
+        if (memo) {
+            *memo = {address, static_cast<u32>(size), *offset, constant_ring->Position(), hash};
+        }
         u8* dst = constant_ring->Data(*offset);
-        if (source) {
-            std::memcpy(dst, source, size);
+        if (bytes) {
+            std::memcpy(dst, bytes, size);
         } else {
             memory->CopySparseMemory(address, dst, size);
         }
@@ -1237,7 +1275,11 @@ void Rasterizer::PrintPipeStats() {
         }
         host_wait_sites.clear();
     }
-    std::printf("\n");
+    std::printf("\n  ring memo: %.0f copies/s bound again after comparing (%.1f MiB/s), "
+                "%.0f/s copied, %.0f/s without room in the ring\n",
+                ring_memo_hits / seconds, ring_memo_bytes / seconds / 1048576.0,
+                ring_memo_misses / seconds, ring_full / seconds);
+    ring_memo_hits = ring_memo_misses = ring_memo_bytes = ring_full = 0;
     drain_sites.clear();
     draw_pipe->drains_by_reason = {};
     window = now;
