@@ -92,6 +92,15 @@ Id EmitGetAttribute(EmitContext& ctx, IR::Attribute attr, u32 comp, u32 index) {
     if (IR::IsParam(attr)) {
         const u32 param_index{u32(attr) - u32(IR::Attribute::Param0)};
         const auto& param{ctx.input_params.at(param_index)};
+        if (ctx.sw_stage == SwStage::Fragment && index == IR::AttributeIndexCentroid) {
+            ASSERT(!param.is_array && !param.is_integer && !param.is_loaded);
+            ctx.AddCapability(spv::Capability::InterpolationFunction);
+            const Id pointer = param.num_components > 1
+                                   ? ctx.OpAccessChain(param.pointer_type, param.id,
+                                                       ctx.ConstU32(comp))
+                                   : param.id;
+            return ctx.OpInterpolateAtCentroid(ctx.F32[1], pointer);
+        }
         const Id value = [&] {
             if (param.is_array) {
                 ASSERT(param.num_components > 1);

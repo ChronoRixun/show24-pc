@@ -334,11 +334,17 @@ bool Instance::CreateDevice() {
         LOG_INFO(Render_Vulkan, "- primitiveTopologyPatchListRestart: {}",
                  list_restart_features.primitiveTopologyPatchListRestart);
     }
-    amd_shader_explicit_vertex_parameter =
-        add_extension(VK_AMD_SHADER_EXPLICIT_VERTEX_PARAMETER_EXTENSION_NAME);
-    if (!amd_shader_explicit_vertex_parameter) {
-        fragment_shader_barycentric =
-            add_extension(VK_KHR_FRAGMENT_SHADER_BARYCENTRIC_EXTENSION_NAME);
+    // Exercise the no-per-vertex-input shader path even on a GPU that supports it.
+    const char* force_pascal_interp = std::getenv("BB_FORCE_PASCAL_INTERP");
+    if (force_pascal_interp && std::string_view{force_pascal_interp} == "1") {
+        LOG_INFO(Render_Vulkan, "BB_FORCE_PASCAL_INTERP=1: per-vertex fragment inputs disabled");
+    } else {
+        amd_shader_explicit_vertex_parameter =
+            add_extension(VK_AMD_SHADER_EXPLICIT_VERTEX_PARAMETER_EXTENSION_NAME);
+        if (!amd_shader_explicit_vertex_parameter) {
+            fragment_shader_barycentric =
+                add_extension(VK_KHR_FRAGMENT_SHADER_BARYCENTRIC_EXTENSION_NAME);
+        }
     }
     provoking_vertex = add_extension(VK_EXT_PROVOKING_VERTEX_EXTENSION_NAME);
     shader_stencil_export = add_extension(VK_EXT_SHADER_STENCIL_EXPORT_EXTENSION_NAME);

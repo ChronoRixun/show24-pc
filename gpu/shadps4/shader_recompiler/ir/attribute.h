@@ -102,6 +102,11 @@ constexpr size_t NumAttributes = static_cast<size_t>(Attribute::Max);
 constexpr size_t NumRenderTargets = 8;
 constexpr size_t NumParams = 32;
 
+// Fragment GetAttribute indices beyond the three vertices. Deferred vertex reads must be
+// consumed by LowerManualInterpolation before SPIR-V emission on GPUs without vertex access.
+constexpr u32 AttributeIndexCentroid = 3;
+constexpr u32 AttributeIndexDeferredVertex = 4;
+
 constexpr bool IsPosition(Attribute attribute) noexcept {
     return attribute >= Attribute::Position0 && attribute <= Attribute::Position3;
 }

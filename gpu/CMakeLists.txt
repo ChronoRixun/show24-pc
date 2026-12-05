@@ -333,6 +333,15 @@ target_compile_options(camera-motion-test PRIVATE -UNDEBUG -fPIC)
 target_link_libraries(camera-motion-test PRIVATE bbgpu)
 add_dependencies(camera-motion-test host_shaders)
 
+add_executable(pascal-interp-test EXCLUDE_FROM_ALL ../tests/test_pascal_interpolation.cpp
+    ../tests/test_gpu_runtime_stubs.cpp)
+target_include_directories(pascal-interp-test PRIVATE shim shadps4 third_party/gcn/include)
+target_link_libraries(pascal-interp-test PRIVATE bbgpu)
+if (WIN32)
+    target_compile_definitions(pascal-interp-test PRIVATE sigjmp_buf=jmp_buf)
+    target_link_libraries(pascal-interp-test PRIVATE onecore)
+endif()
+
 # bbport: FSR 4 benchmark outside the game (tools/fsr4_bench.cpp): ninja -C out/gpu fsr4-bench.
 add_executable(upscaler-support-test EXCLUDE_FROM_ALL ../tests/test_upscaler_support.cpp
     shim/bbport_settings.cpp)
