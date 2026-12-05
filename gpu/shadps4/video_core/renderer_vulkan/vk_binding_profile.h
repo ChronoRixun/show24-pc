@@ -1,0 +1,248 @@
+// SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#pragma once
+
+#include <array>
+#include <atomic>
+#include <bit>
+#include <cstdlib>
+#include <cstring>
+#include <span>
+#include <vector>
+
+#include <fmt/format.h>
+
+#include "shader_recompiler/resource.h"
+#include "video_core/renderer_vulkan/vk_common.h"
+
+namespace Vulkan {
+
+// History belongs to the scheduler's recording producer. Window counters are read by VideoOut.
+class GuestBindingProfile {
+public:
+    struct DispatchRange {
+        vk::Buffer buffer;
+        u64 offset;
+        u32 size;
+        bool written;
+    };
+
+    static bool Enabled() {
+        static const bool enabled = [] {
+            const char* value = std::getenv("BB_BINDING_PROFILE");
+            return value && std::strcmp(value, "1") == 0;
+        }();
+        return enabled;
+    }
+
+    void Invalidate() noexcept {
+        for (auto& state : bind_points) {
+            state.pipeline = nullptr;
+            state.layout = nullptr;
+        }
+        BreakDispatchChain();
+    }
+
+    void BreakDispatchChain() noexcept {
+        run_length = 0;
+    }
+
+    void NotePipeline(vk::PipelineBindPoint point, vk::Pipeline pipeline) noexcept {
+        if (point == vk::PipelineBindPoint::eGraphics) {
+            BreakDispatchChain();
+        }
+        auto& state = bind_points[Index(point)];
+        auto& stats = binding_stats[Index(point)];
+        ++stats.pipeline_binds;
+        if (state.pipeline == pipeline) {
+            ++stats.pipeline_repeats;
+        }
+        state.pipeline = pipeline;
+    }
+
+    void NoteResources(vk::PipelineBindPoint point, vk::PipelineLayout layout,
+                       std::span<const vk::WriteDescriptorSet> writes,
+                       const Shader::PushData& push, bool push_descriptors) {
+        auto& state = bind_points[Index(point)];
+        auto& stats = binding_stats[Index(point)];
+        const bool same_layout = state.layout == layout;
+        ++stats.resource_calls;
+        state.same_push = same_layout && std::memcmp(&state.push, &push, sizeof(push)) == 0;
+        if (state.same_push) {
+            ++stats.push_repeats;
+        }
+
+        incoming.clear();
+        const bool complete = DescribeWrites(writes, incoming);
+        state.same_set = same_layout && complete && !incoming.empty() &&
+                         incoming == state.descriptors;
+        if (!writes.empty()) {
+            ++stats.descriptor_sets;
+            if (complete) {
+                stats.descriptor_elements.fetch_add(static_cast<u32>(incoming.size()),
+                                                    std::memory_order_relaxed);
+                if (same_layout && incoming.size() == state.descriptors.size()) {
+                    u32 unchanged = 0;
+                    for (size_t i = 0; i < incoming.size(); ++i) {
+                        unchanged += incoming[i] == state.descriptors[i];
+                    }
+                    stats.same_elements.fetch_add(unchanged, std::memory_order_relaxed);
+                }
+            }
+            if (state.same_set) {
+                ++stats.descriptor_repeats;
+                if (push_descriptors) {
+                    ++stats.push_descriptor_repeats;
+                }
+                if (state.same_push) {
+                    ++stats.full_repeats;
+                }
+            }
+        }
+        if (!complete) {
+            incoming.clear();
+        }
+        state.descriptors.swap(incoming);
+        state.layout = layout;
+        std::memcpy(&state.push, &push, sizeof(push));
+    }
+
+    void NoteTargetDispatch(std::span<const DispatchRange> ranges, std::array<u32, 3> groups,
+                            bool barrier, bool readback, bool untracked_access) {
+        auto& stats = dispatch_stats;
+        ++stats.dispatches;
+        if (run_length++) {
+            ++stats.adjacent;
+            bool raw = false;
+            bool war = false;
+            bool waw = false;
+            for (const auto& old : last_ranges) {
+                for (const auto& next : ranges) {
+                    if (old.buffer == next.buffer && old.offset < next.offset + next.size &&
+                        next.offset < old.offset + old.size) {
+                        raw |= old.written && !next.written;
+                        war |= !old.written && next.written;
+                        waw |= old.written && next.written;
+                    }
+                }
+            }
+            stats.raw += raw;
+            stats.war += war;
+            stats.waw += waw;
+            stats.barrier += barrier;
+            stats.readback += readback || last_readback;
+            stats.untracked += untracked_access || last_untracked;
+            const auto& state = bind_points[Index(vk::PipelineBindPoint::eCompute)];
+            stats.same_set += state.same_set;
+            stats.same_push += state.same_push;
+            stats.same_groups += last_groups == groups;
+            stats.no_observed_hazard += !raw && !war && !waw && !barrier &&
+                                        !readback && !last_readback &&
+                                        !untracked_access && !last_untracked;
+        } else {
+            ++stats.runs;
+        }
+        auto top = stats.longest.load(std::memory_order_relaxed);
+        while (top < run_length && !stats.longest.compare_exchange_weak(
+                                       top, run_length, std::memory_order_relaxed)) {
+        }
+        last_ranges.assign(ranges.begin(), ranges.end());
+        last_groups = groups;
+        last_readback = readback;
+        last_untracked = untracked_access;
+    }
+
+    static void Report() {
+        const auto take = [](auto& value) { return value.exchange(0, std::memory_order_relaxed); };
+        for (size_t i = 0; i < binding_stats.size(); ++i) {
+            auto& s = binding_stats[i];
+            fmt::print("Binding profile {}: pipeline={}, repeated={}, resources={}, "
+                       "sets={}, same_sets={}, same_push_sets={}, same_constants={}, "
+                       "same_set_and_constants={}, elements={}, same_elements={}\n",
+                       i == 0 ? "graphics" : "compute", take(s.pipeline_binds),
+                       take(s.pipeline_repeats), take(s.resource_calls), take(s.descriptor_sets),
+                       take(s.descriptor_repeats), take(s.push_descriptor_repeats),
+                       take(s.push_repeats), take(s.full_repeats), take(s.descriptor_elements),
+                       take(s.same_elements));
+        }
+        auto& s = dispatch_stats;
+        fmt::print("Binding profile 46487ff8: dispatches={}, runs={}, adjacent={}, longest={}, "
+                   "RAW={}, WAR={}, WAW={}, barrier={}, readback={}, unknown={}, same_set={}, "
+                   "same_constants={}, same_groups={}, no_observed_hazard={}\n",
+                   take(s.dispatches), take(s.runs), take(s.adjacent), take(s.longest),
+                   take(s.raw), take(s.war), take(s.waw), take(s.barrier), take(s.readback),
+                   take(s.untracked), take(s.same_set), take(s.same_push), take(s.same_groups),
+                   take(s.no_observed_hazard));
+    }
+
+private:
+    struct Descriptor {
+        u32 binding;
+        u32 element;
+        vk::DescriptorType type;
+        std::array<u64, 3> value;
+        bool operator==(const Descriptor&) const = default;
+    };
+    struct BindPointState {
+        vk::Pipeline pipeline;
+        vk::PipelineLayout layout;
+        std::vector<Descriptor> descriptors;
+        Shader::PushData push{};
+        bool same_set{};
+        bool same_push{};
+    };
+    struct BindingStats {
+        std::atomic<u32> pipeline_binds, pipeline_repeats, resource_calls, descriptor_sets,
+            descriptor_repeats, push_descriptor_repeats, push_repeats, full_repeats,
+            descriptor_elements, same_elements;
+    };
+    struct DispatchStats {
+        std::atomic<u32> dispatches, runs, adjacent, longest, raw, war, waw, barrier, readback,
+            untracked, same_set, same_push, same_groups, no_observed_hazard;
+    };
+
+    static size_t Index(vk::PipelineBindPoint point) noexcept {
+        return point == vk::PipelineBindPoint::eCompute ? 1 : 0;
+    }
+
+    static bool DescribeWrites(std::span<const vk::WriteDescriptorSet> writes,
+                               std::vector<Descriptor>& dest) {
+        for (const auto& write : writes) {
+            if (write.pNext) {
+                return false;
+            }
+            for (u32 i = 0; i < write.descriptorCount; ++i) {
+                std::array<u64, 3> identity;
+                if (write.pBufferInfo) {
+                    const auto& info = write.pBufferInfo[i];
+                    identity = {std::bit_cast<u64>(VkBuffer(info.buffer)), info.offset, info.range};
+                } else if (write.pImageInfo) {
+                    const auto& info = write.pImageInfo[i];
+                    identity = {std::bit_cast<u64>(VkSampler(info.sampler)),
+                                std::bit_cast<u64>(VkImageView(info.imageView)),
+                                u64(info.imageLayout)};
+                } else if (write.pTexelBufferView) {
+                    identity = {std::bit_cast<u64>(VkBufferView(write.pTexelBufferView[i])), 0, 0};
+                } else {
+                    return false;
+                }
+                dest.emplace_back(write.dstBinding, write.dstArrayElement + i,
+                                  write.descriptorType, identity);
+            }
+        }
+        return true;
+    }
+
+    static inline std::array<BindingStats, 2> binding_stats{};
+    static inline DispatchStats dispatch_stats{};
+    std::array<BindPointState, 2> bind_points{};
+    std::vector<Descriptor> incoming;
+    std::vector<DispatchRange> last_ranges;
+    std::array<u32, 3> last_groups{};
+    u32 run_length{};
+    bool last_readback{};
+    bool last_untracked{};
+};
+
+} // namespace Vulkan

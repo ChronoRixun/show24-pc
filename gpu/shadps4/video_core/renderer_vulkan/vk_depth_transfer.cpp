@@ -147,6 +147,7 @@ bool Runtime::TransferPromotedDepth(VideoCore::Image& image, const VideoCore::Bu
 
                 // Orders incoming guest writes, the image transition and any previous use of this strip.
                 FlushBarriers();
+                scheduler.InvalidateGuestBindings();
                 const auto convert = [pipe = *depth_transfer_pipeline, pl = *depth_transfer_layout,
                                       packed, wide, region](vk::CommandBuffer cb) {
                     const std::array writes{

@@ -27,6 +27,7 @@
 #include "imgui/renderer/imgui_core.h"
 #include "video_core/amdgpu/liverpool.h"
 #include "video_core/renderer_vulkan/vk_presenter.h"
+#include "video_core/renderer_vulkan/vk_binding_profile.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 
 extern std::unique_ptr<Vulkan::Presenter> presenter;
@@ -475,6 +476,9 @@ void VideoOutDriver::Flip(const Request& req) {
                             BbStats::fault_resolve_wait_ns.load() / (window * 1e7),
                             BbStats::fault_resolve_wait_ns.exchange(0) / 1e3 / resolves,
                             BbStats::fault_resolve_run_ns.exchange(0) / 1e3 / resolves);
+            }
+            if (Vulkan::GuestBindingProfile::Enabled()) {
+                Vulkan::GuestBindingProfile::Report();
             }
             // Frame pacing: spread of the guest flip intervals (judder that the mean hides).
             if (intervals.size() > 2) {

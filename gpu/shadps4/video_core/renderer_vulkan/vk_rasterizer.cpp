@@ -27,6 +27,7 @@
 #include "video_core/renderer_vulkan/liverpool_to_vk.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
+#include "video_core/renderer_vulkan/vk_binding_profile.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 #include "video_core/renderer_vulkan/vk_gpu_profiler.h"
 #include "bbport_threads.h"
@@ -1004,7 +1005,11 @@ void Rasterizer::RunDrawPacket(void* context, const u8* data, u32 size) {
         }
     } phase_end{phase_start, phase_kind};
     auto& self = *static_cast<Rasterizer*>(context);
-    if (*reinterpret_cast<const PacketKind*>(data) == PacketKind::Task) {
+    const auto kind = *reinterpret_cast<const PacketKind*>(data);
+    if (auto* profile = self.scheduler.BindingProfile(); profile && kind != PacketKind::Dispatch) {
+        profile->BreakDispatchChain();
+    }
+    if (kind == PacketKind::Task) {
         self.buffer_cache.BumpObtainEpoch(); // fences, data writes, DMA: no reuse across them
         const auto& task = *reinterpret_cast<const TaskPacket*>(data);
         task.task(self, data + sizeof(TaskPacket));
@@ -2006,6 +2011,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
         checkpoint = NoteCheckpoint("draw", vs_info.pgm_hash, ps ? ps->pgm_hash : 0, num_indices,
                                     num_instances, 0, 0);
     }
+    scheduler.NoteGuestPipelineBind(vk::PipelineBindPoint::eGraphics, handle);
     scheduler.Record([=](vk::CommandBuffer cmdbuf) {
         if (checkpoint) {
             cmdbuf.setCheckpointNV(checkpoint);
@@ -2196,6 +2202,7 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
                                     ps ? ps->pgm_hash : 0, max_count, stride,
                                     count_address != 0, indirect.args);
     }
+    scheduler.NoteGuestPipelineBind(vk::PipelineBindPoint::eGraphics, handle);
     scheduler.Record([=](vk::CommandBuffer cmdbuf) {
         if (checkpoint) {
             cmdbuf.setCheckpointNV(checkpoint);
@@ -2464,6 +2471,11 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
     const auto& cs_program = CsRegs();
 
     const auto& cs = pipeline->GetStage(Shader::SwStage::Compute);
+    auto* binding_profile = scheduler.BindingProfile();
+    const bool profile_target = binding_profile && u32(cs.pgm_hash) == 0x46487ff8;
+    if (binding_profile && !profile_target) {
+        binding_profile->BreakDispatchChain();
+    }
     if (SkipShader(cs.pgm_hash)) {
         return;
     }
@@ -2759,6 +2771,19 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
             });
         }
     }
+    if (profile_target) {
+        boost::container::static_vector<GuestBindingProfile::DispatchRange, Shader::NUM_BUFFERS>
+            ranges;
+        for (const auto& [buffer, offset, size, written] : bound_buffers) {
+            ranges.emplace_back(buffer->Handle(), offset, size, written);
+        }
+        const bool untracked_access = cs.uses_dma || !cs.images.empty() ||
+                                      ranges.size() != cs.buffers.size();
+        binding_profile->NoteTargetDispatch(ranges, {dim_x, dim_y, dim_z},
+                                            needs_barrier || full_barrier, copy64_readback,
+                                            untracked_access);
+    }
+    scheduler.NoteGuestPipelineBind(vk::PipelineBindPoint::eCompute, handle);
     scheduler.Record([=](vk::CommandBuffer cmdbuf) {
         const vk::MemoryBarrier2 barrier = {
             .srcStageMask = vk::PipelineStageFlagBits2::eAllCommands,
@@ -2892,6 +2917,10 @@ void Rasterizer::DispatchIndirectRecord(const ComputePipeline* pipeline, VAddr a
     const void* checkpoint =
         NoteCheckpoint("indirect dispatch", pipeline->GetStage(Shader::SwStage::Compute).pgm_hash,
                        0, size, 0, 0, address + offset);
+    if (auto* profile = scheduler.BindingProfile()) {
+        profile->BreakDispatchChain();
+    }
+    scheduler.NoteGuestPipelineBind(vk::PipelineBindPoint::eCompute, handle);
     scheduler.Record([=](vk::CommandBuffer cmdbuf) {
         if (checkpoint) {
             cmdbuf.setCheckpointNV(checkpoint);
@@ -2920,6 +2949,9 @@ void Rasterizer::Finish() {
 
 void Rasterizer::OnSubmit() {
     DrainDrawPipe();
+    if (auto* profile = scheduler.BindingProfile()) {
+        profile->BreakDispatchChain();
+    }
     if (fault_process_pending) {
         fault_process_pending = false;
         buffer_cache.ProcessFaultBuffer();

@@ -35,6 +35,7 @@ class VkCtxScope;
 namespace Vulkan {
 
 class Instance;
+class GuestBindingProfile;
 
 struct RenderAttachment {
     vk::ImageView image_view;
@@ -737,7 +738,26 @@ public:
             direct_recordings.fetch_add(1, std::memory_order_relaxed);
             TraceDirectRecording(__builtin_return_address(0));
         }
+        InvalidateGuestBindings();
         return current_cmdbuf;
+    }
+
+    GuestBindingProfile* BindingProfile() const noexcept {
+        return binding_profile.get();
+    }
+
+    // Host passes that record binding changes with Record() must also call this.
+    // CommandBuffer() handles untracked direct Vulkan commands above.
+    void InvalidateGuestBindings() noexcept {
+        if (binding_profile) {
+            ResetGuestBindingHistory();
+        }
+    }
+
+    void NoteGuestPipelineBind(vk::PipelineBindPoint point, vk::Pipeline pipeline) noexcept {
+        if (binding_profile) {
+            CountGuestPipelineBind(point, pipeline);
+        }
     }
 
     /// BB_RECORDER_TRACE=1: prints the most frequent CommandBuffer() callers every 2000 calls.
@@ -936,6 +956,10 @@ private:
     SubmitFunc on_submit{};
     const char* diagnostic_pass = nullptr;
     vk::CommandBuffer current_cmdbuf;
+    // Operated on by the recording producer, before it enqueues Vulkan commands.
+    std::unique_ptr<GuestBindingProfile> binding_profile;
+    void ResetGuestBindingHistory() noexcept;
+    void CountGuestPipelineBind(vk::PipelineBindPoint point, vk::Pipeline pipeline) noexcept;
     std::condition_variable_any event_cv;
     struct PendingOp {
         Common::UniqueFunction<void> callback;
