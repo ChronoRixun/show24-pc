@@ -113,7 +113,7 @@ def roster_identity(decoder, name, blocks, teams, edition):
         team=teams[team_id] if team_id < len(teams) else None,
         jersey={get('jersey_number'), get('original_jersey_number')} - {127},
         age=get('age'), birth=get('birthplace'), height=get('height_inches'),
-        weight=get('weight_minus_100') + 100, legend=bool(get('i_am_legend')), pitcher=position == 0,
+        weight=get('weight_lb'), legend=bool(get('i_am_legend')), pitcher=position == 0,
         positions=set(decoder.POSITIONS[position:position + 1]) | {
             slot for slot in decoder.SECONDARY if get('secondary_' + slot)}, surname=name_key(last),
         bats=(decoder.HANDS + [None])[get('bat_hand')],

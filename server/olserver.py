@@ -3472,7 +3472,7 @@ def derived_roster_path(name):
 def prepare_disc_roster(log=None):
     from pathlib import Path
     stamp_path = Path(derived_roster_path('disc-roster-stamp.json'))
-    stamp = {'schema': 2, 'base': LAYOUT.base, 'update': LAYOUT.update,
+    stamp = {'schema': 3, 'base': LAYOUT.base, 'update': LAYOUT.update,
              'executables': list(LAYOUT.executables), 'roster_source': ROSTER_SOURCE}
     if UPDATE_DIR != LAYOUT.update:
         stamp['update_art'] = False
@@ -7354,11 +7354,9 @@ def player_fields(c):
     feet = re.match(r"\s*(\d+)'\s*(\d+)", str(c.get('height') or ''))
     a = {k: 0 for k in PLAYER_ZERO_FIELDS}
     jersey = number(c.get('jersey_number'), 0)
-    # WEIGHT IS POUNDS MINUS 100 (one byte; real records: Judge 282 lb -> 182, Arraez 175 -> 75). Sent in
-    # pounds, every player was 100 lb heavier ("big boy mode", run 82). Height is inches, hands are
-    # R 0 / L 1 / S 2: both confirmed against real records.
+    # Show 24 stores the XML weight directly in a nine-bit field (01.00 getter 0x97e060).
     a.update(age=number(c.get('age'), 27), throw_hand=HAND.get(c.get('throw_hand'), 0), bat_hand=HAND.get(c.get('bat_hand'), 0),
-             weight=max(0, min(255, number(c.get('weight'), 200) - 100)),
+             weight=max(0, min(511, number(c.get('weight'), 200))),
              height=(int(feet.group(1)) * 12 + int(feet.group(2))) if feet else 73,
              jersey_number=jersey, original_jersey_number=jersey, has_actionshot='false', i_am_legend='false', audio_data='')
     others = set(x.strip() for x in str(c.get('display_secondary_positions') or '').split(','))

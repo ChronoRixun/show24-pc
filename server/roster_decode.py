@@ -61,6 +61,7 @@ LE77_MINOR_CLUBS = (
 BITS = {
     "team": (144, 0, 9), "position": (144, 15, 6), "pitcher_kind": (144, 21, 3),
     "throw_hand": (144, 30, 2), "weight_minus_100": (148, 0, 8),
+    "weight_lb": (148, 0, 9),  # LE77 stores absolute pounds. LE59 uses weight_minus_100.
     "height_inches": (148, 9, 7), "age": (148, 16, 7), "bat_hand": (148, 23, 2),
     "ethnicity": (148, 25, 3), "mlb_service_years": (148, 42, 6),
     "has_actionshot": (156, 7, 1), "anim_follow_through": (156, 13, 4),
@@ -311,7 +312,8 @@ def make_cards(rows, teams, places, sheet, version=b"LE59"):
                           position=position, position_code=pos, pitcher_kind=kind,
                           secondary_positions=[p for p in SECONDARY if get("secondary_"+p)],
                           bats=(HANDS+[None])[get("bat_hand")], throws=(HANDS+[None])[get("throw_hand")],
-                          height_inches=get("height_inches"), weight_lb=get("weight_minus_100")+100,
+                          height_inches=get("height_inches"),
+                          weight_lb=get("weight_lb") if le77 else get("weight_minus_100")+100,
                           age=get("age"), jersey_number=get("jersey_number"), overall=v[4],
                           attributes=attributes, pitches=pitches, pitcher_attributes=dict(zip(
                               ["stamina", "clutch", "hits_per_bf", "hr_per_bf", "k_per_bf", "bb_per_bf"],
