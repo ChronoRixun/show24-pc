@@ -9931,10 +9931,12 @@ EMPTY_MARKET_REPLIES = {
 }
 DISABLED = (('marketplace.', 'The Community Market is not part of the local server.'),
             ('arena_tutorial.marketplace.', 'The Community Market is not part of the local server.'))
-# arena_matchups.list answered empty crashed run 93 (read at 0x18 after the reply). Storylines: on the empty
-# storylines_main.view reply the game asked the web for an empty address and crashed (read at 0x168, guest
-# offset 0xce0b0e); the mode's missions and videos are not on the local server.
-NOT_OFFERED = ('arena_matchups.', 'storylines_main.')
+# An empty arena_matchups.list reply crashes the matchup screen. Storylines and Jeter screens also
+# read missing reply data, and their requests use bail_screen to leave the screen on a refusal.
+NOT_OFFERED = ('arena_matchups.', 'storylines.', 'storylines_', 'jeter_')
+
+# These hooks dereference missing XML nodes if there is no implemented reply (docs/network-24.md).
+CRASH_ON_EMPTY = frozenset(('lobby_channel.show', 'league_player.view_card', 'league.trade_block_create'))
 
 
 class PackDraw(NamedTuple):
@@ -12345,6 +12347,8 @@ def reply_body(name, mode, params='', game_data=None):
         return POST_GAME_FALLBACK, 'required post_game fallback'
     if name == 'mlb_players.player_changes':
         return envelope(status=1, message='Player updates are unavailable on the local server.'), 'refused'
+    if name in CRASH_ON_EMPTY:
+        return envelope(status=1, message='This part of the game is not available on the local server.'), 'refused'
     if mode == 'none':
         return None, 'none'
     return EMPTY_XML, 'empty'
