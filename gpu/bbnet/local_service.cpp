@@ -241,10 +241,10 @@ u64 AccountId() {
         if (text && *text) {
             char* end = nullptr;
             const unsigned long long value = std::strtoull(text, &end, 10);
-            if (end && !*end && value >= 1 && value <= 0x7fffffffULL) {
+            if (end && !*end && value >= 1 && value <= 0x7fffffffffffffffULL) {
                 return static_cast<u64>(value);
             }
-            std::fprintf(stderr, "BB_LOCAL_ACCOUNT_ID ignored: use a decimal number from 1 to 2147483647\n");
+            std::fprintf(stderr, "BB_LOCAL_ACCOUNT_ID ignored: use a positive decimal number below 2^63\n");
         }
         return LocalAccountId;
     }();

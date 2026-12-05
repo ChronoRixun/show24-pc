@@ -27,7 +27,7 @@ const char* LocalAddress();
 const char* LocalhostAddress();
 u32 LocalBindAddress(); // network byte order
 // The account id the console libraries report for the local player: BB_LOCAL_ACCOUNT_ID
-// (decimal, 1 .. 2^31-1) when set, else LocalAccountId. Two players who meet in a head-to-head
+// (decimal, below 2^63) when set, else LocalAccountId. Two players who meet in a head-to-head
 // lobby need different ids; the local server signs the game in under the same number.
 u64 AccountId();
 u16 GamePort();
