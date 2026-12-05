@@ -10,9 +10,9 @@ Use `show24-local`, the default branch. It is based on [victorgbd/mlb_pc 0.4.5](
 
 ## Content and privacy
 
-Use the [contribution rules](CONTRIBUTING.md#what-belongs-in-git) for every file, test, log and attachment. Keep all game and firmware content, keys, disassembly/decompiler output, shader dumps, captures, game text beyond a few words, and personal data outside the tree. Use synthetic fixtures and document observable formats and behaviour in your own words. The [mod contribution rules](CONTRIBUTING.md#mods) apply to handmade mod files. The [launcher mod format](https://github.com/ChronoRixun/show-pc-launcher/blob/main/docs/mods.md) ships with launcher 1.5.0.
+Use the [contribution rules](CONTRIBUTING.md#what-belongs-in-git) for every file, test, log and attachment. Keep all game and firmware content, keys, disassembly/decompiler output, shader dumps, captures, game text beyond a few words, and personal data outside the tree. Use synthetic fixtures and document observable formats and behaviour in your own words. Keep original and modified game files, including mod packs built from them, out of this repository's pull requests, issues and attachments. See the [mod contribution rules](CONTRIBUTING.md#mods) and the launcher's [mod format documentation](https://github.com/ChronoRixun/show-pc-launcher/blob/main/docs/mods.md).
 
-Review exact-path allowlist entries against the Git blob and its provenance. Run the guard yourself after edits made through the shell or an editor. The Claude Code and Antigravity file-tool hooks report findings after successful edits.
+Run `python tools/check_no_game_content.py --staged` before every commit and review the staged content and its provenance yourself. Review exact-path allowlist entries against the Git blob and its provenance.
 
 ## Implementation and review
 

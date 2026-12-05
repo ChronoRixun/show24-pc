@@ -10,7 +10,7 @@ MEDIA 1b22fa85a3ff9fe70b86476ab19e3be9b01f5904f172455200728dd8c14282a0 docs/scre
 MEDIA 0592a4c58e583c238444274d2dadad5fae03a67da9a47e1c855a125dee50d0b8 docs/screenshots/xbox-prompts-u2-pause.webp # inherited upstream shadPS4 documentation screenshots; not project content; kept to stay in sync with upstream
 MEDIA 1f133f5a8e8288da16bcfe12cf4729d67554bb1633dbf4b2d90d6a8251f58277 docs/screenshots/xbox-prompts-u2-switching.webp # inherited upstream shadPS4 documentation screenshots; not project content; kept to stay in sync with upstream
 MEDIA 71fdf6b34ba9eb9b2395dca9c28722cc2cac2b0cbf29e5e2479b25156b74361c docs/screenshots/xbox-prompts-u3-throw.webp # inherited upstream shadPS4 documentation screenshots; not project content; kept to stay in sync with upstream
-EMAIL f5f9569b47b50d06e9ee0c62a490911d9846d778952384195a942113c9986d77 gpu/patches/fsr-vulkan/0001-FSR-4-v07-provider-BB_FSR4_PROFILE-pass-timings-BB_F.patch # upstream copyright, patch authorship or maintainer contact
+EMAIL 005239cdc1ec28a455a7b92bc419e1b344b4f6a64b905d81be182a598ea96415 gpu/patches/fsr-vulkan/0001-FSR-4-v07-provider-BB_FSR4_PROFILE-pass-timings-BB_F.patch # upstream copyright, patch authorship or maintainer contact
 EMAIL 204d4f4931a1e9f031665195530f79fc4eb51295cdb48e51ce0b8dbb480b3e1a gpu/shadps4/common/alignment.h # upstream copyright, patch authorship or maintainer contact
 EMAIL 579842ba9e14dc6efd60a08b57a7e698df8f65b48adab2c39b3c83f3fb37a683 gpu/shadps4/common/sha1.h # upstream copyright, patch authorship or maintainer contact
 BINARY 58568c88a01b80dfc056daca3eeafd434a0380df1a48dda53f0de0d716109bbd gpu/third_party/fonts/DejaVuSans.ttf # redistributable DejaVu Sans font; see bundled DejaVu licence

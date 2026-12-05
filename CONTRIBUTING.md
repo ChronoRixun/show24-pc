@@ -1,6 +1,6 @@
 # Contributing to MLB The Show 24 PC
 
-This repository contains the upstream native engine with Show 24 changes and a local Diamond Dynasty server. Launcher and companion set behaviour is documented in the [show-pc launcher](https://github.com/ChronoRixun/show-pc-launcher). You can contribute code, documentation, a reproducible bug report or test results. Reports in English or Spanish are welcome.
+This repository contains the upstream native engine with Show 24 changes and a local Diamond Dynasty server. Launcher and companion set behaviour is documented in the [show-pc launcher](https://github.com/ChronoRixun/show-pc-launcher). You can contribute code, documentation, a reproducible bug report or test results. Reports in any language are welcome.
 
 Use `show24-local`, the default branch. It is based on [victorgbd/mlb_pc 0.4.5](https://github.com/victorgbd/mlb_pc). Keep upstream attribution, notices and source links intact. The frozen `main` branch preserves links used by earlier builds.
 
@@ -45,9 +45,9 @@ Public bug and performance issues may include a small screenshot cropped to the 
 
 ## Mods
 
-Share only files you made yourself. Never redistribute an original game file, including a modified copy of that file. Use your own copy of the game to test mods on your PC.
+This GitHub repository does not host mod packs. Keep original and modified game files, including mod packs built from them, out of pull requests, issues and their attachments. Use your own copy of the game to test mods.
 
-See the [launcher mod format](https://github.com/ChronoRixun/show-pc-launcher/blob/main/docs/mods.md) shipping with launcher **1.5.0**. It describes the `BBMODS1` manifest, the `mod-overlay-v1` capability, how directory redirects merge with the base tree, and why broken packs are skipped.
+The launcher's [`docs/mods.md`](https://github.com/ChronoRixun/show-pc-launcher/blob/main/docs/mods.md) documents the mod format, including the `BBMODS1` manifest, the `mod-overlay-v1` capability, how directory redirects merge with the base tree, and why broken packs are skipped.
 
 ## Run the content guard
 
@@ -61,7 +61,7 @@ python tools/check_no_game_content.py --self-test
 
 `--all` checks the tracked Git index. Stage additions and updates first. To check a specific file on disk, pass its path in place of a flag. To run the staged check automatically, install [pre-commit](https://pre-commit.com/) and run `pre-commit install`. GitHub Actions runs the full check and the self-test.
 
-Open the clone as your agent's workspace root. The Claude Code and Antigravity hooks check edits made with their file tools. They report findings after the edit. Review shell-written files as well and run the staged check before every commit. The guard looks for common signals. You still need to review content and provenance. An allowlist change needs maintainer review and names the rule, exact path, SHA-256 of the reviewed Git blob and a reason.
+Run the staged check before every commit. The guard looks for common signals. Review the staged content and its provenance yourself. An allowlist change needs maintainer review and names the rule, exact path, SHA-256 of the reviewed Git blob and a reason.
 
 ## Questions
 
@@ -72,4 +72,4 @@ For setup help, mod questions and discussion, join [The Show PC Community on Dis
 Puedes informar de errores y hacer preguntas en español. Usa `show24-local` y conserva los créditos y las licencias de victorgbd y de los proyectos de origen.
 Crea un fork y una rama para tu cambio. Ejecuta las pruebas aplicables y el control de contenido (`--staged` y `--all`) antes de abrir el PR. Tu contribución conserva tu nombre y aparece en el registro de cambios.
 
-Comparte código, documentación y archivos de mods creados por ti. No compartas archivos del juego, volcados, claves ni datos personales. En un reporte público puedes adjuntar una captura recortada que muestre el fallo y unas líneas del registro, con los datos personales ocultos. Para pedir ayuda, entra en [el Discord de la comunidad](https://discord.gg/uJ729Q9TYJ).
+Este repositorio acepta código y documentación. Mantén los archivos del juego, originales o modificados, fuera de los PR, las incidencias y sus archivos adjuntos. Esto incluye los paquetes de mods creados a partir de archivos del juego. Tampoco adjuntes volcados, claves ni datos personales. En un reporte público puedes adjuntar una captura recortada que muestre el fallo y unas líneas del registro, con los datos personales ocultos. Para pedir ayuda, entra en [el Discord de la comunidad](https://discord.gg/uJ729Q9TYJ).

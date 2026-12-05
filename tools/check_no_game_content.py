@@ -11,7 +11,6 @@ import argparse
 from contextlib import contextmanager
 import hashlib
 import ipaddress
-import json
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -396,27 +395,6 @@ def path_scan(root: Path, paths: list[str], *, quiet: bool = False) -> int:
     return report(records(), allowed, quiet=quiet)
 
 
-def hook_scan(root: Path, client: str, payload: str, *, quiet: bool = False) -> int:
-    """Use the edit payload as data only. A finding is a post-edit diagnostic."""
-    try:
-        event = json.loads(payload)
-        if client == "antigravity":
-            if event.get("error"):
-                return 0
-            file = event["toolCall"]["args"]["Path"]
-        else:
-            file = event["tool_input"]["file_path"]
-        cwd = Path(event.get("cwd") or root)
-        if not isinstance(file, str) or not file:
-            return 0
-    except (KeyError, TypeError, ValueError, AttributeError):
-        if not quiet:
-            print("content guard: hook input had no editable path; run --staged before committing", file=sys.stderr)
-        return 0
-    return 2 if path_scan(root, [str(cwd / file)], quiet=quiet) else 0
-
-
-
 def self_test() -> int:
     """Synthetic formats and identities only. Exercise Git's index in a throwaway repo."""
     addr = ".".join(("192", "168", "11", "21"))
@@ -504,18 +482,8 @@ def self_test() -> int:
         assert git_scan(root, staged=True, quiet=True) == 0, "deletions are allowed"
         outside = root.parent / "outside.txt"
         assert path_scan(root, [str(outside)], quiet=True) == 0, "out-of-repo files are ignored"
-        file.write_bytes(token.encode())
-        allow.unlink()
-        claude = json.dumps({"cwd": str(root), "tool_input": {"file_path": str(file)}})
-        antigravity = json.dumps({"cwd": str(root), "toolCall": {"args": {"Path": relative}}})
-        assert hook_scan(root, "claude", claude, quiet=True) == 2
-        assert hook_scan(root, "antigravity", antigravity, quiet=True) == 2
-        assert hook_scan(root, "antigravity", '{"error":"edit failed"}', quiet=True) == 0
-        assert hook_scan(root, "claude", "unparseable", quiet=True) == 0
-        file.write_bytes(plain)
-        assert hook_scan(root, "claude", claude, quiet=True) == 0
     assert not inspect("tools/check_no_game_content.py", Path(__file__).read_bytes(), Path(__file__).stat().st_size)
-    print(f"content guard self-test: {len(cases)} rule cases plus Git index, allowlist and hook checks passed")
+    print(f"content guard self-test: {len(cases)} rule cases plus Git index, allowlist and path checks passed")
     return 0
 
 
@@ -526,23 +494,16 @@ def main() -> int:
     mode.add_argument("--staged", action="store_true")
     mode.add_argument("--all", action="store_true")
     mode.add_argument("--self-test", action="store_true")
-    mode.add_argument("--hook-input", choices=("antigravity", "claude"), help=argparse.SUPPRESS)
     parser.add_argument("paths", nargs="*", help="individual changed files to check on disk")
     args = parser.parse_args()
-    if args.paths and (args.staged or args.all or args.self_test or args.hook_input):
+    if args.paths and (args.staged or args.all or args.self_test):
         parser.error("use either one scan mode or file paths")
-    if not (args.paths or args.staged or args.all or args.self_test or args.hook_input):
+    if not (args.paths or args.staged or args.all or args.self_test):
         parser.error("select --staged, --all, --self-test or pass file paths")
     try:
         if args.self_test:
             return self_test()
-        anchor = Path(__file__).absolute().parents[1] if args.hook_input else Path.cwd()
-        root = Path(os.fsdecode(git(anchor, "rev-parse", "--show-toplevel").rstrip(b"\r\n"))).resolve()
-        if args.hook_input:
-            result = hook_scan(root, args.hook_input, sys.stdin.read())
-            if args.hook_input == "antigravity":
-                print("{}")
-            return result
+        root = Path(os.fsdecode(git(Path.cwd(), "rev-parse", "--show-toplevel").rstrip(b"\r\n"))).resolve()
         if args.paths:
             return path_scan(root, [str(Path(path).absolute()) for path in args.paths])
         return git_scan(root, staged=args.staged)
@@ -550,10 +511,6 @@ def main() -> int:
         # Avoid OSError's filename rendering, which can repeat private paths.
         message = "unable to read a scan input" if isinstance(exc, OSError) else str(exc)
         print(f"content guard: {message}", file=sys.stderr)
-        if args.hook_input:
-            if args.hook_input == "antigravity":
-                print("{}")
-            return 0
         return 2
 
 

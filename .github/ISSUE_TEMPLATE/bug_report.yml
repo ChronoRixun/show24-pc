@@ -5,8 +5,9 @@ body:
 - type: markdown
   attributes:
     value: This issue is public. Paste relevant, redacted log lines. A small cropped screenshot is welcome
-      when it shows the problem. Mask paths, IP addresses, emails, tokens, player names and PSN IDs. Keep
-      game files, keys, RenderDoc captures, saves and accounts off the issue.
+      when it shows the problem. Mask paths, IP addresses, emails, tokens, player names and PSN IDs.
+      Keep original and modified game files, including mod packs built from them, out of this issue
+      and its attachments. Keep keys, RenderDoc captures, saves and accounts out of the issue too.
 - type: dropdown
   id: game
   attributes:
@@ -73,6 +74,6 @@ body:
   attributes:
     label: Content rules
     options:
-    - label: I redacted personal details and kept game files, saves, keys and full captures out of this
-        report.
+    - label: I redacted personal details and kept original and modified game files, saves, keys and
+        full captures out of this report.
       required: true
