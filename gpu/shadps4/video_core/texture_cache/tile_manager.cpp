@@ -276,21 +276,40 @@ std::pair<const Buffer*, u64> TileManager::DetileImage(const VideoCore::Buffer* 
     return {staging.buffer, staging.offset};
 }
 
-void TileManager::TileImage(Image& in_image, std::span<vk::BufferImageCopy> buffer_copies,
+bool TileManager::TileImage(Image& in_image, std::span<vk::BufferImageCopy> buffer_copies,
                             const VideoCore::Buffer* out_buffer, u64 out_offset) {
     const auto& info = in_image.info;
+    if (!runtime.CanCopyGuestDepth(in_image)) {
+        return false;
+    }
+    for (const auto& copy : buffer_copies) {
+        const u32 mip = copy.imageSubresource.mipLevel;
+        if (mip >= info.resources.levels || !runtime.GuestCopyFits(in_image, copy, info.mips_layout[mip].size)) {
+            return false;
+        }
+    }
     if (!info.props.is_tiled) {
         for (auto& copy : buffer_copies) {
             copy.bufferOffset += out_offset;
         }
-        runtime.DownloadImage(&in_image, out_buffer, buffer_copies);
-        return;
+        return runtime.DownloadImage(&in_image, out_buffer, buffer_copies);
     }
 
     TilingInfo params{};
     params.bank_swizzle = info.bank_swizzle;
     params.num_slices = info.props.is_volume ? info.size.depth : info.resources.layers;
     params.num_mips = static_cast<u32>(buffer_copies.size());
+    // SynchronizeMemoryFromImage can supply only the mip prefix that fits the arena.
+    // Use the same prefix for the descriptors and shader dispatch.
+    if (!params.num_mips || params.num_mips > info.resources.levels) {
+        return false;
+    }
+    const auto& last = info.mips_layout[params.num_mips - 1];
+    const u64 bytes = u64(last.offset) + last.size;
+    if (!bytes || bytes > info.guest_size || out_offset > out_buffer->SizeBytes() ||
+        bytes > out_buffer->SizeBytes() - out_offset) {
+        return false;
+    }
     for (u32 mip = 0; mip < params.num_mips; ++mip) {
         auto& mip_info = params.mips[mip];
         mip_info = info.mips_layout[mip];
@@ -306,32 +325,35 @@ void TileManager::TileImage(Image& in_image, std::span<vk::BufferImageCopy> buff
         .range = sizeof(params),
     };
 
-    const auto staging = runtime.GetStagingPool().Request(info.guest_size, MemoryType::DeviceLocal);
+    const auto staging = runtime.GetStagingPool().Request(bytes, MemoryType::DeviceLocal);
     for (auto& copy : buffer_copies) {
         copy.bufferOffset += staging.offset;
     }
 
-    runtime.DownloadImage(&in_image, staging.buffer, buffer_copies);
+    if (!runtime.DownloadImage(&in_image, staging.buffer, buffer_copies)) {
+        return false;
+    }
     runtime.FlushBarriers();
 
     const vk::DescriptorBufferInfo tiled_buffer_info{
         .buffer = out_buffer->Handle(),
         .offset = out_offset,
-        .range = info.guest_size,
+        .range = bytes,
     };
     const vk::DescriptorBufferInfo linear_buffer_info{
         .buffer = staging.buffer->Handle(),
         .offset = staging.offset,
-        .range = info.guest_size,
+        .range = bytes,
     };
-    const auto dim_x = static_cast<u32>((info.guest_size / (info.num_bits / 8)) / 64);
+    const auto dim_x = static_cast<u32>((bytes / (info.num_bits / 8)) / 64);
     // bbport: recorded with copies of the descriptor infos (threaded recording).
     RecordTilingDispatch(GetTilingPipeline(info, true), tiled_buffer_info, linear_buffer_info,
                          params_buffer_info, dim_x);
 
-    runtime.AccessBuffer(out_buffer, out_offset, info.guest_size,
+    runtime.AccessBuffer(out_buffer, out_offset, bytes,
                          vk::PipelineStageFlagBits2::eComputeShader,
                          vk::AccessFlagBits2::eShaderWrite);
+    return true;
 }
 
 } // namespace VideoCore

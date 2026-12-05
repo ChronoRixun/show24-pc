@@ -223,10 +223,13 @@ bool TextureCache::ReadbackTarget(const Image& image) {
     return CanDownloadTiled(image.info);
 }
 
-void TextureCache::DownloadImageMemory(ImageId image_id, bool sync) {
+bool TextureCache::DownloadImageMemory(ImageId image_id, bool sync) {
     Image& image = slot_images[image_id];
     if (False(image.flags & ImageFlagBits::GpuModified)) {
-        return;
+        return true;
+    }
+    if (!runtime.CanCopyGuestDepth(image)) {
+        return false;
     }
     const u32 download_size = image.info.pitch * image.info.size.height * image.info.size.depth *
                               image.info.resources.layers * (image.info.num_bits / 8);
@@ -248,7 +251,13 @@ void TextureCache::DownloadImageMemory(ImageId image_id, bool sync) {
         .imageOffset = {0, 0, 0},
         .imageExtent = {image.info.size.width, image.info.size.height, image.info.size.depth},
     };
-    runtime.DownloadImage(&image, download.buffer, std::span{&image_download, 1});
+    if (!runtime.GuestCopyFits(image, image_download, download_size) ||
+        !runtime.DownloadImage(&image, download.buffer, std::span{&image_download, 1})) {
+        if (!sync) {
+            runtime.GetStagingPool().FreeDeferred(download);
+        }
+        return false;
+    }
     if (sync) {
         scheduler.Finish();
         download.Invalidate();
@@ -271,6 +280,7 @@ void TextureCache::DownloadImageMemory(ImageId image_id, bool sync) {
                 runtime.GetStagingPool().FreeDeferred(download);
             });
     }
+    return true;
 }
 
 void TextureCache::MarkAsMaybeDirty(ImageId image_id, Image& image) {
@@ -1254,8 +1264,9 @@ void TextureCache::RefreshImage(Image& image) {
         copy.bufferOffset += offset;
     }
 
-    runtime.UploadImage(&image, buffer, image_copies);
-    ReplaceButtonPrompts(runtime, image);
+    if (runtime.UploadImage(&image, buffer, image_copies)) {
+        ReplaceButtonPrompts(runtime, image);
+    }
 }
 
 vk::Sampler TextureCache::GetSampler(const AmdGpu::Sampler& sampler,
@@ -1531,7 +1542,9 @@ void TextureCache::GarbageCollectImages() {
             // bbport: synchronously, while the image still protects its pages. A deferred
             // write-back landed after FreeImage had unprotected them, over whatever the game
             // had meanwhile stored there (e.g. its heap after unloading an area).
-            DownloadImageMemory(image_id, true);
+            if (!DownloadImageMemory(image_id, true)) {
+                return false;
+            }
             ++gc_downloads;
         }
         ++gc_evictions;

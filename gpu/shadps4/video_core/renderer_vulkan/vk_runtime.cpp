@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: Copyright 2025 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <atomic>
+#include <cstdio>
+
 #include <boost/container/small_vector.hpp>
 #include "bbport_toggles.h"
 #include "video_core/buffer_cache/buffer.h"
@@ -81,21 +84,47 @@ static std::pair<u32, u32> SanitizeCopyLayers(const VideoCore::ImageInfo& src_in
     return std::make_pair(src_layers, dst_layers);
 }
 
-static u32 BufferImageCopySize(const vk::BufferImageCopy& copy, const vk::Format pixel_format) {
+static u64 BufferImageCopySize(const vk::BufferImageCopy& copy, const vk::Format pixel_format) {
     const u32 row_length = copy.bufferRowLength ? copy.bufferRowLength : copy.imageExtent.width;
     const u32 height = copy.bufferImageHeight ? copy.bufferImageHeight : copy.imageExtent.height;
 
     const auto block = vk::blockExtent(pixel_format);
-    const u32 block_size = vk::blockSize(pixel_format);
-    const u32 row_pitch = (row_length / block[0]) * block_size;
-    const u32 slice_pitch = (height / block[1]) * row_pitch;
+    // Buffer transfers of a combined depth/stencil format select a single plane.
+    u32 block_size = vk::blockSize(pixel_format);
+    if (copy.imageSubresource.aspectMask == vk::ImageAspectFlagBits::eStencil) {
+        block_size = 1;
+    } else if (copy.imageSubresource.aspectMask == vk::ImageAspectFlagBits::eDepth) {
+        block_size = pixel_format == vk::Format::eD16Unorm ||
+                     pixel_format == vk::Format::eD16UnormS8Uint ? 2u : 4u;
+    }
+    const u64 row_pitch = ((u64(row_length) + block[0] - 1) / block[0]) * block_size;
+    const u64 slice_pitch = ((u64(height) + block[1] - 1) / block[1]) * row_pitch;
 
     const u32 width_in_blocks = (copy.imageExtent.width + block[0] - 1) / block[0];
     const u32 height_in_blocks = (copy.imageExtent.height + block[1] - 1) / block[1];
-    const u32 num_slices = copy.imageExtent.depth * copy.imageSubresource.layerCount;
+    const u64 num_slices = u64(copy.imageExtent.depth) * copy.imageSubresource.layerCount;
 
     return (num_slices - 1) * slice_pitch + (height_in_blocks - 1) * row_pitch +
            width_in_blocks * block_size;
+}
+
+bool Runtime::GuestCopyFits(const VideoCore::Image& image, const vk::BufferImageCopy& copy,
+                            u64 available) const {
+    // Only promoted depth planes are checked: their host copy is wider than the guest's.
+    if (!PromotedGuestDepth(image)) {
+        return true;
+    }
+    const auto bytes = BufferImageCopySize(copy, vk::Format::eD16Unorm);
+    if (bytes <= available) {
+        return true;
+    }
+    static std::atomic<u32> reports{};
+    if (reports.fetch_add(1, std::memory_order_relaxed) < 8) {
+        std::printf("Image transfer: rejected span guest=%#llx mip=%u need=%llu have=%llu\n",
+                    static_cast<unsigned long long>(image.info.guest_address), copy.imageSubresource.mipLevel,
+                    static_cast<unsigned long long>(bytes), static_cast<unsigned long long>(available));
+    }
+    return false;
 }
 
 Runtime::Runtime(const Instance& instance_, Scheduler& scheduler_)
@@ -226,65 +255,76 @@ Runtime::TransferMark::~TransferMark() {
     }
 }
 
-void Runtime::UploadImage(VideoCore::Image* dst, const VideoCore::Buffer* src,
-                          std::span<const vk::BufferImageCopy> upload_copies) {
-    SetBackingSamples(dst, dst->info.num_samples, false);
-    scheduler.EndRendering();
-    const TransferMark mark{*this, "image upload", *dst};
-
-    bool needs_flush =
-        Transit(dst, vk::ImageLayout::eTransferDstOptimal, vk::PipelineStageFlagBits2::eCopy,
-                vk::AccessFlagBits2::eTransferWrite);
-    for (const auto& copy : upload_copies) {
-        const auto copy_size = BufferImageCopySize(copy, dst->info.pixel_format);
-        needs_flush |= IsBufferAccessed(src, copy.bufferOffset, copy_size);
-    }
-    if (needs_flush) {
-        FlushBarriers();
-    }
-
-    scheduler.Record([src_handle = src->Handle(), image = dst->GetImage(),
-                      regions = scheduler.RecordData(upload_copies)](vk::CommandBuffer cmdbuf) {
-        cmdbuf.copyBufferToImage(src_handle, image, vk::ImageLayout::eTransferDstOptimal,
-                                 regions.size(), regions.data());
-    });
-
-    for (const auto& copy : upload_copies) {
-        const auto copy_size = BufferImageCopySize(copy, dst->info.pixel_format);
-        AccessBuffer(src, copy.bufferOffset, copy_size, vk::PipelineStageFlagBits2::eCopy,
-                     vk::AccessFlagBits2::eTransferRead);
-    }
-
-    dst->flags &= ~VideoCore::ImageFlagBits::Dirty;
+bool Runtime::UploadImage(VideoCore::Image* dst, const VideoCore::Buffer* src,
+                          std::span<const vk::BufferImageCopy> copies) {
+    return TransferImage(*dst, *src, copies, true);
 }
 
-void Runtime::DownloadImage(VideoCore::Image* src, const VideoCore::Buffer* dst,
-                            std::span<const vk::BufferImageCopy> download_copies) {
-    SetBackingSamples(src, src->info.num_samples);
-    scheduler.EndRendering();
-    const TransferMark mark{*this, "image download", *src};
+bool Runtime::DownloadImage(VideoCore::Image* src, const VideoCore::Buffer* dst,
+                            std::span<const vk::BufferImageCopy> copies) {
+    return TransferImage(*src, *dst, copies, false);
+}
 
-    bool needs_flush =
-        Transit(src, vk::ImageLayout::eTransferSrcOptimal, vk::PipelineStageFlagBits2::eCopy,
-                vk::AccessFlagBits2::eTransferRead);
-    for (const auto& copy : download_copies) {
-        const auto copy_size = BufferImageCopySize(copy, src->info.pixel_format);
-        needs_flush |= IsBufferAccessed(dst, copy.bufferOffset, copy_size, true);
+bool Runtime::TransferImage(VideoCore::Image& image, const VideoCore::Buffer& buffer,
+                            std::span<const vk::BufferImageCopy> copies, bool upload) {
+    SetBackingSamples(&image, image.info.num_samples, !upload);
+    scheduler.EndRendering();
+    const TransferMark mark{*this, upload ? "image upload" : "image download", image};
+    const bool promoted = PromotedGuestDepth(image);
+    if (promoted && !CanCopyGuestDepth(image)) {
+        return false;
+    }
+    if (promoted) {
+        // The guest buffer was sized for two bytes per depth texel; check before recording.
+        for (const auto& copy : copies) {
+            if (copy.bufferOffset > buffer.SizeBytes() ||
+                !GuestCopyFits(image, copy, buffer.SizeBytes() - copy.bufferOffset)) {
+                return false;
+            }
+        }
+    }
+    if (promoted) {
+        for (const auto& copy : copies) {
+            if (copy.imageSubresource.aspectMask == vk::ImageAspectFlagBits::eStencil) {
+                // The separate stencil plane is one byte in both representations.
+                TransferNativeImage(image, buffer, std::span{&copy, 1}, upload);
+            } else if (!TransferPromotedDepth(image, buffer, copy, upload)) {
+                return false;
+            }
+        }
+    } else {
+        TransferNativeImage(image, buffer, copies, upload);
+    }
+    if (upload) {
+        image.flags &= ~VideoCore::ImageFlagBits::Dirty;
+    }
+    return true;
+}
+
+void Runtime::TransferNativeImage(VideoCore::Image& image, const VideoCore::Buffer& buffer,
+                                  std::span<const vk::BufferImageCopy> copies, bool upload) {
+    const auto format = image.backing->image.image_ci.format;
+    const auto layout = upload ? vk::ImageLayout::eTransferDstOptimal : vk::ImageLayout::eTransferSrcOptimal;
+    const auto image_access = upload ? vk::AccessFlagBits2::eTransferWrite : vk::AccessFlagBits2::eTransferRead;
+    const auto buffer_access = upload ? vk::AccessFlagBits2::eTransferRead : vk::AccessFlagBits2::eTransferWrite;
+    bool needs_flush = Transit(&image, layout, vk::PipelineStageFlagBits2::eCopy, image_access);
+    for (const auto& copy : copies) {
+        needs_flush |= IsBufferAccessed(&buffer, copy.bufferOffset, BufferImageCopySize(copy, format), !upload);
     }
     if (needs_flush) {
         FlushBarriers();
     }
-
-    scheduler.Record([image = src->GetImage(), buffer = dst->Handle(),
-                      regions = scheduler.RecordData(download_copies)](vk::CommandBuffer cmdbuf) {
-        cmdbuf.copyImageToBuffer(image, vk::ImageLayout::eTransferSrcOptimal, buffer,
-                                 regions.size(), regions.data());
+    scheduler.Record([handle = buffer.Handle(), image_handle = image.GetImage(), upload, layout,
+                      regions = scheduler.RecordData(copies)](vk::CommandBuffer cb) {
+        if (upload) {
+            cb.copyBufferToImage(handle, image_handle, layout, regions.size(), regions.data());
+        } else {
+            cb.copyImageToBuffer(image_handle, layout, handle, regions.size(), regions.data());
+        }
     });
-
-    for (const auto& copy : download_copies) {
-        const auto copy_size = BufferImageCopySize(copy, src->info.pixel_format);
-        AccessBuffer(dst, copy.bufferOffset, copy_size, vk::PipelineStageFlagBits2::eCopy,
-                     vk::AccessFlagBits2::eTransferWrite);
+    for (const auto& copy : copies) {
+        AccessBuffer(&buffer, copy.bufferOffset, BufferImageCopySize(copy, format),
+                     vk::PipelineStageFlagBits2::eCopy, buffer_access);
     }
 }
 
@@ -410,7 +450,7 @@ void Runtime::CopyImageWithBuffer(VideoCore::Image* src, VideoCore::Image* dst,
         .imageOffset = {0, 0, 0},
         .imageExtent = {src->info.size.width, src->info.size.height, src->info.size.depth},
     };
-    const auto copy_size = BufferImageCopySize(buffer_copy, src->info.pixel_format);
+    const auto copy_size = BufferImageCopySize(buffer_copy, src->backing->image.image_ci.format);
 
     scheduler.EndRendering();
 
@@ -506,7 +546,11 @@ void Runtime::CopyMip(VideoCore::Image* src, VideoCore::Image* dst, u32 mip, u32
 
 void Runtime::CopyColorAndDepth(VideoCore::Image* src, VideoCore::Image* dst) {
     if (src->info.num_samples == 1 && dst->info.num_samples == 1) {
-        if (instance.IsMaintenance8Supported() ||
+        if ((PromotedGuestDepth(*src) || PromotedGuestDepth(*dst)) &&
+            src->backing->image.image_ci.format != dst->backing->image.image_ci.format &&
+            src->info.num_bits == 16 && dst->info.num_bits == 16) {
+            CopyPromotedDepthOverlap(*src, *dst);
+        } else if (instance.IsMaintenance8Supported() ||
             src->info.props.is_depth == dst->info.props.is_depth) {
             CopyImage(src, dst);
         } else {
@@ -532,7 +576,8 @@ void Runtime::CopyColorAndDepth(VideoCore::Image* src, VideoCore::Image* dst) {
 
         blit_helper->ReinterpretColorAsMsDepth(
             dst->info.size.width, dst->info.size.height, dst->info.num_samples,
-            src->info.pixel_format, dst->info.pixel_format, src->GetImage(), dst->GetImage());
+            src->backing->image.image_ci.format, dst->backing->image.image_ci.format,
+            src->GetImage(), dst->GetImage());
     } else {
         LOG_WARNING(Render_Vulkan, "Unimplemented depth overlap copy");
     }

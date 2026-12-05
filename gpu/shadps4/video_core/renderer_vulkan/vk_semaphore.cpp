@@ -1,10 +1,17 @@
 // SPDX-FileCopyrightText: Copyright 2020 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <iterator>
 #include <limits>
+#include <mutex>
+#include <thread>
 #include <vector>
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_platform.h"
@@ -32,8 +39,71 @@ namespace Vulkan {
 // bbport: the GPU crashed (device lost). The driver's description of the fault is printed and
 // the game ends: every later GPU wait would fail the same way (it used to wait forever).
 // Also called where a submission or present reports the loss (vk_semaphore.h).
-[[noreturn]] void DeviceLost(vk::Device device) {
-    std::printf("GPU crash: the graphics device was lost\n");
+namespace {
+struct DiagnosticSubmission {
+    const char* pass;
+    u64 tick;
+};
+std::mutex diagnostic_mutex;
+std::array<DiagnosticSubmission, 12> diagnostic_submissions{};
+size_t diagnostic_count = 0;
+}
+
+bool GtxDepthDiagnosticsEnabled() {
+    static const bool enabled = [] {
+        const char* value = std::getenv("BB_GTX_DEPTH_DIAGNOSTICS");
+        return value && value[0] == '1' && value[1] == '\0';
+    }();
+    return enabled;
+}
+
+void RememberDiagnosticSubmission(const char* pass, u64 tick) {
+    std::scoped_lock lock{diagnostic_mutex};
+    diagnostic_submissions[diagnostic_count++ % diagnostic_submissions.size()] = {pass, tick};
+}
+
+[[noreturn]] void DeviceLost(vk::Device device, const char* operation) {
+    static std::atomic_flag reporting;
+    if (reporting.test_and_set()) {
+        // Another thread owns the report and exits the process after flushing it.
+        for (;;) {
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+        }
+    }
+    std::printf("GPU crash: the graphics device was lost in %s\n", operation);
+    if (GtxDepthDiagnosticsEnabled()) {
+        std::fprintf(stderr, "GTX test: VK_ERROR_DEVICE_LOST in %s\n", operation);
+        std::printf("GTX test: VK_ERROR_DEVICE_LOST in %s\n", operation);
+        std::error_code path_error;
+        const auto log_dir = std::filesystem::temp_directory_path(path_error);
+        const auto note_path = log_dir / "device-lost-gtx-test.txt";
+#ifdef _WIN32
+        auto* note = path_error ? nullptr : _wfopen(note_path.c_str(), L"w");
+#else
+        auto* note = path_error ? nullptr : std::fopen(note_path.c_str(), "w");
+#endif
+        if (note) {
+            std::fprintf(note, "VK_ERROR_DEVICE_LOST in %s\n", operation);
+        }
+        {
+            std::scoped_lock lock{diagnostic_mutex};
+            const auto count = std::min(diagnostic_count, diagnostic_submissions.size());
+            for (size_t i = 0; i < count; ++i) {
+                const auto& entry = diagnostic_submissions[
+                    (diagnostic_count - count + i) % diagnostic_submissions.size()];
+                std::printf("GTX test: submitted %s, timeline tick %llu\n", entry.pass,
+                            static_cast<unsigned long long>(entry.tick));
+                if (note) {
+                    std::fprintf(note, "Submitted %s, timeline tick %llu\n", entry.pass,
+                                 static_cast<unsigned long long>(entry.tick));
+                }
+            }
+        }
+        if (note) {
+            std::fclose(note);
+        }
+    }
+    std::fflush(stdout);
     if (g_device_fault_ext && VULKAN_HPP_DEFAULT_DISPATCHER.vkGetDeviceFaultInfoEXT) {
         const auto get = VULKAN_HPP_DEFAULT_DISPATCHER.vkGetDeviceFaultInfoEXT;
         VkDeviceFaultCountsEXT counts{.sType = VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT};
@@ -111,6 +181,9 @@ void Semaphore::Refresh() {
     do {
         this_tick = gpu_tick.load(std::memory_order_acquire);
         auto [counter_result, cntr] = instance.GetDevice().getSemaphoreCounterValue(*semaphore);
+        if (counter_result == vk::Result::eErrorDeviceLost) {
+            DeviceLost(instance.GetDevice(), "vkGetSemaphoreCounterValue");
+        }
         ASSERT_MSG(counter_result == vk::Result::eSuccess,
                    "Failed to get master semaphore value: {}", vk::to_string(counter_result));
         counter = cntr;
@@ -145,7 +218,7 @@ void Semaphore::Wait(u64 tick) {
     while ((result = instance.GetDevice().waitSemaphores(
                 &wait_info, reported ? WAIT_TIMEOUT : StallReport)) != vk::Result::eSuccess) {
         if (result == vk::Result::eErrorDeviceLost) {
-            DeviceLost(instance.GetDevice());
+            DeviceLost(instance.GetDevice(), "vkWaitSemaphores");
         }
         if (!reported && g_gpu_stall_report) {
             std::printf("GPU stall: waiting 5 s for tick %llu of timeline %p\n",

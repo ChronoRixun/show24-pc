@@ -765,6 +765,11 @@ public:
         }
     }
 
+    // Call alongside the recorded commands. The submit thread reads it after SyncRecording.
+    void NoteDiagnosticPass(const char* pass) {
+        Record([this, pass](vk::CommandBuffer) { diagnostic_pass = pass; });
+    }
+
     /// True when Record() defers commands (and RecordData() copies into chunks).
     [[nodiscard]] bool IsRecordingDeferred() const noexcept {
         return recording_threaded && !direct_mode &&
@@ -929,6 +934,7 @@ private:
     CommandPool command_pool;
     DynamicState dynamic_state;
     SubmitFunc on_submit{};
+    const char* diagnostic_pass = nullptr;
     vk::CommandBuffer current_cmdbuf;
     std::condition_variable_any event_cv;
     struct PendingOp {

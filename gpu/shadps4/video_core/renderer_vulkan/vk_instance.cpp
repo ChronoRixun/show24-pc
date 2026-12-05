@@ -19,6 +19,7 @@
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_vram.h"
 #include "video_core/renderer_vulkan/vk_platform.h"
+#include "video_core/renderer_vulkan/vk_semaphore.h"
 
 #include <vk_mem_alloc.h>
 
@@ -879,6 +880,26 @@ void Instance::CollectDeviceParameters() {
     LOG_INFO(Render_Vulkan, "GPU_Vulkan_Driver: {}", driver_name);
     LOG_INFO(Render_Vulkan, "GPU_Vulkan_Version: {}", api_version);
     LOG_INFO(Render_Vulkan, "GPU_Vulkan_Extensions: {}", extensions);
+    if (GtxDepthDiagnosticsEnabled()) {
+        const auto depth_features =
+            physical_device.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceVulkan11Features>();
+        std::printf("GTX test: %s | driver %s | Vulkan %s | shaderInt16=%u storageBuffer16BitAccess=%u\n",
+                    model_name.c_str(), driver_name.c_str(), api_version.c_str(),
+                    depth_features.get().features.shaderInt16,
+                    depth_features.get<vk::PhysicalDeviceVulkan11Features>().storageBuffer16BitAccess);
+        for (const auto format : {vk::Format::eD16UnormS8Uint, vk::Format::eD24UnormS8Uint,
+                                  vk::Format::eD32SfloatS8Uint, vk::Format::eD16Unorm,
+                                  vk::Format::eD32Sfloat}) {
+            const auto flags = GetFormatProperties(physical_device, format).optimalTilingFeatures;
+            std::printf("GTX test: %s optimal depth/stencil=%d transfer src=%d dst=%d sampled=%d\n",
+                        vk::to_string(format).c_str(),
+                        bool(flags & vk::FormatFeatureFlagBits2::eDepthStencilAttachment),
+                        bool(flags & vk::FormatFeatureFlagBits2::eTransferSrc),
+                        bool(flags & vk::FormatFeatureFlagBits2::eTransferDst),
+                        bool(flags & vk::FormatFeatureFlagBits2::eSampledImage));
+        }
+        std::fflush(stdout);
+    }
 }
 
 void Instance::CollectPhysicalMemoryInfo() {

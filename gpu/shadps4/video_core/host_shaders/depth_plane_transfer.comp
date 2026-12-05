@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#version 450
+#extension GL_EXT_shader_16bit_storage : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(std430, binding = 0) buffer GuestDepth { uint16_t guest[]; };
+layout(std430, binding = 1) buffer HostDepth { uint host[]; };
+layout(push_constant) uniform Region {
+    uint width;
+    uint rows;
+    uint pitch;
+    uint first;
+    uint upload;
+    uint floatDepth;
+} region;
+
+void main() {
+    uvec2 xy = gl_GlobalInvocationID.xy;
+    if (xy.x >= region.width || xy.y >= region.rows) return;
+    uint gi = region.first + xy.y * region.pitch + xy.x;
+    uint hi = xy.y * region.width + xy.x;
+    if (region.upload != 0u) {
+        uint z = uint(guest[gi]);
+        // Rounded UNORM16 -> UNORM24 without overflowing a 32-bit product.
+        host[hi] = region.floatDepth != 0u ? floatBitsToUint(float(z) / 65535.0)
+                                           : (z << 8) + (z + 128u) / 257u;
+    } else {
+        uint bits = host[hi];
+        uint z;
+        if (region.floatDepth != 0u) {
+            float value = uintBitsToFloat(bits);
+            z = isnan(value) ? 0u : uint(roundEven(clamp(value, 0.0, 1.0) * 65535.0));
+        } else {
+            uint d = bits & 0xffffffu;
+            // 65535 / 16777215 = 257 / 65793.
+            z = (d / 65793u) * 257u + ((d % 65793u) * 257u + 32896u) / 65793u;
+        }
+        guest[gi] = uint16_t(z);
+    }
+}

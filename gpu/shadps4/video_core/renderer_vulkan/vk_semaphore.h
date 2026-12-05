@@ -16,7 +16,9 @@ class Instance;
 class Scheduler;
 
 /// bbport: prints the GPU crash report (driver fault info, checkpoints, arenas) and ends the game.
-[[noreturn]] void DeviceLost(vk::Device device);
+[[noreturn]] void DeviceLost(vk::Device device, const char* operation);
+bool GtxDepthDiagnosticsEnabled();
+void RememberDiagnosticSubmission(const char* pass, u64 tick);
 
 class Semaphore {
 public:

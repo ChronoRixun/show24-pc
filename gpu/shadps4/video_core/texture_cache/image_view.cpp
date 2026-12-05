@@ -227,7 +227,9 @@ ImageView::ImageView(const Vulkan::Instance& instance, const ImageViewInfo& info
     // memory past the image (Vulkan only allows size-compatible formats).
     {
         const vk::Format view_format = image_view_ci.format;
-        const vk::Format image_format = image.info.pixel_format;
+        const auto& backing = image.backing->image.image_ci;
+        // The physical format: a promoted depth image (D16S8 -> D24S8) is wider than its guest.
+        const vk::Format image_format = backing.format;
         const auto texel_bytes = [](vk::Format f) {
             const auto extent = vk::blockExtent(f);
             return double(vk::blockSize(f)) / double(extent[0] * extent[1]);

@@ -40,6 +40,11 @@ public:
     }
 
     void TickFrame();
+
+    bool PromotedGuestDepth(const VideoCore::Image& image) const;
+    bool CanCopyGuestDepth(const VideoCore::Image& image) const;
+    bool GuestCopyFits(const VideoCore::Image& image, const vk::BufferImageCopy& copy,
+                       u64 available) const;
     SceneTargets* scene_targets = nullptr;
 
     void CopyBuffer(const VideoCore::Buffer* src, const VideoCore::Buffer* dst,
@@ -66,9 +71,9 @@ public:
         GpuProfiler* profiler = nullptr;
         u64 resume = 0;
     };
-    void UploadImage(VideoCore::Image* dst, const VideoCore::Buffer* src,
+    bool UploadImage(VideoCore::Image* dst, const VideoCore::Buffer* src,
                      std::span<const vk::BufferImageCopy> upload_copies);
-    void DownloadImage(VideoCore::Image* src, const VideoCore::Buffer* dst,
+    bool DownloadImage(VideoCore::Image* src, const VideoCore::Buffer* dst,
                        std::span<const vk::BufferImageCopy> download_copies);
 
     void CopyImage(VideoCore::Image* src, VideoCore::Image* dst);
@@ -110,6 +115,17 @@ public:
     }
 
 private:
+    bool TransferImage(VideoCore::Image& image, const VideoCore::Buffer& buffer,
+                       std::span<const vk::BufferImageCopy> copies, bool upload);
+    void TransferNativeImage(VideoCore::Image& image, const VideoCore::Buffer& buffer,
+                             std::span<const vk::BufferImageCopy> copies, bool upload);
+    void PrepareDepthTransferPipeline();
+    bool TransferPromotedDepth(VideoCore::Image& image, const VideoCore::Buffer& guest,
+                               const vk::BufferImageCopy& copy, bool upload);
+    void CopyPromotedDepthOverlap(VideoCore::Image& src, VideoCore::Image& dst);
+    vk::UniqueDescriptorSetLayout depth_transfer_set;
+    vk::UniquePipelineLayout depth_transfer_layout;
+    vk::UniquePipeline depth_transfer_pipeline;
     void (*image_access_hook)(void*) = nullptr;
     void* image_access_context = nullptr;
     const Instance& instance;

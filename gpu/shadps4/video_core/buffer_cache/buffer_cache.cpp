@@ -320,7 +320,11 @@ void BufferCache::SideQueueReadBack(const Buffer* arena, std::span<const vk::Buf
             .commandBufferCount = 1,
             .pCommandBuffers = &side.cmdbuf,
         };
-        Vulkan::Check(side.queue.submit(submit, *side.fence));
+        const auto submit_result = side.queue.submit(submit, *side.fence);
+        if (submit_result == vk::Result::eErrorDeviceLost) {
+            Vulkan::DeviceLost(side.device, "vkQueueSubmit (side copy)");
+        }
+        Vulkan::Check(submit_result);
         Vulkan::Check(side.device.waitForFences(*side.fence, true, UINT64_MAX));
         Vulkan::Check(side.device.resetFences(*side.fence));
         side.staging.Invalidate(0, total);
@@ -514,7 +518,7 @@ bool BufferCache::WaitLandingTick(u64 tick) {
             return true;
         }
         if (result == vk::Result::eErrorDeviceLost) {
-            Vulkan::DeviceLost(device);
+            Vulkan::DeviceLost(device, "vkWaitSemaphores (landing)");
         }
         if (result != vk::Result::eTimeout) {
             std::printf("Landing: waiting for tick %llu failed (%s); the copy lands without data\n",
@@ -567,7 +571,11 @@ bool BufferCache::ExecuteLanding(Landing& landing) {
             .commandBufferCount = 1,
             .pCommandBuffers = &side.cmdbuf,
         };
-        Vulkan::Check(side.queue.submit(submit, *side.fence));
+        const auto submit_result = side.queue.submit(submit, *side.fence);
+        if (submit_result == vk::Result::eErrorDeviceLost) {
+            Vulkan::DeviceLost(side.device, "vkQueueSubmit (side copy)");
+        }
+        Vulkan::Check(submit_result);
         // The tick has been reached, so the copy is short. In slices anyway: at shutdown it gets
         // half a second more.
         u32 slices_after_stop = 0;
@@ -577,7 +585,7 @@ bool BufferCache::ExecuteLanding(Landing& landing) {
                 break;
             }
             if (result == vk::Result::eErrorDeviceLost) {
-                Vulkan::DeviceLost(side.device);
+                Vulkan::DeviceLost(side.device, "vkWaitForFences (landing)");
             }
             if (result != vk::Result::eTimeout) {
                 Vulkan::Check(result);
@@ -1957,8 +1965,7 @@ bool BufferCache::SynchronizeMemoryFromImage(const Buffer* arena, VAddr device_a
         return false;
     }
     auto& tile_manager = texture_cache.GetTileManager();
-    tile_manager.TileImage(image, buffer_copies, arena, arena_offset);
-    return true;
+    return tile_manager.TileImage(image, buffer_copies, arena, arena_offset);
 }
 
 void BufferCache::DumpArenas() const {
@@ -2030,7 +2037,7 @@ void BufferCache::SubmitPendingArenaBinds(Vulkan::SubmitInfo& info) {
     auto submit_result = instance.GetGraphicsQueue().bindSparse(sparse_info);
     if (submit_result == vk::Result::eErrorDeviceLost) {
         std::printf("Device lost during a sparse bind\n");
-        Vulkan::DeviceLost(instance.GetDevice());
+        Vulkan::DeviceLost(instance.GetDevice(), "vkQueueBindSparse");
     }
     static const bool arena_log = [] {
         const char* env = std::getenv("BB_ARENA_LOG");

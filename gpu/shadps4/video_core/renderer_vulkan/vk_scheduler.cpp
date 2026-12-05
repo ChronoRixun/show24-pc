@@ -590,10 +590,16 @@ void Scheduler::SubmitExecution(SubmitInfo& info) {
         }
     }
     ImGui::Core::TextureManager::Submit();
+    if (GtxDepthDiagnosticsEnabled()) {
+        const char* pass = diagnostic_pass ? diagnostic_pass
+                                          : (on_submit ? "graphics/compute" : "present/copy");
+        RememberDiagnosticSubmission(pass, signal_value);
+        diagnostic_pass = nullptr;
+    }
     auto submit_result = instance.GetGraphicsQueue().submit(submit_info, info.fence);
     if (submit_result == vk::Result::eErrorDeviceLost) {
         std::printf("Device lost during submit\n");
-        DeviceLost(instance.GetDevice());
+        DeviceLost(instance.GetDevice(), "vkQueueSubmit");
     }
 
     work_semaphore.Refresh();

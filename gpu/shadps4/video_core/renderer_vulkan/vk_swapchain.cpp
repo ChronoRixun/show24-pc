@@ -11,6 +11,7 @@
 #include "sdl_window.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_swapchain.h"
+#include "video_core/renderer_vulkan/vk_semaphore.h"
 
 namespace Vulkan {
 
@@ -110,6 +111,8 @@ bool Swapchain::AcquireNextImage() {
                                    image_acquired[frame_index], VK_NULL_HANDLE, &image_index);
 
     switch (result) {
+    case vk::Result::eErrorDeviceLost:
+        DeviceLost(device, "vkAcquireNextImageKHR");
     case vk::Result::eSuccess:
         break;
     case vk::Result::eSuboptimalKHR:
@@ -138,6 +141,9 @@ bool Swapchain::Present() {
     };
 
     auto result = instance.GetPresentQueue().presentKHR(present_info);
+    if (result == vk::Result::eErrorDeviceLost) {
+        DeviceLost(instance.GetDevice(), "vkQueuePresentKHR");
+    }
     if (result == vk::Result::eErrorOutOfDateKHR || result == vk::Result::eSuboptimalKHR) {
         needs_recreation = true;
     } else {
