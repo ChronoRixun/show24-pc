@@ -100,6 +100,12 @@ public:
     bool IsBufferAccessed(const VideoCore::Buffer* handle, u64 offset, u64 size,
                           bool check_read_access = false);
 
+    /// bbport: counts AccessBuffer calls. Unchanged between two points: no buffer use was
+    /// noted in between.
+    [[nodiscard]] u64 BufferAccessSerial() const noexcept {
+        return buffer_access_serial;
+    }
+
     void FlushBarriers();
 
     /// bbport: runs before this thread changes image state (layouts, pending image
@@ -146,6 +152,7 @@ private:
     };
     std::array<AccessMemo, 512> access_memo{};
     u32 access_epoch = 1;
+    u64 buffer_access_serial = 0; ///< bbport: AccessBuffer calls (BufferAccessSerial)
 };
 
 } // namespace Vulkan

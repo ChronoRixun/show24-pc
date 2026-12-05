@@ -84,6 +84,9 @@ enum : std::uint64_t {
     PushBindingReuse = 1ull << 62,
     /// A pipeline still bound to its bind point is not bound again.
     PipelineBindReuse = 1ull << 63,
+    /// No barrier between consecutive dispatches of a shader that only accumulates with
+    /// atomic adds (Rasterizer::DispatchRecord).
+    AccumulateRuns = 1ull << 31,
     // Bits 20-29 are used as raw debug toggles by the camera/object motion and the upscaler.
 };
 inline bool Disabled(std::uint64_t bit) {

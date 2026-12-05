@@ -503,6 +503,10 @@ private:
     bool fault_process_pending{};
     bool attachment_feedback_loop{};
     bool needs_barrier{};
+    /// bbport: the accumulating compute pipeline of the previous dispatch and the buffer access
+    /// count after it (DispatchRecord: no barrier inside such a run).
+    const ComputePipeline* accumulate_run = nullptr;
+    u64 accumulate_serial = 0;
     // bbport: two-stage draw pipeline (stage B state; the thread is the last member so it
     // stops first).
     static inline thread_local const AmdGpu::Regs* stage_regs = nullptr;

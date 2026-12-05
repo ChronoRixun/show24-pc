@@ -818,6 +818,7 @@ bool Runtime::IsBufferAccessed(const VideoCore::Buffer* handle, u64 offset, u64 
 
 void Runtime::AccessBuffer(const VideoCore::Buffer* handle, u64 offset, u64 size,
                            vk::PipelineStageFlags2 src_stage, vk::AccessFlags2 src_access) {
+    ++buffer_access_serial;
     AddressRange range = {
         .resource = reinterpret_cast<u64>(handle),
         .range_start = offset,

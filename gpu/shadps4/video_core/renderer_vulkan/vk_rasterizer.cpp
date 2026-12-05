@@ -2443,6 +2443,17 @@ void Rasterizer::DispatchDirect() {
 }
 
 namespace {
+/// bbport: compute shaders whose only writes are integer atomic adds into one buffer they
+/// never read, with every other buffer read-only: their dispatches give the same result in any
+/// order and with any overlap, which is how the console runs them (no barrier there either).
+/// MLB The Show 24's 46487ff8 runs ~2400 times in a batting frame (485 pitching), one after the
+/// other; a barrier between each pair only serializes them. The list is by program hash: the
+/// property was read from the compiled shader (four OpAtomicIAdd on binding 5, no store, no
+/// load of that binding).
+bool IsAccumulateShader(u64 hash) {
+    return u32(hash) == 0x46487ff8 && !BbToggle::Disabled(BbToggle::AccumulateRuns);
+}
+
 bool IsUniformCompressor(u64 hash) {
     // The two discs ship different BC1, BC3, BC4 and BC7 programs.
     static const std::array<u64, 4> show23{0x5c57644d, 0xaba689ab, 0x57ca550d, 0xb6fe0112};
@@ -2709,7 +2720,14 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
         }
     }
 
-    if (needs_barrier) {
+    // bbport: inside a run of an accumulating shader the pending accesses are the run's own
+    // (the first dispatch flushed everything before it, and no buffer use was noted since the
+    // previous one): they need no barrier among themselves. The accesses stay pending, so the
+    // first reader after the run still gets its barrier.
+    const bool accumulate = IsAccumulateShader(cs.pgm_hash) && cs.images.empty() && !cs.uses_dma;
+    const bool in_accumulate_run = accumulate && accumulate_run == pipeline &&
+                                   accumulate_serial == runtime.BufferAccessSerial();
+    if (needs_barrier && !in_accumulate_run) {
         runtime.FlushBarriers();
     }
 
@@ -2906,6 +2924,8 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
     }
 
     ResetBindings(true);
+    accumulate_run = accumulate ? pipeline : nullptr;
+    accumulate_serial = runtime.BufferAccessSerial();
     scheduler.KickRecording();
     if (copy64_readback) {
         scheduler.Flush();
