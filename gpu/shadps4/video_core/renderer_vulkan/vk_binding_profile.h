@@ -14,6 +14,7 @@
 
 #include <fmt/format.h>
 
+#include "bbport_toggles.h"
 #include "shader_recompiler/resource.h"
 #include "video_core/renderer_vulkan/vk_common.h"
 
@@ -37,12 +38,9 @@ public:
         return enabled;
     }
 
+    /// Toggle 1 << 62 records every push constant block and descriptor write again.
     static bool ReuseEnabled() {
-        static const bool enabled = [] {
-            const char* value = std::getenv("BB_REUSE_PUSH_BINDINGS");
-            return value && std::strcmp(value, "1") == 0;
-        }();
-        return enabled;
+        return !BbToggle::Disabled(BbToggle::PushBindingReuse);
     }
 
     struct ResourceUpdates {
@@ -50,12 +48,9 @@ public:
         bool skip_constants{};
     };
 
+    /// Toggle 1 << 63 binds the pipeline for every draw and dispatch again.
     static bool PipelineReuseEnabled() {
-        static const bool enabled = [] {
-            const char* value = std::getenv("BB_SKIP_REPEAT_PIPELINE_BINDS");
-            return value && std::strcmp(value, "1") == 0;
-        }();
-        return enabled;
+        return !BbToggle::Disabled(BbToggle::PipelineBindReuse);
     }
 
     void Invalidate() noexcept {
@@ -63,6 +58,7 @@ public:
             state.pipeline = nullptr;
             state.layout = nullptr;
         }
+        push_layout = nullptr;
         BreakDispatchChain();
     }
 
@@ -71,11 +67,10 @@ public:
     }
 
     bool NotePipeline(vk::PipelineBindPoint point, vk::Pipeline pipeline) noexcept {
+        // The history is kept while the reuse is switched off, so switching it on in a running
+        // game starts from what the command buffer really has bound.
         const bool count = Enabled();
         const bool reuse = PipelineReuseEnabled();
-        if (!count && !reuse) {
-            return true;
-        }
         auto& state = bind_points[Index(point)];
         const bool repeated = state.pipeline == pipeline;
         const bool emit = !repeated || !reuse;
@@ -98,8 +93,19 @@ public:
         const bool count = Enabled();
         const bool reuse = ReuseEnabled();
         auto& state = bind_points[Index(point)];
+        if (!count && !reuse) {
+            // Nothing is compared: forget, so a later switch-on starts from full updates.
+            state.layout = nullptr;
+            state.single_writes = false;
+            push_layout = nullptr;
+            return {};
+        }
         const bool same_layout = state.layout == layout;
-        state.same_push = same_layout && std::memcmp(&state.push, &push, sizeof(push)) == 0;
+        // Push constants are command buffer state shared by both bind points: a block pushed
+        // for a dispatch replaces the bytes a later draw reads. Only the last block pushed,
+        // through this very layout, counts as still there.
+        state.same_push = push_layout == layout &&
+                          std::memcmp(&last_push, &push, sizeof(push)) == 0;
         ResourceUpdates updates{.skip_constants = reuse && state.same_push};
 
         // Single-element writes have one identity per write in the exact same order. Arrays
@@ -149,7 +155,8 @@ public:
         state.descriptors.swap(incoming);
         state.layout = layout;
         state.single_writes = single_writes;
-        std::memcpy(&state.push, &push, sizeof(push));
+        push_layout = layout;
+        std::memcpy(&last_push, &push, sizeof(push));
         return updates;
     }
 
@@ -235,7 +242,6 @@ private:
         vk::Pipeline pipeline;
         vk::PipelineLayout layout;
         std::vector<Descriptor> descriptors;
-        Shader::PushData push{};
         bool same_set{};
         bool same_push{};
         bool single_writes{};
@@ -287,6 +293,8 @@ private:
     static inline std::array<BindingStats, 2> binding_stats{};
     static inline DispatchStats dispatch_stats{};
     std::array<BindPointState, 2> bind_points{};
+    vk::PipelineLayout push_layout; ///< the layout of the last push constant block
+    Shader::PushData last_push{};
     std::vector<Descriptor> incoming;
     std::vector<DispatchRange> last_ranges;
     std::array<u32, 3> last_groups{};

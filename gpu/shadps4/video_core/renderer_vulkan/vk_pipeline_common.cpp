@@ -31,8 +31,7 @@ void Pipeline::BindResources(DescriptorWrites& set_writes,
     const auto stage_flags = IsCompute() ? vk::ShaderStageFlagBits::eCompute : AllGraphicsStageBits;
     const vk::PipelineLayout layout = *pipeline_layout;
     GuestBindingProfile::ResourceUpdates updates;
-    if (auto* bindings = scheduler.BindingProfile();
-        bindings && (GuestBindingProfile::Enabled() || GuestBindingProfile::ReuseEnabled())) {
+    if (auto* bindings = scheduler.BindingProfile()) {
         updates = bindings->NoteResources(bind_point, layout, set_writes, push_data,
                                           uses_push_descriptors);
     }

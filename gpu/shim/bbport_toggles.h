@@ -76,6 +76,10 @@ enum : std::uint64_t {
     WrittenRangeMemo = 1ull << 60,
     /// BufferCache::ObtainBuffer results reused within a tick while no guest write happened.
     ObtainMemo = 1ull << 61,
+    /// Unchanged push constants and single push-descriptor writes are not recorded again.
+    PushBindingReuse = 1ull << 62,
+    /// A pipeline still bound to its bind point is not bound again.
+    PipelineBindReuse = 1ull << 63,
     // Bits 20-29 are used as raw debug toggles by the camera/object motion and the upscaler.
 };
 inline bool Disabled(std::uint64_t bit) {

@@ -100,10 +100,7 @@ Scheduler::Scheduler(const Instance& instance, bool threaded_recording)
 #if TRACY_GPU_ENABLED
     profiler_scope = reinterpret_cast<tracy::VkCtxScope*>(std::malloc(sizeof(tracy::VkCtxScope)));
 #endif
-    if (GuestBindingProfile::Enabled() || GuestBindingProfile::ReuseEnabled() ||
-        GuestBindingProfile::PipelineReuseEnabled()) {
-        binding_profile = std::make_unique<GuestBindingProfile>();
-    }
+    binding_profile = std::make_unique<GuestBindingProfile>();
     AllocateWorkerCommandBuffers();
     priority_pending_ops_thread =
         std::jthread(std::bind_front(&Scheduler::PriorityPendingOpsThread, this));

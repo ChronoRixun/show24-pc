@@ -184,6 +184,7 @@ void SceneTargets::UpscaleColors(bool sharpen, float rcas_attenuation) {
         const vk::Image dst = original->GetImage();
         auto* pass = fsr.get();
         const vk::Extent2D out{native.width, native.height};
+        scheduler.InvalidateGuestBindings(); // the pass binds its own compute pipelines
         scheduler.Record([=](vk::CommandBuffer cmd) {
             HostPasses::FsrPass::Settings settings{};
             settings.enable = true;
