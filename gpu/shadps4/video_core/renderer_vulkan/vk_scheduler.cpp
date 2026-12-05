@@ -100,7 +100,8 @@ Scheduler::Scheduler(const Instance& instance, bool threaded_recording)
 #if TRACY_GPU_ENABLED
     profiler_scope = reinterpret_cast<tracy::VkCtxScope*>(std::malloc(sizeof(tracy::VkCtxScope)));
 #endif
-    if (GuestBindingProfile::Enabled() || GuestBindingProfile::ReuseEnabled()) {
+    if (GuestBindingProfile::Enabled() || GuestBindingProfile::ReuseEnabled() ||
+        GuestBindingProfile::PipelineReuseEnabled()) {
         binding_profile = std::make_unique<GuestBindingProfile>();
     }
     AllocateWorkerCommandBuffers();
@@ -474,8 +475,8 @@ void Scheduler::ResetGuestBindingHistory() noexcept {
     binding_profile->Invalidate();
 }
 
-void Scheduler::CountGuestPipelineBind(vk::PipelineBindPoint point, vk::Pipeline pipeline) noexcept {
-    binding_profile->NotePipeline(point, pipeline);
+bool Scheduler::TrackGuestPipelineBind(vk::PipelineBindPoint point, vk::Pipeline pipeline) noexcept {
+    return binding_profile->NotePipeline(point, pipeline);
 }
 
 void Scheduler::AllocateWorkerCommandBuffers() {

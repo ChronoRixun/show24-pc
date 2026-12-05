@@ -50,6 +50,14 @@ public:
         bool skip_constants{};
     };
 
+    static bool PipelineReuseEnabled() {
+        static const bool enabled = [] {
+            const char* value = std::getenv("BB_SKIP_REPEAT_PIPELINE_BINDS");
+            return value && std::strcmp(value, "1") == 0;
+        }();
+        return enabled;
+    }
+
     void Invalidate() noexcept {
         for (auto& state : bind_points) {
             state.pipeline = nullptr;
@@ -62,20 +70,26 @@ public:
         run_length = 0;
     }
 
-    void NotePipeline(vk::PipelineBindPoint point, vk::Pipeline pipeline) noexcept {
-        if (point == vk::PipelineBindPoint::eGraphics) {
-            BreakDispatchChain();
+    bool NotePipeline(vk::PipelineBindPoint point, vk::Pipeline pipeline) noexcept {
+        const bool count = Enabled();
+        const bool reuse = PipelineReuseEnabled();
+        if (!count && !reuse) {
+            return true;
         }
         auto& state = bind_points[Index(point)];
-        auto& stats = binding_stats[Index(point)];
-        if (!Enabled()) {
-            return;
-        }
-        ++stats.pipeline_binds;
-        if (state.pipeline == pipeline) {
-            ++stats.pipeline_repeats;
+        const bool repeated = state.pipeline == pipeline;
+        const bool emit = !repeated || !reuse;
+        if (count) {
+            if (point == vk::PipelineBindPoint::eGraphics) {
+                BreakDispatchChain();
+            }
+            auto& stats = binding_stats[Index(point)];
+            ++stats.pipeline_binds;
+            stats.pipeline_repeats += repeated;
+            stats.pipeline_emitted += emit;
         }
         state.pipeline = pipeline;
+        return emit;
     }
 
     ResourceUpdates NoteResources(vk::PipelineBindPoint point, vk::PipelineLayout layout,
@@ -191,13 +205,13 @@ public:
             fmt::print("Binding profile {}: pipeline={}, repeated={}, resources={}, "
                        "sets={}, same_sets={}, same_push_sets={}, same_constants={}, "
                        "same_set_and_constants={}, elements={}, same_elements={}, writes={}, "
-                       "writes_emitted={}, sets_emitted={}, constants_emitted={}\n",
+                       "writes_emitted={}, sets_emitted={}, constants_emitted={}, pipeline_emitted={}\n",
                        i == 0 ? "graphics" : "compute", take(s.pipeline_binds),
                        take(s.pipeline_repeats), take(s.resource_calls), take(s.descriptor_sets),
                        take(s.descriptor_repeats), take(s.push_descriptor_repeats),
                        take(s.push_repeats), take(s.full_repeats), take(s.descriptor_elements),
                        take(s.same_elements), take(s.writes), take(s.writes_emitted),
-                       take(s.sets_emitted), take(s.constants_emitted));
+                       take(s.sets_emitted), take(s.constants_emitted), take(s.pipeline_emitted));
         }
         auto& s = dispatch_stats;
         fmt::print("Binding profile 46487ff8: dispatches={}, runs={}, adjacent={}, longest={}, "
@@ -227,7 +241,8 @@ private:
         bool single_writes{};
     };
     struct BindingStats {
-        std::atomic<u32> pipeline_binds, pipeline_repeats, resource_calls, descriptor_sets,
+        std::atomic<u32> pipeline_binds, pipeline_repeats, pipeline_emitted, resource_calls,
+            descriptor_sets,
             descriptor_repeats, push_descriptor_repeats, push_repeats, full_repeats,
             descriptor_elements, same_elements, writes, writes_emitted, sets_emitted,
             constants_emitted;

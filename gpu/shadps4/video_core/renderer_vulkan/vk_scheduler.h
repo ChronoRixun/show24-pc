@@ -754,10 +754,8 @@ public:
         }
     }
 
-    void NoteGuestPipelineBind(vk::PipelineBindPoint point, vk::Pipeline pipeline) noexcept {
-        if (binding_profile) {
-            CountGuestPipelineBind(point, pipeline);
-        }
+    bool ShouldBindGuestPipeline(vk::PipelineBindPoint point, vk::Pipeline pipeline) noexcept {
+        return !binding_profile || TrackGuestPipelineBind(point, pipeline);
     }
 
     /// BB_RECORDER_TRACE=1: prints the most frequent CommandBuffer() callers every 2000 calls.
@@ -959,7 +957,7 @@ private:
     // Operated on by the recording producer, before it enqueues Vulkan commands.
     std::unique_ptr<GuestBindingProfile> binding_profile;
     void ResetGuestBindingHistory() noexcept;
-    void CountGuestPipelineBind(vk::PipelineBindPoint point, vk::Pipeline pipeline) noexcept;
+    bool TrackGuestPipelineBind(vk::PipelineBindPoint point, vk::Pipeline pipeline) noexcept;
     std::condition_variable_any event_cv;
     struct PendingOp {
         Common::UniqueFunction<void> callback;

@@ -2011,12 +2011,15 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
         checkpoint = NoteCheckpoint("draw", vs_info.pgm_hash, ps ? ps->pgm_hash : 0, num_indices,
                                     num_instances, 0, 0);
     }
-    scheduler.NoteGuestPipelineBind(vk::PipelineBindPoint::eGraphics, handle);
+    const bool bind_pipeline =
+        scheduler.ShouldBindGuestPipeline(vk::PipelineBindPoint::eGraphics, handle);
     scheduler.Record([=](vk::CommandBuffer cmdbuf) {
         if (checkpoint) {
             cmdbuf.setCheckpointNV(checkpoint);
         }
-        cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, handle);
+        if (bind_pipeline) {
+            cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, handle);
+        }
         if (is_indexed) {
             cmdbuf.drawIndexed(num_indices, num_instances, 0, s32(first_vertex), first_instance);
         } else {
@@ -2202,12 +2205,15 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
                                     ps ? ps->pgm_hash : 0, max_count, stride,
                                     count_address != 0, indirect.args);
     }
-    scheduler.NoteGuestPipelineBind(vk::PipelineBindPoint::eGraphics, handle);
+    const bool bind_pipeline =
+        scheduler.ShouldBindGuestPipeline(vk::PipelineBindPoint::eGraphics, handle);
     scheduler.Record([=](vk::CommandBuffer cmdbuf) {
         if (checkpoint) {
             cmdbuf.setCheckpointNV(checkpoint);
         }
-        cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, handle);
+        if (bind_pipeline) {
+            cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, handle);
+        }
         if (is_indexed) {
             if (counts) {
                 cmdbuf.drawIndexedIndirectCount(args, args_offset, counts, counts_offset, max_count,
@@ -2784,7 +2790,8 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
                                             needs_barrier || full_barrier, copy64_readback,
                                             untracked_access);
     }
-    scheduler.NoteGuestPipelineBind(vk::PipelineBindPoint::eCompute, handle);
+    const bool bind_pipeline =
+        scheduler.ShouldBindGuestPipeline(vk::PipelineBindPoint::eCompute, handle);
     scheduler.Record([=](vk::CommandBuffer cmdbuf) {
         const vk::MemoryBarrier2 barrier = {
             .srcStageMask = vk::PipelineStageFlagBits2::eAllCommands,
@@ -2802,7 +2809,9 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
         if (checkpoint) {
             cmdbuf.setCheckpointNV(checkpoint);
         }
-        cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, handle);
+        if (bind_pipeline) {
+            cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, handle);
+        }
         if (fold_probe) {
             // Only face zero contains the reduction. Running it last means each texel
             // is written once and the reduction never reads another group's pending writes.
@@ -2921,12 +2930,15 @@ void Rasterizer::DispatchIndirectRecord(const ComputePipeline* pipeline, VAddr a
     if (auto* profile = scheduler.BindingProfile()) {
         profile->BreakDispatchChain();
     }
-    scheduler.NoteGuestPipelineBind(vk::PipelineBindPoint::eCompute, handle);
+    const bool bind_pipeline =
+        scheduler.ShouldBindGuestPipeline(vk::PipelineBindPoint::eCompute, handle);
     scheduler.Record([=](vk::CommandBuffer cmdbuf) {
         if (checkpoint) {
             cmdbuf.setCheckpointNV(checkpoint);
         }
-        cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, handle);
+        if (bind_pipeline) {
+            cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, handle);
+        }
         cmdbuf.dispatchIndirect(args, args_offset);
     });
     DebugState.IncDispatch();
