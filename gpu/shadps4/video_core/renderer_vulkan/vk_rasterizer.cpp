@@ -172,6 +172,10 @@ static Shader::PushData MakeUserData(const AmdGpu::Regs& regs) {
     return push_data;
 }
 
+namespace {
+bool AccumulateRunsEnabled(const Instance& instance);
+} // namespace
+
 Rasterizer::Rasterizer(const Instance& instance_, Scheduler& scheduler_, Runtime& runtime_,
                        AmdGpu::Liverpool* liverpool_)
     : instance{instance_}, scheduler{scheduler_}, runtime{runtime_}, page_manager{this},
@@ -199,6 +203,7 @@ Rasterizer::Rasterizer(const Instance& instance_, Scheduler& scheduler_, Runtime
     memory->SetRasterizer(this);
 
     GpuProfiler::Init(instance, scheduler);
+    AccumulateRunsEnabled(instance); // decided and logged once, at startup
     if (g_gpu_checkpoints) {
         checkpoint_ring = std::make_unique<CheckpointRecord[]>(CheckpointRingSize);
         g_gpu_checkpoint_report = &ReportCheckpoints;
@@ -2450,8 +2455,26 @@ namespace {
 /// other; a barrier between each pair only serializes them. The list is by program hash: the
 /// property was read from the compiled shader (four OpAtomicIAdd on binding 5, no store, no
 /// load of that binding).
-bool IsAccumulateShader(u64 hash) {
-    return u32(hash) == 0x46487ff8 && !BbToggle::Disabled(BbToggle::AccumulateRuns);
+/// On by default on NVIDIA only (vendor 0x10DE), where it was measured and compared visually;
+/// other drivers keep the barriers until they have been checked. BB_ACCUMULATE_RUNS=1 or 0
+/// overrides the vendor rule; toggle 1 << 31 switches it off in a running game.
+bool AccumulateRunsEnabled(const Instance& instance) {
+    static const bool enabled = [&] {
+        const char* env = std::getenv("BB_ACCUMULATE_RUNS");
+        const u32 vendor = instance.GetVendorID();
+        const bool forced = env && (env[0] == '0' || env[0] == '1');
+        const bool on = forced ? env[0] == '1' : vendor == 0x10DE;
+        std::printf("Compute: barriers inside runs of accumulating shader 46487ff8 are %s "
+                    "(GPU vendor %#x%s)\n",
+                    on ? "skipped" : "kept", vendor, forced ? ", BB_ACCUMULATE_RUNS" : "");
+        return on;
+    }();
+    return enabled;
+}
+
+bool IsAccumulateShader(const Instance& instance, u64 hash) {
+    return u32(hash) == 0x46487ff8 && AccumulateRunsEnabled(instance) &&
+           !BbToggle::Disabled(BbToggle::AccumulateRuns);
 }
 
 bool IsUniformCompressor(u64 hash) {
@@ -2724,7 +2747,8 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
     // (the first dispatch flushed everything before it, and no buffer use was noted since the
     // previous one): they need no barrier among themselves. The accesses stay pending, so the
     // first reader after the run still gets its barrier.
-    const bool accumulate = IsAccumulateShader(cs.pgm_hash) && cs.images.empty() && !cs.uses_dma;
+    const bool accumulate =
+        IsAccumulateShader(instance, cs.pgm_hash) && cs.images.empty() && !cs.uses_dma;
     const bool in_accumulate_run = accumulate && accumulate_run == pipeline &&
                                    accumulate_serial == runtime.BufferAccessSerial();
     if (needs_barrier && !in_accumulate_run) {
