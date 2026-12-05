@@ -30,12 +30,25 @@ void Pipeline::BindResources(DescriptorWrites& set_writes,
         IsCompute() ? vk::PipelineBindPoint::eCompute : vk::PipelineBindPoint::eGraphics;
     const auto stage_flags = IsCompute() ? vk::ShaderStageFlagBits::eCompute : AllGraphicsStageBits;
     const vk::PipelineLayout layout = *pipeline_layout;
-    if (auto* profile = scheduler.BindingProfile()) {
-        profile->NoteResources(bind_point, layout, set_writes, push_data, uses_push_descriptors);
+    GuestBindingProfile::ResourceUpdates updates;
+    if (auto* bindings = scheduler.BindingProfile()) {
+        updates = bindings->NoteResources(bind_point, layout, set_writes, push_data,
+                                          uses_push_descriptors);
     }
-    scheduler.Record([layout, stage_flags, push_data](vk::CommandBuffer cmdbuf) {
-        cmdbuf.pushConstants(layout, stage_flags, 0u, sizeof(push_data), &push_data);
-    });
+    if (!updates.skip_constants) {
+        scheduler.Record([layout, stage_flags, push_data](vk::CommandBuffer cmdbuf) {
+            cmdbuf.pushConstants(layout, stage_flags, 0u, sizeof(push_data), &push_data);
+        });
+    }
+    if (updates.unchanged_writes) {
+        size_t retained = 0;
+        for (size_t i = 0; i < set_writes.size(); ++i) {
+            if (!(updates.unchanged_writes & (u64{1} << i))) {
+                set_writes[retained++] = set_writes[i];
+            }
+        }
+        set_writes.resize(retained);
+    }
 
     // Bind descriptor set.
     if (set_writes.empty()) {

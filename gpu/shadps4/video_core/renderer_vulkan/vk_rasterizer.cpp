@@ -2472,7 +2472,8 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
 
     const auto& cs = pipeline->GetStage(Shader::SwStage::Compute);
     auto* binding_profile = scheduler.BindingProfile();
-    const bool profile_target = binding_profile && u32(cs.pgm_hash) == 0x46487ff8;
+    const bool profile_target = binding_profile && GuestBindingProfile::Enabled() &&
+                                u32(cs.pgm_hash) == 0x46487ff8;
     if (binding_profile && !profile_target) {
         binding_profile->BreakDispatchChain();
     }
