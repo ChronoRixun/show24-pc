@@ -1,0 +1,16 @@
+{
+  "content-guard": {
+    "PostToolUse": [
+      {
+        "matcher": "write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -X utf8 -c \"import json, pathlib, subprocess, sys; payload = sys.stdin.buffer.read(); workspace = next(iter(json.loads(payload).get('workspacePaths', [])), '.'); guard = pathlib.Path(workspace) / 'tools/check_no_game_content.py'; sys.exit(subprocess.run([sys.executable, '-X', 'utf8', str(guard), '--hook-input', 'antigravity'], input=payload).returncode) if guard.is_file() else print('{}')\"",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

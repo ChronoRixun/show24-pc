@@ -1,0 +1,29 @@
+name: Rights holder concern
+description: For rights holders and their authorized representatives.
+body:
+- type: markdown
+  attributes:
+    value: Please identify what concerns you by path, release or link to this project. This issue is public.
+      To arrange private follow-up, ask the maintainer here without posting your email address, phone
+      number or other contact details. See LEGAL.md in the repository.
+- type: input
+  id: who
+  attributes:
+    label: Rights holder you represent
+  validations:
+    required: true
+- type: textarea
+  id: concern
+  attributes:
+    label: Which material concerns you?
+    description: Describe the material and include its repository path or release version. Omit copies
+      of the material.
+  validations:
+    required: true
+- type: checkboxes
+  id: private_followup
+  attributes:
+    label: Contact preference
+    options:
+    - label: I would like the maintainer to arrange a private follow-up.
+      required: false

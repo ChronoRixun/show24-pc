@@ -1,0 +1,34 @@
+# RULE SHA256 exact/path # reason
+# Existing reviewed files only. Hashes cover exact Git blob bytes.
+MEDIA e813e80b3165f69f4d845b28976f46b4ac9e61baae20ddc39fc29c7c973c3959 docs/screenshots/keyboard-prompts-u1-mouse-aim-shoot.webp # inherited upstream shadPS4 documentation screenshots; not project content; kept to stay in sync with upstream
+MEDIA b16f4e75ac5cd4b64e751ac7ae001fc8dab3dda29a635f0b66d8b9e058efcd8c docs/screenshots/keyboard-prompts-u2-hold-prompt.webp # inherited upstream shadPS4 documentation screenshots; not project content; kept to stay in sync with upstream
+MEDIA 82f0f06cfbea56f72b67d0f7c16a87ab4abd8203c59a6af71ade1d4f475230a6 docs/screenshots/keyboard-prompts-u2-stealth-hint.webp # inherited upstream shadPS4 documentation screenshots; not project content; kept to stay in sync with upstream
+MEDIA 8a84ff183b3e5213ff56f0527bd0c7435a5ec7a096d43a31872f6f79c817f50e docs/screenshots/keyboard-prompts-u2-weapon-pickup.webp # inherited upstream shadPS4 documentation screenshots; not project content; kept to stay in sync with upstream
+MEDIA cf97aa2815a367fa549b14188e586fe2724d528728869657aa28bc065b64ca75 docs/screenshots/keyboard-prompts-u3-big-prompt.webp # inherited upstream shadPS4 documentation screenshots; not project content; kept to stay in sync with upstream
+MEDIA 712b2f6e20f6836651565fa223fd90ad929e93da05b0c135ed70a054ba766bd4 docs/screenshots/keyboard-prompts-u3-title.webp # inherited upstream shadPS4 documentation screenshots; not project content; kept to stay in sync with upstream
+MEDIA 1b22fa85a3ff9fe70b86476ab19e3be9b01f5904f172455200728dd8c14282a0 docs/screenshots/xbox-prompts-u1-aim-shoot.webp # inherited upstream shadPS4 documentation screenshots; not project content; kept to stay in sync with upstream
+MEDIA 0592a4c58e583c238444274d2dadad5fae03a67da9a47e1c855a125dee50d0b8 docs/screenshots/xbox-prompts-u2-pause.webp # inherited upstream shadPS4 documentation screenshots; not project content; kept to stay in sync with upstream
+MEDIA 1f133f5a8e8288da16bcfe12cf4729d67554bb1633dbf4b2d90d6a8251f58277 docs/screenshots/xbox-prompts-u2-switching.webp # inherited upstream shadPS4 documentation screenshots; not project content; kept to stay in sync with upstream
+MEDIA 71fdf6b34ba9eb9b2395dca9c28722cc2cac2b0cbf29e5e2479b25156b74361c docs/screenshots/xbox-prompts-u3-throw.webp # inherited upstream shadPS4 documentation screenshots; not project content; kept to stay in sync with upstream
+EMAIL f5f9569b47b50d06e9ee0c62a490911d9846d778952384195a942113c9986d77 gpu/patches/fsr-vulkan/0001-FSR-4-v07-provider-BB_FSR4_PROFILE-pass-timings-BB_F.patch # upstream copyright, patch authorship or maintainer contact
+EMAIL 204d4f4931a1e9f031665195530f79fc4eb51295cdb48e51ce0b8dbb480b3e1a gpu/shadps4/common/alignment.h # upstream copyright, patch authorship or maintainer contact
+EMAIL 579842ba9e14dc6efd60a08b57a7e698df8f65b48adab2c39b3c83f3fb37a683 gpu/shadps4/common/sha1.h # upstream copyright, patch authorship or maintainer contact
+BINARY 58568c88a01b80dfc056daca3eeafd434a0380df1a48dda53f0de0d716109bbd gpu/third_party/fonts/DejaVuSans.ttf # redistributable DejaVu Sans font; see bundled DejaVu licence
+SIZE 2e6b007d995364bc4f23d9f97188d3fece096aecda581db40b0e131fbb4dbbfc gpu/third_party/gcn/include/gcn/si_ci_vi_merged_offset.h # upstream generated GPU register-offset header in source form
+EMAIL c20b22d3fdf530c41231b794bb5b21b4f458ccb5f6b84a596246b69c4d3d1f51 gpu/third_party/half/CMakeLists.txt # upstream copyright, patch authorship or maintainer contact
+EMAIL d786a23333c136ecf92c07525b4dfc8a60b78cb990c793a561fcfa3ab4bab027 gpu/third_party/half/README.txt # upstream copyright, patch authorship or maintainer contact
+EMAIL d659163a391183c877d8ea91e8bb683cd9b7286429f2fb31fd24ce4e4cace730 gpu/third_party/half/include/half.hpp # upstream copyright, patch authorship or maintainer contact
+EMAIL 7f02ee0dd3a5b87b463e44109a0f490d0b6f233ee3815ca9596e0ce76818e537 gpu/third_party/half/test/src/test03.cpp # upstream copyright, patch authorship or maintainer contact
+EMAIL 68a8c1dede37ab46a5746078b5be1f2e51686a806b7454f49d0b6162abf19eb2 gpu/third_party/half/test/src/test11.cpp # upstream copyright, patch authorship or maintainer contact
+EMAIL cedbbdea89b59927b61e5d573b18cad0a2b18e4b0ff01424ec37d32463f83f93 gpu/third_party/half/web/Mainpage.md # upstream copyright, patch authorship or maintainer contact
+EMAIL c54f890e677a646e852dda42b369e8f41c6cfe6bb0b8f38379c93c58d964a2b5 gpu/third_party/half/web/half.hpp # upstream copyright, patch authorship or maintainer contact
+EMAIL 81cc45535204e50745f1c6630c3b53925a5b43b46bf4386bfd5d1317d31c5049 gpu/third_party/half/web/layout.xml # upstream copyright, patch authorship or maintainer contact
+EMAIL be2f24e3fa051ae3e04f0a3a4eaadbd1c27353db0cc7b17a915d282157967c9e gpu/third_party/sirit/externals/SPIRV-Headers/include/spirv/spir-v.xml # upstream copyright, patch authorship or maintainer contact
+EMAIL de943fd1533b3acbd9448158bc2813ce896e815f352b059a25b5719205b416eb gpu/third_party/wepoll/LICENSE # upstream copyright, patch authorship or maintainer contact
+EMAIL 0f083e1ff84eefc0921d6dc2d64dc8b5593bf04450b3f3573e6383809be61618 gpu/third_party/wepoll/wepoll.c # upstream copyright, patch authorship or maintainer contact
+EMAIL 10e91149b0516059d3dc226d6aa78dcae1aa6d849dc2491f63f9f824ee258e3c gpu/third_party/wepoll/wepoll.h # upstream copyright, patch authorship or maintainer contact
+MEDIA 4c1909876875b5a5c2e3bb6497b7901e444f7433971c0123126b540a07b96e9e launcher/mlb.ico # inherited mlb_pc launcher application icon; no game image
+MEDIA 154137efe55cb0f39a8f58fb715b0b5b585c240db08aa3a109a8816248e938ef launcher/mlb.png # inherited mlb_pc launcher application icon; no game image
+GAME_TEXT ebf5d8ba4735d8d9f09c493405cab638d70fe39cbab2b51b179075eea7276428 server/content/CUSA43942/r19/programs.json # authored local-server program descriptions and interoperability identifiers
+GAME_TEXT 8ceb221289c61effccc27b24d918f896ce48e57096e575cde5778fe25826fea5 server/content/CUSA43942/r21/programs.json # authored local-server program descriptions and interoperability identifiers
+GAME_TEXT e880694094e3cd1b1807a0e09ab7ba55f7106b8e62042e804970b3fcdc552be5 server/content/CUSA43942/r7/programs.json # authored local-server program descriptions and interoperability identifiers

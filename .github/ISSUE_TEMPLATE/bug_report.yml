@@ -1,0 +1,78 @@
+name: Bug report
+description: Report a reproducible game, setup or launcher problem.
+title: '[Bug]: '
+body:
+- type: markdown
+  attributes:
+    value: This issue is public. Paste relevant, redacted log lines. A small cropped screenshot is welcome
+      when it shows the problem. Mask paths, IP addresses, emails, tokens, player names and PSN IDs. Keep
+      game files, keys, RenderDoc captures, saves and accounts off the issue.
+- type: dropdown
+  id: game
+  attributes:
+    label: Game
+    options:
+    - MLB The Show 24
+  validations:
+    required: true
+- type: input
+  id: versions
+  attributes:
+    label: Game version, launcher, and engine/server version
+    description: Copy the installed launcher and engine/server (or runtime set) versions from Settings
+      > Updates. Include Stable or Beta and your game version, or say you ran from source.
+  validations:
+    required: true
+- type: input
+  id: pc
+  attributes:
+    label: PC, GPU and driver
+    description: Include Windows version, CPU, RAM, graphics card and driver version. For performance,
+      include GPU memory capacity.
+  validations:
+    required: true
+- type: input
+  id: area
+  attributes:
+    label: Mode and screen
+    description: Include the menu, stadium or Play/Setup screen.
+  validations:
+    required: true
+- type: textarea
+  id: steps
+  attributes:
+    label: Steps to reproduce
+  validations:
+    required: true
+- type: dropdown
+  id: again
+  attributes:
+    label: How often can you reproduce it?
+    options:
+    - Every time
+    - Sometimes
+    - Once so far
+  validations:
+    required: true
+- type: textarea
+  id: what
+  attributes:
+    label: What happened and what did you expect?
+  validations:
+    required: true
+- type: textarea
+  id: logs
+  attributes:
+    label: Redacted log lines or cropped screenshot
+    description: Paste a few relevant lines from the engine, server or launcher log. Optionally attach
+      a cropped screenshot that shows the problem. Redact private details first.
+  validations:
+    required: false
+- type: checkboxes
+  id: rules
+  attributes:
+    label: Content rules
+    options:
+    - label: I redacted personal details and kept game files, saves, keys and full captures out of this
+        report.
+      required: true

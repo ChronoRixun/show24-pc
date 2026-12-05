@@ -1,0 +1,10 @@
+repos:
+  - repo: local
+    hooks:
+      - id: no-game-content
+        name: Check staged files for game content and personal data
+        entry: python tools/check_no_game_content.py --staged
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-commit]

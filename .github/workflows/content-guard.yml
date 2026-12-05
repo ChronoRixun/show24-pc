@@ -1,0 +1,21 @@
+name: Content guard
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  content-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Guard self-test
+        run: python tools/check_no_game_content.py --self-test
+      - name: Every tracked file
+        run: python tools/check_no_game_content.py --all
