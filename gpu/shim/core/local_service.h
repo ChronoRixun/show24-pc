@@ -26,6 +26,10 @@ const char* LocalAddress();
 // Localhost and wildcard binds use the explicit instance, or 127.0.0.1 by default.
 const char* LocalhostAddress();
 u32 LocalBindAddress(); // network byte order
+// The account id the console libraries report for the local player: BB_LOCAL_ACCOUNT_ID
+// (decimal, 1 .. 2^31-1) when set, else LocalAccountId. Two players who meet in a head-to-head
+// lobby need different ids; the local server signs the game in under the same number.
+u64 AccountId();
 u16 GamePort();
 u16 WebPort();
 } // namespace LocalService

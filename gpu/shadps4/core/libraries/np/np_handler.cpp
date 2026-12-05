@@ -473,7 +473,7 @@ std::string NpHandler::GetAvatarUrl(s32 user_id) const {
 
 OrbisNpAccountId NpHandler::GetAccountId(s32 user_id) const {
     if (LocalService::LocalActive()) {
-        return static_cast<OrbisNpAccountId>(LocalService::LocalAccountId);
+        return static_cast<OrbisNpAccountId>(LocalService::AccountId());
     }
     std::lock_guard lock(m_mutex_clients);
     auto it = m_clients.find(user_id);
@@ -713,7 +713,7 @@ u32 NpHandler::GetLocalIpAddr(s32 user_id) const {
 
 s32 NpHandler::GetUserIdByAccountId(u64 account_id) const {
     if (LocalService::LocalActive()) {
-        return account_id == LocalService::LocalAccountId ? LocalServiceUserId() : -1;
+        return account_id == LocalService::AccountId() ? LocalServiceUserId() : -1;
     }
     std::lock_guard lock(m_mutex_clients);
     for (auto& [uid, client] : m_clients) {

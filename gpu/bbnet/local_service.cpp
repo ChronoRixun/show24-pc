@@ -235,6 +235,22 @@ const char* LocalhostAddress() {
 u32 LocalBindAddress() {
     return selected.load() && instance_address[0] ? instance_address_nbo : htonl(INADDR_LOOPBACK);
 }
+u64 AccountId() {
+    static const u64 id = []() -> u64 {
+        const char* text = std::getenv("BB_LOCAL_ACCOUNT_ID");
+        if (text && *text) {
+            char* end = nullptr;
+            const unsigned long long value = std::strtoull(text, &end, 10);
+            if (end && !*end && value >= 1 && value <= 0x7fffffffULL) {
+                return static_cast<u64>(value);
+            }
+            std::fprintf(stderr, "BB_LOCAL_ACCOUNT_ID ignored: use a decimal number from 1 to 2147483647\n");
+        }
+        return LocalAccountId;
+    }();
+    return id;
+}
+
 u16 GamePort() {
     const Build* build = selected.load();
     return build ? build->game_port : 10000;
