@@ -6,6 +6,8 @@
 #pragma once
 
 #include <atomic>
+#include <cstdint>
+#include <string_view>
 
 namespace BbSettings {
 
@@ -110,6 +112,13 @@ Values& Get();
 
 /// Reads the file, then the environment overrides. Called once at start.
 void Load();
+bool NeedsFsr4Guard(unsigned vendor, std::string_view device_name, bool accelerated_int8,
+                    std::uint64_t device_local_bytes);
+void ConfigureFsr4Guard(unsigned vendor, std::string_view device_name, bool accelerated_int8,
+                        std::uint64_t device_local_bytes, bool fsr4_supported,
+                        bool fsr411_supported);
+const char* Fsr4GuardWarning();
+const char* Fsr4GuardNotice();
 /// Checks the loaded choice before the first frame; unsupported FSR 4 uses FSR 3.1.
 void ConfigureUpscalerSupport(bool fsr4, bool fsr411);
 /// After device creation: DLSS availability; a DLSS setting falls back to FSR 3.1 without it.

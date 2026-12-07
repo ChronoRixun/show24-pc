@@ -300,6 +300,11 @@ if (WIN32)
     target_link_options(bb-play PRIVATE -municode)
 endif()
 
+add_executable(fsr4-guard-test EXCLUDE_FROM_ALL ../tests/test_fsr4_guard.cpp
+    shim/bbport_settings.cpp)
+target_include_directories(fsr4-guard-test PRIVATE shim)
+target_compile_options(fsr4-guard-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+
 # Explicit test targets; neither launches the game nor needs a Vulkan device.
 add_executable(file-mods-test EXCLUDE_FROM_ALL ../tests/test_file_mods.c)
 set_target_properties(file-mods-test PROPERTIES C_STANDARD 11 C_EXTENSIONS OFF)
