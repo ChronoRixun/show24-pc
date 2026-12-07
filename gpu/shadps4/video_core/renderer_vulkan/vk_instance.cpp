@@ -6,6 +6,7 @@
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 
+#include "bbport_settings.h"
 #include "common/assert.h"
 #include "common/debug.h"
 #include "common/types.h"
@@ -939,6 +940,9 @@ void Instance::CollectPhysicalMemoryInfo() {
         // If memory budget is not supported, use the size of the heap as the budget.
         total_memory_budget += memory_props.memoryHeaps[i].size;
     }
+    BbSettings::ConfigureFsr4Guard(
+        GetVendorID(), GetModelName(), vk13_props.integerDotProduct4x8BitPackedSignedAccelerated,
+        local_memory, IsFsr4Int8Supported(), IsFsr411Supported());
     Vram::device_memory.store(Vram::TestLimit() ? Vram::TestLimit() : total_memory_budget,
                               std::memory_order_relaxed);
     if (!IsIntegrated()) {

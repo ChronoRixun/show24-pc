@@ -2,9 +2,13 @@
 #include "bbport_settings.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -12,9 +16,56 @@ namespace BbSettings {
 
 namespace {
 
+constexpr std::uint64_t EightGiB = 8ULL << 30;
+std::optional<int> saved_upscaler;
+bool upscaler_override = false;
+bool fsr4_guard_applied = false;
+std::atomic<bool> fsr4_guard_warning{false};
+std::atomic<bool> fsr4_guard_notice{false};
+
 const char* Path() {
     const char* env = std::getenv("BB_CONFIG");
     return env && env[0] ? env : "bbport.ini";
+}
+
+bool WriteFsr4Guard() {
+    // Update just these two keys together without serializing environment overrides
+    // or removing settings and comments written by a newer launcher.
+    const std::filesystem::path path = Path();
+    std::ifstream input{path, std::ios::binary};
+    if (!input) {
+        return false;
+    }
+    std::string contents;
+    std::string line;
+    while (std::getline(input, line)) {
+        const auto key = std::string_view{line}.substr(0, line.find('='));
+        if (key != "upscaler" && key != "fsr4_guard_applied") {
+            contents += line;
+            contents += '\n';
+        }
+    }
+    const bool read_ok = input.eof() && !input.bad();
+    input.close();
+    if (!read_ok) {
+        return false;
+    }
+    contents += "upscaler=fsr3\nfsr4_guard_applied=1\n";
+    auto temp = path;
+    temp += ".fsr4-guard-" + std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count()) + ".tmp";
+    std::ofstream output{temp, std::ios::binary};
+    output << contents;
+    output.close();
+    std::error_code error;
+    if (output) {
+        std::filesystem::rename(temp, path, error);
+        if (!error) {
+            return true;
+        }
+    }
+    std::filesystem::remove(temp, error);
+    return false;
 }
 
 float Clamp(float v, float lo, float hi) {
@@ -28,6 +79,7 @@ void Set(Values& v, const std::string& key, const std::string& value) {
         for (int u = 0; u < UpscalerCount; ++u) {
             if (value == UpscalerName(u)) {
                 v.upscaler = u;
+                saved_upscaler = u;
             }
         }
     } else if (key == "frame_gen") {
@@ -60,6 +112,8 @@ void Set(Values& v, const std::string& key, const std::string& value) {
         v.debug_view = std::clamp(i, 0, DebugViewCount - 1);
     } else if (key == "show_fps") {
         v.show_fps = i != 0;
+    } else if (key == "fsr4_guard_applied") {
+        fsr4_guard_applied = i != 0;
     } else if (key == "fsr4_auto_exposure") {
         v.fsr4_auto_exposure = i != 0;
     } else if (key == "fsr4_invert_jitter") {
@@ -92,6 +146,12 @@ Values& Get() {
 
 void Load() {
     auto& v = Get();
+    v.upscaler = UpscalerFsr3;
+    saved_upscaler.reset();
+    upscaler_override = false;
+    fsr4_guard_applied = false;
+    fsr4_guard_warning = false;
+    fsr4_guard_notice = false;
     for (int e = 0; e < EffectCount; ++e) {
         v.effects[e] = Effects[e].default_on;
     }
@@ -111,6 +171,7 @@ void Load() {
     }
     // Environment overrides (scripts, A/B tests).
     if (const char* env = std::getenv("BB_UPSCALER")) {
+        upscaler_override = true;
         v.upscaler = UpscalerOff;
         for (int u = 0; u < UpscalerCount; ++u) {
             if (std::strcmp(env, UpscalerName(u)) == 0) v.upscaler = u;
@@ -137,6 +198,62 @@ void Load() {
     v.startup_model_lod = v.model_lod;
     v.startup_output_res = v.output_res;
     v.startup_live_resolution = v.live_resolution;
+}
+
+bool NeedsFsr4Guard(unsigned vendor, std::string_view device_name, bool accelerated_int8,
+                    std::uint64_t device_local_bytes) {
+    if (device_local_bytes && device_local_bytes < EightGiB) {
+        return true;
+    }
+    constexpr unsigned Nvidia = 0x10de;
+    if (vendor == Nvidia) {
+        // GeForce GTX (including Pascal and GTX Turing) may report accelerated DP4A,
+        // but lack the RTX matrix hardware. RTX names identify that hardware even
+        // when the Vulkan driver doesn't advertise the packed-dot acceleration bit.
+        if (device_name.find("GTX") != device_name.npos ||
+            device_name.find("GeForce GT ") != device_name.npos) {
+            return true;
+        }
+        if (device_name.find("RTX") != device_name.npos) {
+            return false;
+        }
+    }
+    return !accelerated_int8;
+}
+
+void ConfigureFsr4Guard(unsigned vendor, std::string_view device_name, bool accelerated_int8,
+                        std::uint64_t device_local_bytes, bool fsr4_supported,
+                        bool fsr411_supported) {
+    const bool slow = NeedsFsr4Guard(vendor, device_name, accelerated_int8, device_local_bytes);
+    fsr4_guard_warning = slow && (fsr4_supported || fsr411_supported);
+    const bool supported_choice = (saved_upscaler == UpscalerFsr4 && fsr4_supported) ||
+                                  (saved_upscaler == UpscalerFsr411 && fsr411_supported);
+    if (!slow || !supported_choice || fsr4_guard_applied) {
+        return;
+    }
+    if (!upscaler_override) {
+        Get().upscaler = UpscalerFsr3;
+    }
+    fsr4_guard_applied = true;
+    fsr4_guard_notice = true;
+    if (WriteFsr4Guard()) {
+        std::printf("Upscaler: %s\n", Fsr4GuardNotice());
+    } else {
+        std::printf("Upscaler: %s (could not save the change to %s)\n",
+                    Fsr4GuardNotice(), Path());
+    }
+}
+
+const char* Fsr4GuardWarning() {
+    return fsr4_guard_warning.load(std::memory_order_relaxed)
+               ? "FSR 4 is very heavy on this graphics card; FSR 3.1 or Off is recommended"
+               : nullptr;
+}
+
+const char* Fsr4GuardNotice() {
+    return fsr4_guard_notice.load(std::memory_order_relaxed)
+               ? "The saved FSR 4 preference changed to FSR 3.1. You can select FSR 4 again."
+               : nullptr;
 }
 
 void ConfigureUpscalerSupport(bool fsr4, bool fsr411) {
@@ -225,6 +342,9 @@ void Save() {
                  OutputWidths[v.output_res], OutputHeights[v.output_res]);
     std::fprintf(file, "frame_gen=%s\nframe_gen_multiplier=%d\n", FrameGenName(v.frame_gen),
                  v.frame_gen_multiplier.load());
+    if (fsr4_guard_applied) {
+        std::fputs("fsr4_guard_applied=1\n", file);
+    }
     // Read by run.sh at start.
     std::fprintf(file, "live_resolution=%s\n", v.live_resolution < 0 ? "auto"
                                                   : v.live_resolution ? "1" : "0");

@@ -246,6 +246,14 @@ void Menu() {
         }
         ImGui::EndCombo();
     }
+    if (const char* warning = BbSettings::Fsr4GuardWarning()) {
+        ImGui::PushTextWrapPos();
+        ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "%s", warning);
+        ImGui::PopTextWrapPos();
+    }
+    if (const char* notice = BbSettings::Fsr4GuardNotice()) {
+        ImGui::TextWrapped("%s", notice);
+    }
     if (const char* problem = s.dlss_problem.load(); problem && upscaler == BbSettings::UpscalerDlss) {
         ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.3f, 1.0f), "DLSS: %s", problem);
     }
