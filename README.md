@@ -69,13 +69,14 @@ Their layout follows the retail game; the cards, packs and rewards come from you
 
 ## Known limits
 
-- Tested on one PC so far.
+- Tested on a few PCs so far.
 - The launcher runs game version 1.00. The engine and server also run version 1.21 (the version the content
   was checked on), started by hand.
 - Not seen in the game yet: a full Showdown run on the seven-tile board (the picks after a won tile, the
   final), an exchange trade that reaches its total, and the themed Mini Seasons.
-- Not available: Storylines and online play against other people. The Community
-  Market is empty offline.
+- Not available: Storylines. The Community Market is empty offline.
+- The stable release is single-player. For DD friend challenges, Online Rated or DD Casual, install Show 24
+  Beta 0.1.7-beta.2 or later with launcher 1.7.0 or later.
 - Showdown perk picks: the game has art for only seven perks, all Bronze, so Gold and Diamond picks show
   Bronze perks and the perk rounds run out after about three tiles.
 - On game 1.00 the hub's season box reads "OBJSTASH99".
