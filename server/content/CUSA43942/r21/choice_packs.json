@@ -412,6 +412,282 @@
     ]
   },
   {
+    "id": 514020,
+    "name": "BR Flawless 12-0 Rewind",
+    "description": "12-0 Flawless Rewind. Choose 2 of 18 Diamond player items.",
+    "texture": "CPACK_BR_FLAWLESS",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 2,
+        "options": [
+          1014687,
+          1015476,
+          1015532,
+          1015987,
+          1016644,
+          1015594,
+          1016578,
+          1019603,
+          1016801,
+          1017131,
+          1014903,
+          1016255,
+          1014453,
+          1014711,
+          1015201,
+          1015663,
+          1016883,
+          1018527
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514021,
+    "name": "Season 1 Events Rewind",
+    "description": "Choose 1 of 18 local Live Series Diamond players.",
+    "texture": "CPACK_COLLECT_SEASON1",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1014687,
+          1015987,
+          1016578,
+          1017131,
+          1014453,
+          1015663,
+          1018564,
+          1015356,
+          1016577,
+          1019829,
+          1015004,
+          1018702,
+          1015294,
+          1016563,
+          1016735,
+          1016796,
+          1015173,
+          1015865
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514022,
+    "name": "Season 2 Events Rewind",
+    "description": "Choose 1 of 15 local Live Series Diamond players.",
+    "texture": "CPACK_COLLECT_SEASON2",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1015476,
+          1016644,
+          1019603,
+          1014903,
+          1014711,
+          1016883,
+          1019318,
+          1015887,
+          1016802,
+          1014580,
+          1017160,
+          1014733,
+          1015298,
+          1016570,
+          1016778
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514023,
+    "name": "Season 3 Events Rewind",
+    "description": "Choose 1 of 12 local Live Series Diamond players.",
+    "texture": "CPACK_COLLECT_SEASON3",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 1,
+        "options": [
+          1015532,
+          1015594,
+          1016801,
+          1016255,
+          1015201,
+          1018527,
+          1003598,
+          1016116,
+          1018935,
+          1014728,
+          1018603,
+          1015225
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514024,
+    "name": "Silver BR Program Rewind",
+    "description": "Choose 3 of 24 Silver player items.",
+    "texture": "CPACK_BR_PRO_SILVER",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 3,
+        "options": [
+          1008930,
+          1014221,
+          1014672,
+          1014910,
+          1015180,
+          1015282,
+          1015316,
+          1015324,
+          1015593,
+          1015596,
+          1016272,
+          1016520,
+          1016689,
+          1016714,
+          1016885,
+          1016913,
+          1017075,
+          1017080,
+          1017139,
+          1017252,
+          1017724,
+          1018125,
+          1018136,
+          1018551
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514025,
+    "name": "Gold BR Program Rewind",
+    "description": "Choose 4 of 32 Gold player items.",
+    "texture": "CPACK_BR_PRO_GOLD",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 4,
+        "options": [
+          1015266,
+          1015347,
+          1015359,
+          1015654,
+          1015713,
+          1015874,
+          1016123,
+          1016177,
+          1016269,
+          1016970,
+          1016987,
+          1017045,
+          1017133,
+          1017206,
+          1017236,
+          1017716,
+          1018512,
+          1018526,
+          1018555,
+          1019505,
+          1019821,
+          1019948,
+          1020075,
+          1014414,
+          1015764,
+          1015795,
+          1015902,
+          1016138,
+          1016207,
+          1016360,
+          1016501,
+          1016878
+        ]
+      }
+    ]
+  },
+  {
+    "id": 514026,
+    "name": "Diamond BR Program Rewind",
+    "description": "Choose 5 of 52 Diamond player items.",
+    "texture": "CPACK_BR_PRO_DIAMOND",
+    "source": "base",
+    "cost": 0,
+    "rounds": [
+      {
+        "picks": 5,
+        "options": [
+          1018564,
+          1019318,
+          1003598,
+          1015356,
+          1015887,
+          1016116,
+          1016577,
+          1016802,
+          1018935,
+          1019829,
+          1014580,
+          1014728,
+          1015004,
+          1017160,
+          1018603,
+          1018702,
+          1014733,
+          1015225,
+          1015294,
+          1015298,
+          1016563,
+          1016570,
+          1016735,
+          1016778,
+          1016796,
+          1015173,
+          1015865,
+          1016122,
+          1016567,
+          1016784,
+          1017254,
+          1017269,
+          1017280,
+          1017542,
+          1018490,
+          1019420,
+          1015651,
+          1015996,
+          1016270,
+          1016313,
+          1016430,
+          1016488,
+          1016790,
+          1017134,
+          1017305,
+          1017704,
+          1017882,
+          1015499,
+          1015983,
+          1015985,
+          1017040,
+          1017060
+        ]
+      }
+    ]
+  },
+  {
     "id": 514101,
     "name": "Live Series Diamond Pair 01",
     "description": "Choose one of 2 pictured Show 24 Live Series players.",

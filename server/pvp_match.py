@@ -48,6 +48,9 @@ DD_SUBMODE = 1
 DD_SUBMODES = {DD_CASUAL: DD_SUBMODE, DD_FRIEND: 2, DD_RANKED: 0, DD_EVENTS: DD_EVENT_SUBMODE,
                DD_BR: DD_BR_SUBMODE}
 DD_STADIUM_IDS = (*range(30), 77)
+# The 01.00 and 01.21 stadium records at VA 0x2c0a0e0 name id 99 MILB_SWP (Shield Woods Park).
+SHIELD_WOODS_PARK = 99
+DD_EVENT_STADIUM_IDS = (*DD_STADIUM_IDS, SHIELD_WOODS_PARK)
 DD_EXCHANGE_WAIT, DD_EXCHANGE_POLL = 18.0, 0.5
 MODE_LABEL = {MODE: 'Online Rated', DD_CASUAL: 'DD Casual', DD_FRIEND: 'DD Friend', DD_RANKED: 'DD Ranked',
               DD_EVENTS: 'DD Events', DD_BR: 'DD Battle Royale'}
@@ -482,6 +485,7 @@ def result_report(record, side):
         return None
     totals = record.get('totals', {})
     runs = {s: max(0, min(999, int(totals.get(s, {}).get('runs', 0)))) for s in ('home', 'away')}
+    # Peers compare innings to corroborate a result. Keep the shared fixture length on the wire.
     return {'home_score': runs['home'], 'away_score': runs['away'],
             'innings': max(0, min(99, int(record.get('scheduled', 0)))), 'reason': reason, 'side': side}
 
@@ -593,7 +597,7 @@ def search_settings(req):
         # The event names its park when it has one; otherwise the host's park lane, as in a friend game.
         event = req.get('event') or {}
         park = event.get('stadium_id')
-        settings.update(mode=DD_EVENTS, stadium_id=park if park in DD_STADIUM_IDS else friend_park(req),
+        settings.update(mode=DD_EVENTS, stadium_id=park if park in DD_EVENT_STADIUM_IDS else friend_park(req),
                         event=event.get('id', ''))
         # The run's record, for the other players' Events leaderboard (a v9 server ignores the keys).
         record = req.get('event_record') or {}
@@ -612,7 +616,7 @@ def search_settings(req):
 
 def events_waiting_rows(games, event_id, own_game=None):
     """The players waiting in an Events queue, from a /v1/games answer, oldest first (the order a
-    quick search joins them): [{name, wins, losses, age}]. Rows of another event, malformed rows
+    quick search joins them): [{game_id, name, wins, losses, age}]. Rows of another event, malformed rows
     and this copy's own waiting game are left out."""
     rows = []
     for game in games if isinstance(games, list) else ():
@@ -625,7 +629,7 @@ def events_waiting_rows(games, event_id, own_game=None):
             continue
         record = [settings.get(key) for key in ('wins', 'losses')]
         wins, losses = (value if type(value) is int and 0 <= value <= EVENT_RECORD_MAX else 0 for value in record)
-        rows.append(dict(name=name, wins=wins, losses=losses, age=listed_age(game.get('age'))))
+        rows.append(dict(game_id=game_id, name=name, wins=wins, losses=losses, age=listed_age(game.get('age'))))
     rows.sort(key=lambda row: -row['age'])
     return rows[:FRIEND_LIST_LIMIT]
 
@@ -787,7 +791,8 @@ def peer_from_settings(settings, mode=MODE):
         return None
     if mode in DD_SUBMODES:
         park = settings.get('stadium_id')
-        if type(park) is not int or park not in DD_STADIUM_IDS:
+        allowed_parks = DD_EVENT_STADIUM_IDS if mode == DD_EVENTS else DD_STADIUM_IDS
+        if type(park) is not int or park not in allowed_parks:
             return None
     try:
         record = bytes.fromhex(''.join(chunks))
@@ -1917,7 +1922,7 @@ class Config:
         self.events = None
         self.events_pending = set()  # (event id, run) of Events results still settling
         # SHOW24_PVP_DD_BR: an object with prepare() -> {'br': {...}, 'run': n, 'frozen': (snapshot, squad)}
-        # and validate_peer(br id, snapshot), both raising ValueError with a player message.
+        # and validate_peer(br match info, snapshot), both raising ValueError with a player message.
         self.br = None
         self.br_pending = set()      # (rules id, run) of Battle Royale results still settling
         # The last abandoned match ({"state": "abandoned", ...}) for GET /__pvp/match; None when there
@@ -2107,6 +2112,9 @@ class Matcher:
                 self.log(f'DD Events search refused: {error}')
                 await self.refuse(f'DD Events: {error}')
                 return
+            self.log(f'DD Events search: {req["event"]["id"]} entry {req["event_run"]}, '
+                     f'fixed {req["fixed"].hex()}, tail {req["tail"][:1].hex()}, '
+                     f'park {search_settings(req)["stadium_id"]}')
         if mode == DD_BR:
             try:
                 prepared = self.cfg.br.prepare()
@@ -2336,7 +2344,7 @@ class Matcher:
                     if br is not None:
                         # The same rules on both copies (the queue is keyed by them): the peer's drafted
                         # squad must be a valid draft of them, without captains or parallel levels.
-                        self.cfg.br.validate_peer(br['id'], answer['peer_squad'])
+                        self.cfg.br.validate_peer(br, answer['peer_squad'])
                     peer = self.cfg.dd_restore(answer['peer_squad'])
                     match = self.cfg.dd_bind(own, peer, role, peer_word, stadium_id)
                     self.log(f'DD squads bound: own {squad_summary(own)}, peer {squad_summary(peer)}')
@@ -2376,8 +2384,12 @@ class Matcher:
         dd = None
         if mode in DD_SUBMODES:
             park = search_settings(req)['stadium_id'] if role == 'host' else peer_settings['stadium_id']
-            if mode == DD_EVENTS and peer_settings.get('event') != req['event']['id']:
-                raise ValueError('the DD Events peer plays another event')
+            if mode == DD_EVENTS:
+                if peer_settings.get('event') != req['event']['id']:
+                    raise ValueError('the DD Events peer plays another event')
+                event_park = req['event'].get('stadium_id')
+                if event_park is not None and peer_settings['stadium_id'] != event_park:
+                    raise ValueError('the DD Events peer plays at another park')
             if mode == DD_BR and peer_settings.get('br') != req['br']['id']:
                 raise ValueError('the DD Battle Royale peer plays other rules')
             dd = await self.exchange_dd_squads(peer_role, park, ids, req)
@@ -3313,10 +3325,10 @@ class Matcher:
                     settlement=settlement, outcome=outcome, local_outcome=local, summary=session.record)
         if session.mode in STATS_MODES:
             # Settlement checks ownership, including each edition in the frozen BR draft.
-            view['card_ids'] = session.dd_card_ids
+            view.update(card_ids=session.dd_card_ids, teams=getattr(session, 'dd_teams', None))
         if session.mode == DD_RANKED:
             # The queued fixture owns the season even if settlement spans a rollover (Show 23).
-            view.update(season=session.season, teams=session.dd_teams)
+            view['season'] = session.season
         event = getattr(session, 'event', None)
         if event is not None:
             view.update(event_id=event['id'], event_run=session.event_run, event_rules=event['rules_hash'])
