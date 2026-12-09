@@ -315,6 +315,12 @@ if (WIN32)
     target_link_libraries(file-mods-test PRIVATE bcrypt)
 endif()
 
+# Run with no arguments (synthetic images) or with the 1.00 and 1.21 eboot.bin paths (read only).
+add_executable(rtts-guard-test EXCLUDE_FROM_ALL ../tests/test_rtts_guard.c ../src/runtime_rtts_guard.c)
+set_target_properties(rtts-guard-test PROPERTIES C_STANDARD 11 C_EXTENSIONS OFF)
+target_compile_options(rtts-guard-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+target_include_directories(rtts-guard-test PRIVATE ../src)
+
 add_executable(show24-pvp-test EXCLUDE_FROM_ALL ../tests/test_show24_pvp.cpp)
 target_compile_options(show24-pvp-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 target_include_directories(show24-pvp-test PRIVATE bbnet)
