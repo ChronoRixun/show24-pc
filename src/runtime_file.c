@@ -307,6 +307,12 @@ static const char commentary_descriptor[]="PS4/AUDIO/PXP.commentary";
 static const char *const commentary_names[COMMENTARY_FILES]={
     "PS4/AUDIO/PXP.SKX","PS4/AUDIO/PXP1.SKX","PS4/AUDIO/PXP2.SKX","PS4/AUDIO/PXP.TBL"
 };
+/* The pack's banks sit under a directory of their own, so an engine without the
+ * codec treats the whole group as unknown files instead of patched audio. */
+static const char *const commentary_banks[COMMENTARY_FILES]={
+    "PS4/AUDIO/PXP.commentary.d/PXP.SKX","PS4/AUDIO/PXP.commentary.d/PXP1.SKX",
+    "PS4/AUDIO/PXP.commentary.d/PXP2.SKX","PS4/AUDIO/PXP.commentary.d/PXP.TBL"
+};
 typedef struct { int fd; HostStat info; char path[1024]; } CommentaryFile;
 static CommentaryFile commentary_files[COMMENTARY_FILES];
 static int commentary_attempted, commentary_active;
@@ -547,6 +553,18 @@ static const ModRule *commentary_rule(const char *name) {
     }
     return NULL;
 }
+static const ModRule *commentary_exact_rule(const char *name) {
+    for (size_t i=mod_count;i>0;--i)
+        if (!strcasecmp(mod_rules[i-1].guest,name)) return &mod_rules[i-1];
+    return NULL;
+}
+/* Banks mapped straight over the stock names plus a descriptor is the layout the
+ * codec used before it moved the banks under PXP.commentary.d/. */
+static int commentary_old_layout(void) {
+    for (unsigned i=0;i<COMMENTARY_FILES;++i)
+        if (commentary_exact_rule(commentary_names[i])) return 1;
+    return 0;
+}
 static int commentary_source(const ModRule *rule,const char *name,char path[1024]) {
     int directory;
     return rule && rule->kind=='F' && !strcasecmp(rule->guest,name) &&
@@ -598,6 +616,10 @@ static void activate_commentary_pack(const char *serial,const char *version) {
         reason="version";
         goto reject;
     }
+    if (commentary_old_layout()) {
+        reason="old layout";
+        goto reject;
+    }
     if (!commentary_source(descriptor_rule,commentary_descriptor,path)) goto reject;
     int descriptor_fd=commentary_pin(path);
     if (descriptor_fd<0) goto reject;
@@ -620,10 +642,10 @@ static void activate_commentary_pack(const char *serial,const char *version) {
             (i==COMMENTARY_TABLE && !commentary_stock_identity(original[i],"STBL"))) goto reject;
         stock_lengths[i]=(uint64_t)stock.st_size;
         reason="files";
-        const ModRule *rule=commentary_rule(commentary_names[i]);
+        const ModRule *rule=commentary_rule(commentary_banks[i]);
         if (rule) {
             if (strncmp(rule->source,descriptor_rule->source,pack_length+1) ||
-                !commentary_source(rule,commentary_names[i],path)) goto reject;
+                !commentary_source(rule,commentary_banks[i],path)) goto reject;
             mask|=1u<<i;
         }
         CommentaryFile *file=&commentary_files[i];
@@ -655,6 +677,8 @@ reject:
     if (!strcmp(reason,"version"))
         fprintf(stderr,"Commentary: rejected PXP overlay group (version: game %s %s, the pack is for "
                 "CUSA43942 01.00); using stock files\n",serial,version);
+    else if (!strcmp(reason,"old layout"))
+        fprintf(stderr,"Commentary: old commentary pack layout; using stock files\n");
     else fprintf(stderr,"Commentary: rejected PXP overlay group (%s); using stock files\n",reason);
 }
 

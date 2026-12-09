@@ -90,8 +90,9 @@ static void expect_long_stock_suffix_fallback(void) {
 }
 #endif
 
-/* Replacement commentary: a PXP descriptor in the active overlay turns the pack
- * on for game 1.00; anything else keeps the stock commentary files. */
+/* Replacement commentary: banks sit under PS4/AUDIO/PXP.commentary.d/ and a PXP
+ * descriptor in the active overlay turns the pack on for game 1.00; anything else
+ * keeps the stock commentary files. */
 enum {
     PXP_SECTOR=1024, PXP_TABLE_BYTES=1455004, PXP_ROWS_AT=0x64, PXP_GROUPS_AT=0x1631d4,
     PXP_GROUP_ROWS=583, PXP_FIRST=68, PXP_XVAG_BYTES=116
@@ -224,22 +225,53 @@ static void expect_pxp(int active,const char *line) {
     for (const char *p=strstr(pxp_log,"Commentary:");p;p=strstr(p+1,"Commentary:"))
         printf("  %.*s\n",(int)strcspn(p,"\r\n"),p);
 }
-static void pxp_descriptor(void) {
+static void pxp_descriptor(unsigned mask) {
     char text[256];
-    snprintf(text,sizeof(text),"BBPXP1\tCUSA43942\t01.00\t00ce5101\nFILES\t1\t%llu\t%llu\t%llu\t%llu\n"
-             "CLIP\t%d\t%d\t%d\t1\n",(unsigned long long)pxp_lengths[0],(unsigned long long)pxp_lengths[1],
+    snprintf(text,sizeof(text),"BBPXP1\tCUSA43942\t01.00\t00ce5101\nFILES\t%u\t%llu\t%llu\t%llu\t%llu\n"
+             "CLIP\t%d\t%d\t%d\t1\n",mask,(unsigned long long)pxp_lengths[0],(unsigned long long)pxp_lengths[1],
              (unsigned long long)pxp_lengths[2],(unsigned long long)pxp_lengths[3],
              PXP_FIRST,PXP_SECTOR,PXP_SECTOR+PXP_XVAG_BYTES);
     write_file("mods/Pilot/pxp.txt",text);
 }
-static void commentary_pack_tests(void) {
-    assert(!mkdir("game/PS4",0755) && !mkdir("game/PS4/AUDIO",0755) && !mkdir("mods/Pilot",0755));
-    pxp_bank("game/PS4/AUDIO",1,0);
-    pxp_bank("mods/Pilot",2,1);
-    pxp_descriptor();
+static void expect_pxp_generation(const char *guest,size_t offset,unsigned char generation) {
+    unsigned char header[64]={0};
+    int fd=(int)do_open(guest,0,0);
+    assert(fd>=3 && do_read(fd,header,sizeof(header))==(int64_t)sizeof(header) && !do_close(fd));
+    if (header[offset]!=generation) {
+        fprintf(stderr,"Unexpected %s byte %zu: got %u, want %u\n",guest,offset,header[offset],generation);
+        exit(1);
+    }
+}
+static void pxp_manifest_new(void) {
+    write_file("mods/pilot.manifest","BBMODS1\n"
+               "F\tPS4/AUDIO/PXP.commentary\tPilot/pxp.txt\n"
+               "F\tPS4/AUDIO/PXP.commentary.d/PXP.SKX\tPilot/PXP.SKX\n"
+               "F\tPS4/AUDIO/PXP.commentary.d/PXP1.SKX\tPilot/PXP1.SKX\n"
+               "F\tPS4/AUDIO/PXP.commentary.d/PXP2.SKX\tPilot/PXP2.SKX\n"
+               "F\tPS4/AUDIO/PXP.commentary.d/PXP.TBL\tPilot/PXP.TBL\n");
+}
+static void pxp_manifest_old(void) {
     write_file("mods/pilot.manifest","BBMODS1\n"
                "F\tPS4/AUDIO/PXP.commentary\tPilot/pxp.txt\n"
                "F\tPS4/AUDIO/PXP.SKX\tPilot/PXP.SKX\n");
+}
+static void pxp_manifest_de_only(void) {
+    write_file("mods/pilot.manifest","BBMODS1\n"
+               "F\tPS4/AUDIO/PXP.commentary.d/PXP.SKX\tPilot/PXP.SKX\n"
+               "F\tPS4/AUDIO/PXP.commentary.d/PXP1.SKX\tPilot/PXP1.SKX\n"
+               "F\tPS4/AUDIO/PXP.commentary.d/PXP2.SKX\tPilot/PXP2.SKX\n"
+               "F\tPS4/AUDIO/PXP.commentary.d/PXP.TBL\tPilot/PXP.TBL\n");
+}
+static void pxp_manifest_generic(void) {
+    write_file("mods/pilot.manifest","BBMODS1\n"
+               "F\tPS4/AUDIO/PXP.SKX\tPilot/PXP.SKX\n");
+}
+static void commentary_pack_tests(void) {
+    assert(!mkdir("game/PS4",0755) && !mkdir("game/PS4/AUDIO",0755) && !mkdir("mods/Pilot",0755));
+    pxp_bank("game/PS4/AUDIO",1,0);
+    pxp_bank("mods/Pilot",2,0);
+    pxp_descriptor(15);
+    pxp_manifest_new();
     set_env("BB_COMMENTARY_CODEC",NULL);
 
     set_env("BB_MODS_MANIFEST",NULL);
@@ -250,25 +282,55 @@ static void commentary_pack_tests(void) {
     set_env("BB_MODS_MANIFEST","mods/pilot.manifest");
     pxp_boot("01.00");
     expect_pxp(1,"Commentary: BBPXP1 replacement commentary active (1 clips)");
-    puts("Commentary pack: overlay descriptor turns the pack on without a switch: PASS");
+    expect_pxp_generation("/app0/PS4/AUDIO/PXP1.SKX",31,2);
+    puts("Commentary pack: new-layout descriptor turns the pack on, PXP1 serves .d/ bytes: PASS");
 
     set_env("BB_COMMENTARY_CODEC","1");
     pxp_boot("01.00");
     expect_pxp(1,"Commentary: BBPXP1 replacement commentary active (1 clips)");
+    expect_pxp_generation("/app0/PS4/AUDIO/PXP1.SKX",31,2);
     set_env("BB_COMMENTARY_CODEC","0");
     pxp_boot("01.00");
     expect_pxp(0,"Commentary: PXP overlay group disabled by BB_COMMENTARY_CODEC=0; using stock files");
+    expect_pxp_generation("/app0/PS4/AUDIO/PXP1.SKX",31,1);
     puts("Commentary pack: BB_COMMENTARY_CODEC=1 keeps it on, =0 keeps stock: PASS");
 
     set_env("BB_COMMENTARY_CODEC",NULL);
     pxp_boot("01.21");
     expect_pxp(0,"Commentary: rejected PXP overlay group (version: game CUSA43942 01.21, "
                  "the pack is for CUSA43942 01.00); using stock files");
-    puts("Commentary pack: descriptor on game 01.21 is rejected, stock commentary: PASS");
+    puts("Commentary pack: new layout on game 01.21 is rejected, stock commentary: PASS");
 
-    /* Release the pinned generation before editing the pack. */
     set_env("BB_MODS_MANIFEST",NULL);
     runtime_file_configure("game","user");
+    pxp_manifest_old();
+    set_env("BB_MODS_MANIFEST","mods/pilot.manifest");
+    pxp_boot("01.00");
+    expect_pxp(0,"Commentary: old commentary pack layout; using stock files");
+    expect_pxp_generation("/app0/PS4/AUDIO/PXP.SKX",32,1);
+    puts("Commentary pack: old layout with descriptor rejected, stock served: PASS");
+
+    set_env("BB_MODS_MANIFEST",NULL);
+    runtime_file_configure("game","user");
+    pxp_manifest_de_only();
+    set_env("BB_MODS_MANIFEST","mods/pilot.manifest");
+    pxp_boot("01.00");
+    expect_pxp(0,NULL);
+    expect_pxp_generation("/app0/PS4/AUDIO/PXP1.SKX",31,1);
+    puts("Commentary pack: .d/ files with no descriptor are ignored, stock commentary: PASS");
+
+    set_env("BB_MODS_MANIFEST",NULL);
+    runtime_file_configure("game","user");
+    pxp_manifest_generic();
+    set_env("BB_MODS_MANIFEST","mods/pilot.manifest");
+    pxp_boot("01.00");
+    expect_pxp_generation("/app0/PS4/AUDIO/PXP.SKX",32,2);
+    puts("Commentary pack: generic PXP.SKX overlay without a descriptor: PASS");
+
+    /* Back to the new layout, then release the pinned generation before editing. */
+    set_env("BB_MODS_MANIFEST",NULL);
+    runtime_file_configure("game","user");
+    pxp_manifest_new();
     FILE *f=fopen("mods/Pilot/PXP.SKX","ab");
     assert(f && fputc(0,f)==0 && !fclose(f));
     set_env("BB_MODS_MANIFEST","mods/pilot.manifest");
@@ -276,7 +338,7 @@ static void commentary_pack_tests(void) {
     expect_pxp(0,"Commentary: rejected PXP overlay group (size); using stock files");
     set_env("BB_MODS_MANIFEST",NULL);
     runtime_file_configure("game","user");
-    pxp_bank("mods/Pilot",2,1);
+    pxp_bank("mods/Pilot",2,0);
     f=fopen("mods/Pilot/PXP.SKX","r+b");
     assert(f && fputc('X',f)=='X' && !fclose(f));
     set_env("BB_MODS_MANIFEST","mods/pilot.manifest");
@@ -284,16 +346,17 @@ static void commentary_pack_tests(void) {
     expect_pxp(0,"Commentary: rejected PXP overlay group (identity); using stock files");
     set_env("BB_MODS_MANIFEST",NULL);
     runtime_file_configure("game","user");
-    pxp_bank("mods/Pilot",2,1);
-    pxp_descriptor();
+    pxp_bank("mods/Pilot",2,0);
+    pxp_descriptor(15);
     FILE *descriptor=fopen("mods/Pilot/pxp.txt","r+b");
     assert(descriptor && !fseek(descriptor,20,SEEK_SET) && fputs("21",descriptor)>=0 && !fclose(descriptor));
     set_env("BB_MODS_MANIFEST","mods/pilot.manifest");
     pxp_boot("01.00");
     expect_pxp(0,"Commentary: rejected PXP overlay group (pack version); using stock files");
-    pxp_descriptor();
+    pxp_descriptor(15);
     pxp_boot("01.00");
     expect_pxp(1,"Commentary: BBPXP1 replacement commentary active (1 clips)");
+    expect_pxp_generation("/app0/PS4/AUDIO/PXP1.SKX",31,2);
     set_env("BB_MODS_MANIFEST",NULL);
     runtime_file_configure("game","user");
     puts("Commentary pack: size, identity and pack-version mismatches are rejected, stock commentary: PASS");
