@@ -300,6 +300,12 @@ if (WIN32)
 endif()
 
 # Explicit test targets; neither launches the game nor needs a Vulkan device.
+# Run with no arguments (synthetic images) or with the 1.00 and 1.21 eboot.bin paths (read only).
+add_executable(rtts-guard-test EXCLUDE_FROM_ALL ../tests/test_rtts_guard.c ../src/runtime_rtts_guard.c)
+set_target_properties(rtts-guard-test PROPERTIES C_STANDARD 11 C_EXTENSIONS OFF)
+target_compile_options(rtts-guard-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+target_include_directories(rtts-guard-test PRIVATE ../src)
+
 add_executable(motion-history-test EXCLUDE_FROM_ALL ../tests/test_motion_history.cpp)
 target_compile_options(motion-history-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 target_include_directories(motion-history-test PRIVATE ..)
