@@ -10,6 +10,7 @@
 #include <cpuid.h>
 #include "runtime.h"
 #include "gpu/bbgpu.h"
+#include "runtime_commentary.h"
 #ifdef _WIN32
 #include "red_zone.h"
 #endif
@@ -1560,6 +1561,7 @@ int main(int argc, char **argv) {
         sfo_value(sfo,"TITLE",title,sizeof(title),NULL);
         sfo_value(sfo,"APP_VER",version,sizeof(version),NULL);
         snprintf(app_version,sizeof(app_version),"%s",version);
+        runtime_file_activate_commentary(app_serial,version);
         bbnet_configure(app0,app_serial,title,version);
         local_service_verify(app0,argv[1],app_serial,version); /* exits unless a supported build verified */
         if (show24_pvp && (strcmp(app_serial,"CUSA43942") || strcmp(version,"01.00"))) {
@@ -1727,7 +1729,8 @@ int main(int argc, char **argv) {
         sfo_value(sfo,"ATTRIBUTE",NULL,0,&attributes);
         uint64_t sdk=0;
         if (procparam) memcpy(&sdk,image+procparam+16,8); /* procparam: size, magic, count, sdk_version */
-        BbGpuConfig gpu={title,serial,user_dir ? user_dir : "user",(uint32_t)sdk,attributes,1920,1080};
+        BbGpuConfig gpu={title,serial,user_dir ? user_dir : "user",(uint32_t)sdk,attributes,1920,1080,
+                         commentary_trace_enabled() ? commentary_trace_report : NULL};
         gpu_enabled=1; /* page tracking starts while the rasterizer registers guest memory */
         if (bbgpu_init(&gpu)) fail("GPU initialization failed");
         printf("GPU: window and Vulkan presenter ready; SDK 0x%08x, %u HLE symbols\n",(unsigned)sdk,bbgpu_symbol_count());

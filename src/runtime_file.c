@@ -5,6 +5,7 @@
  * Paths containing ".." components are rejected rather than normalized. */
 #define _GNU_SOURCE
 #include "runtime.h"
+#include "runtime_commentary.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -55,7 +56,7 @@ typedef struct {
     int has_redirect_stat;
     GuestStat redirect_stat;
 } Listing;
-typedef struct { int used, host; Listing *dir; size_t position; char path[512]; } File;
+typedef struct { int used, host; Listing *dir; size_t position; char path[512]; int commentary, trace_shard; } File;
 typedef struct { char guest[64]; char host[512]; } Mount;
 static File files[MAX_FILES];
 static Mount mounts[MAX_MOUNTS];
@@ -295,13 +296,27 @@ typedef struct {
 } ModRule;
 typedef struct {
     size_t first;
-    int active, synthetic, redirected;
+    int active, synthetic, redirected, commentary;
     char relative[1024];
 } ModView;
 static ModRule *mod_rules;
 static size_t mod_count;
 static char mod_root[1024], mod_game_root[1024];
 static int mod_trace_enabled;
+static const char commentary_descriptor[]="PS4/AUDIO/PXP.commentary";
+static const char *const commentary_names[COMMENTARY_FILES]={
+    "PS4/AUDIO/PXP.SKX","PS4/AUDIO/PXP1.SKX","PS4/AUDIO/PXP2.SKX","PS4/AUDIO/PXP.TBL"
+};
+typedef struct { int fd; HostStat info; char path[1024]; } CommentaryFile;
+static CommentaryFile commentary_files[COMMENTARY_FILES];
+static int commentary_attempted, commentary_active;
+
+static void commentary_file_clear(void) {
+    if (commentary_active)
+        for (unsigned i=0;i<COMMENTARY_FILES;++i) close(commentary_files[i].fd);
+    commentary_attempted=commentary_active=0;
+    commentary_pack_clear();
+}
 
 static int mod_utf8_valid(const char *text) {
     const unsigned char *p=(const unsigned char *)text;
@@ -415,6 +430,8 @@ static void log_missing_mod_source(ModRule *rule) {
 }
 
 static void configure_mods(const char *app0) {
+    commentary_file_clear();
+    commentary_trace_bank_clear();
     free(mod_rules);
     mod_rules=NULL;
     mod_count=0;
@@ -476,6 +493,8 @@ static void configure_mods(const char *app0) {
     fclose(file);
     mod_rules=rules;
     mod_count=count;
+    for (size_t i=0;i<count;++i)
+        if (!strcasecmp(rules[i].guest,commentary_descriptor)) commentary_attempted=1;
     if (count) printf("Mods: loaded %zu overlay entries\n",count);
     for (size_t i=0;i<count;++i)
         if (rules[i].directory==MOD_SOURCE_MISSING) log_missing_mod_source(&rules[i]);
@@ -518,6 +537,125 @@ static int mod_prefix(const char *path,const char *prefix,size_t n) {
     return !n || (!strncasecmp(path,prefix,n) && (!path[n] || path[n]=='/'));
 }
 
+static const ModRule *commentary_rule(const char *name) {
+    for (size_t i=mod_count;i>0;--i) {
+        const ModRule *rule=&mod_rules[i-1];
+        if (mod_prefix(name,rule->guest,rule->length)) return rule;
+        /* A higher-priority readable descendant can turn a file into a
+         * synthetic directory. Reject any such conflicting rule. */
+        if (rule->length>strlen(name) && mod_prefix(rule->guest,name,strlen(name))) return NULL;
+    }
+    return NULL;
+}
+static int commentary_source(const ModRule *rule,const char *name,char path[1024]) {
+    int directory;
+    return rule && rule->kind=='F' && !strcasecmp(rule->guest,name) &&
+        !mod_source(mod_root,rule->source,"",path,1024,&directory,NULL) && !directory;
+}
+static int commentary_pin(const char *path) {
+#ifdef _WIN32
+    HANDLE h=CreateFileA(path,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,
+                         FILE_FLAG_OPEN_REPARSE_POINT,NULL);
+    if (h==INVALID_HANDLE_VALUE) return -1;
+    BY_HANDLE_FILE_INFORMATION info;
+    int fd=-1;
+    if (GetFileInformationByHandle(h,&info) && GetFileType(h)==FILE_TYPE_DISK &&
+        !(info.dwFileAttributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY)))
+        fd=_open_osfhandle((intptr_t)h,_O_RDONLY|_O_BINARY|_O_NOINHERIT);
+    if (fd<0) CloseHandle(h);
+    return fd;
+#else
+    return open(path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+#endif
+}
+
+static int commentary_stock_identity(int fd,const char *magic) {
+    unsigned char header[8];
+    return pread(fd,header,sizeof(header),0)==sizeof(header) && !memcmp(header,magic,4) &&
+        !memcmp(header+4,"\x01\x51\xce\0",4);
+}
+
+/* Run once on the host, after reading the original disc identity and before
+ * the guest starts. Only the publication of a complete generation enables AJM. */
+static void activate_commentary_pack(const char *serial,const char *version) {
+    if (!commentary_attempted || commentary_active) return;
+    const char *enabled=getenv("BB_COMMENTARY_CODEC");
+    if (!enabled || strcmp(enabled,"1")) return;
+    char path[1024];
+    const ModRule *descriptor_rule=commentary_rule(commentary_descriptor);
+    int fds[COMMENTARY_FILES]={-1,-1,-1,-1};
+    int original[COMMENTARY_FILES]={-1,-1,-1,-1};
+    uint64_t lengths[COMMENTARY_FILES], stock_lengths[COMMENTARY_FILES];
+    FILE *descriptor=NULL;
+    unsigned mask=0;
+    if (strcmp(serial,"CUSA43942") || strcmp(version,"01.00") ||
+        !commentary_source(descriptor_rule,commentary_descriptor,path)) goto reject;
+    int descriptor_fd=commentary_pin(path);
+    if (descriptor_fd<0) goto reject;
+    HostStat descriptor_stat;
+    if (host_fstat(descriptor_fd,&descriptor_stat) || !S_ISREG(descriptor_stat.st_mode)) {
+        close(descriptor_fd);
+        goto reject;
+    }
+    descriptor=fdopen(descriptor_fd,"rb");
+    if (!descriptor) { close(descriptor_fd); goto reject; }
+    const size_t pack_length=(size_t)(strchr(descriptor_rule->source,'/')-descriptor_rule->source);
+    for (unsigned i=0;i<COMMENTARY_FILES;++i) {
+        HostStat stock;
+        if (translate(commentary_names[i],path,sizeof(path))) goto reject;
+        original[i]=commentary_pin(path);
+        if (original[i]<0 || host_fstat(original[i],&stock) ||
+            !S_ISREG(stock.st_mode) || stock.st_size<=0) goto reject;
+        if ((i==0 && !commentary_stock_identity(original[i],"SKEX")) ||
+            (i==COMMENTARY_TABLE && !commentary_stock_identity(original[i],"STBL"))) goto reject;
+        stock_lengths[i]=(uint64_t)stock.st_size;
+        const ModRule *rule=commentary_rule(commentary_names[i]);
+        if (rule) {
+            if (strncmp(rule->source,descriptor_rule->source,pack_length+1) ||
+                !commentary_source(rule,commentary_names[i],path)) goto reject;
+            mask|=1u<<i;
+        }
+        CommentaryFile *file=&commentary_files[i];
+        fds[i]=rule ? commentary_pin(path) : original[i];
+        if (fds[i]<0 || host_fstat(fds[i],&file->info) || !S_ISREG(file->info.st_mode) ||
+            file->info.st_size<=0) goto reject;
+        file->fd=fds[i];
+        lengths[i]=(uint64_t)file->info.st_size;
+#ifdef _WIN32
+        strcpy(file->path,path);
+#else
+        snprintf(file->path,sizeof(file->path),"/proc/self/fd/%d",file->fd);
+#endif
+    }
+    int clips=commentary_pack_validate(descriptor,mask,fds,original,lengths,stock_lengths);
+    if (!clips) goto reject;
+    fclose(descriptor);
+    for (unsigned i=0;i<COMMENTARY_FILES;++i)
+        if (original[i]!=fds[i]) close(original[i]);
+    commentary_active=1;
+    printf("Commentary: BBPXP1 active (%d clips)\n",clips);
+    return;
+reject:
+    if (descriptor) fclose(descriptor);
+    for (unsigned i=0;i<COMMENTARY_FILES;++i) {
+        if (fds[i]>=0 && fds[i]!=original[i]) close(fds[i]);
+        if (original[i]>=0) close(original[i]);
+    }
+    fputs("Commentary: rejected PXP overlay group; using stock files\n",stderr);
+}
+
+static int commentary_file_current(const CommentaryFile *file) {
+#ifdef _WIN32
+    (void)file;
+    return 1; /* The pinned handle denies writes and deletion for the session. */
+#else
+    HostStat now;
+    return !host_fstat(file->fd,&now) && now.st_size==file->info.st_size &&
+        now.st_mtim.tv_sec==file->info.st_mtim.tv_sec && now.st_mtim.tv_nsec==file->info.st_mtim.tv_nsec &&
+        now.st_ctim.tv_sec==file->info.st_ctim.tv_sec && now.st_ctim.tv_nsec==file->info.st_ctim.tv_nsec;
+#endif
+}
+
 static int stock_path_info(const char *guest,char *out,size_t size,int *directory) {
     int e=translate(guest,out,size);
     if (e) return e;
@@ -547,10 +685,22 @@ static int readable_mod_descendant(const char *relative,size_t length,size_t fir
  * descendant can create a virtual directory over a missing path or file. */
 static int lookup_read_path(const char *guest,char *out,size_t size,ModView *view,int virtual_dirs) {
     view->first=0;
-    view->active=view->synthetic=view->redirected=0;
+    view->active=view->synthetic=view->redirected=view->commentary=0;
     if (!mod_count || !game_path(guest)) return translate(guest,out,size);
     int e=mod_guest_relative(guest,view->relative,sizeof(view->relative));
     if (e) return e;
+    if (commentary_attempted) {
+        for (unsigned i=0;i<COMMENTARY_FILES;++i) {
+            if (strcasecmp(view->relative,commentary_names[i])) continue;
+            if (!commentary_active) return translate(guest,out,size);
+            const CommentaryFile *file=&commentary_files[i];
+            if (!commentary_file_current(file)) return EIO;
+            if (strlen(file->path)>=size) return ENAMETOOLONG;
+            strcpy(out,file->path);
+            view->commentary=(int)i+1;
+            return 0;
+        }
+    }
     const size_t n=strlen(view->relative);
     size_t child=0;
     ModRule *selected=NULL;
@@ -610,6 +760,33 @@ static int lookup_read_path(const char *guest,char *out,size_t size,ModView *vie
 
 static int read_path(const char *guest,char *out,size_t size,ModView *view) {
     return lookup_read_path(guest,out,size,view,1);
+}
+
+static int load_commentary_trace(void) {
+    uint64_t lengths[COMMENTARY_SHARDS];
+    for (unsigned i=0;i<COMMENTARY_FILES;++i) {
+        char path[1024];
+        ModView view;
+        HostStat info;
+        if (read_path(commentary_names[i],path,sizeof(path),&view) || view.synthetic) return 0;
+        if ((view.commentary ? host_fstat(commentary_files[view.commentary-1].fd,&info) :
+                               host_stat(path,&info)) || !S_ISREG(info.st_mode) || info.st_size<=0) return 0;
+        if (i!=COMMENTARY_TABLE) {
+            lengths[i]=(uint64_t)info.st_size;
+            continue;
+        }
+        int fd=view.commentary ? commentary_files[view.commentary-1].fd : open(path,host_flags(0));
+        if (fd<0) return 0;
+        int valid=commentary_trace_bank_load(fd,lengths);
+        if (!view.commentary) close(fd);
+        return valid;
+    }
+    return 0;
+}
+void runtime_file_activate_commentary(const char *serial,const char *version) {
+    activate_commentary_pack(serial,version);
+    if (commentary_trace_enabled() && !strcmp(serial,"CUSA43942") && !strcmp(version,"01.00"))
+        printf("Commentary trace: PXP map=%s\n",load_commentary_trace() ? "ready" : "unavailable");
 }
 
 static void synthetic_stat(GuestStat *out) {
@@ -731,7 +908,13 @@ static int64_t do_open(const char *guest,int flags,int mode) {
         if (e==ENOENT) { ++missing; printf("Runtime: open(%s) -> not found\n",guest); }
         return -e;
     } else {
-        host=open(path,host_flags(flags)&~O_DIRECTORY,_S_IREAD|_S_IWRITE);
+        if (view.commentary) {
+            const CommentaryFile *file=&commentary_files[view.commentary-1];
+            HANDLE h=ReOpenFile((HANDLE)_get_osfhandle(file->fd),GENERIC_READ,FILE_SHARE_READ,0);
+            if (h==INVALID_HANDLE_VALUE) return -compat_errno_from_win32(GetLastError());
+            host=_open_osfhandle((intptr_t)h,_O_RDONLY|_O_BINARY|_O_NOINHERIT);
+            if (host<0) CloseHandle(h);
+        } else host=open(path,host_flags(flags)&~O_DIRECTORY,_S_IREAD|_S_IWRITE);
         if (host<0) {
             e=errno;
             if (e==ENOENT) { ++missing; printf("Runtime: open(%s) -> not found\n",guest); }
@@ -762,11 +945,16 @@ static int64_t do_open(const char *guest,int flags,int mode) {
         merge_stock_listing(dir,guest,&view);
         merge_mod_listing(dir,&view);
     }
+    int trace_shard=0;
+    if (host>=0 && !dir && commentary_trace_enabled() && game_path(guest) &&
+        !mod_guest_relative(guest,view.relative,sizeof(view.relative)))
+        for (unsigned i=0;i<COMMENTARY_SHARDS;++i)
+            if (!strcasecmp(view.relative,commentary_names[i])) { trace_shard=(int)i+1; break; }
     pthread_mutex_lock(&lock);
     int fd=-1;
     for (int i=3;i<MAX_FILES;++i) if (!files[i].used) { fd=i; break; }
     if (fd<0) { pthread_mutex_unlock(&lock); if (host>=0) close(host); free_listing(dir); return -EMFILE; }
-    files[fd]=(File){.used=1,.host=host,.dir=dir};
+    files[fd]=(File){.used=1,.host=host,.dir=dir,.commentary=view.commentary,.trace_shard=trace_shard};
     snprintf(files[fd].path,sizeof(files[fd].path),"%s",guest);
     ++opens;
     pthread_mutex_unlock(&lock);
@@ -798,7 +986,8 @@ static int64_t do_close(int fd) {
 static int host_fd(int fd) {
     if (fd>=0 && fd<3) return fd;
     File *f=get(fd);
-    return f ? f->host : -1;
+    if (!f || (f->commentary && !commentary_file_current(&commentary_files[f->commentary-1]))) return -1;
+    return f->host;
 }
 #ifdef _WIN32
 /* The CRT reads and writes at most INT_MAX bytes per call. */
@@ -868,9 +1057,13 @@ static ssize_t read_full(int h,void *buffer,uint64_t size,int64_t offset) {
 static int64_t do_read(int fd,void *buffer,uint64_t size) {
     int h=host_fd(fd);
     if (h<0) return -EBADF;
+    File *file=get(fd);
+    const int trace_shard=file ? file->trace_shard : 0;
+    const int64_t offset=trace_shard ? host_lseek(h,0,SEEK_CUR) : -1;
     ssize_t n=read_full(h,buffer,size,-1);
     if (n<0) { if (audio_trace()) printf("Audio trace: read(fd %d, %llu) failed, errno %d\n",fd,(unsigned long long)size,errno); return -errno; }
     trace_bank_read(fd,size,-1,n);
+    if (trace_shard && offset>=0 && n>0) commentary_trace_read((unsigned)trace_shard-1,(uint64_t)offset,(uint64_t)n);
     __atomic_add_fetch(&reads,1,__ATOMIC_RELAXED); __atomic_add_fetch(&bytes_read,(uint64_t)n,__ATOMIC_RELAXED);
     return n;
 }
@@ -880,6 +1073,9 @@ static int64_t do_pread(int fd,void *buffer,uint64_t size,int64_t offset) {
     ssize_t n=read_full(h,buffer,size,offset);
     if (n<0) { if (audio_trace()) printf("Audio trace: pread(fd %d, %llu @%lld) failed, errno %d\n",fd,(unsigned long long)size,(long long)offset,errno); return -errno; }
     trace_bank_read(fd,size,offset,n);
+    File *file=get(fd);
+    if (file && file->trace_shard && offset>=0 && n>0)
+        commentary_trace_read((unsigned)file->trace_shard-1,(uint64_t)offset,(uint64_t)n);
     __atomic_add_fetch(&reads,1,__ATOMIC_RELAXED); __atomic_add_fetch(&bytes_read,(uint64_t)n,__ATOMIC_RELAXED);
     return n;
 }

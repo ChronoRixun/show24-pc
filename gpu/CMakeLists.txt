@@ -292,6 +292,11 @@ if (WIN32)
     # The PS4 range (64 GiB - 1 TiB) must stay free: no high-entropy ASLR for heaps and stacks.
     # The guest main thread runs on the process stack: 16 MiB, committed (no stack probes).
     target_link_options(bb-probe PRIVATE -Wl,--disable-high-entropy-va "SHELL:-Xlinker --stack -Xlinker 16777216,16777216")
+    add_executable(ajm-test EXCLUDE_FROM_ALL ../tests/test_ajm.c ${BB_RUNTIME} ../src/compat_win.c)
+    set_target_properties(ajm-test PROPERTIES C_STANDARD 11 C_EXTENSIONS OFF)
+    target_compile_options(ajm-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+    target_include_directories(ajm-test PRIVATE .. ../src)
+    target_link_libraries(ajm-test PRIVATE bbgpu atrac9 onecore bcrypt ws2_32 -pthread)
     add_executable(bb-gpu-capabilities ../tools/gpu_capabilities.c ../packaging/windows/bb-gpu-capabilities.rc)
     target_link_libraries(bb-gpu-capabilities PRIVATE Vulkan::Vulkan)
     # "Play Bloodborne.exe": the game with the launcher's saved settings, no launcher window.
@@ -306,7 +311,7 @@ target_include_directories(fsr4-guard-test PRIVATE shim)
 target_compile_options(fsr4-guard-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 
 # Explicit test targets; neither launches the game nor needs a Vulkan device.
-add_executable(file-mods-test EXCLUDE_FROM_ALL ../tests/test_file_mods.c)
+add_executable(file-mods-test EXCLUDE_FROM_ALL ../tests/test_file_mods.c ../src/runtime_commentary.c)
 set_target_properties(file-mods-test PROPERTIES C_STANDARD 11 C_EXTENSIONS OFF)
 target_compile_options(file-mods-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 target_link_libraries(file-mods-test PRIVATE -pthread)

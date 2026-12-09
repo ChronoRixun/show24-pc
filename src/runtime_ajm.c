@@ -6,6 +6,7 @@
  * create an MP3 instance). AAC instances stop explicitly. */
 #define _GNU_SOURCE
 #include "runtime.h"
+#include "runtime_commentary.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -58,11 +59,17 @@ _Static_assert(sizeof(ChunkBuffer)==16,"Ajm buffer chunk");
 _Static_assert(sizeof(SidebandFormat)==24 && sizeof(SidebandGapless)==8 && sizeof(SidebandStream)==16,"Ajm sideband layout");
 
 typedef struct {
+    int16_t pcm[COMMENTARY_BLOCK_SAMPLES];
+    uint32_t clip, next, blocks;
+} CommentaryStream;
+typedef struct {
     int used, codec, format, channels_hint, gapless_loop;
     uint32_t codec_flags;
     void *handle;
     unsigned char config[4];
     int initialized;
+    int substitute;
+    CommentaryStream *commentary;
     Atrac9CodecInfo info;
     uint32_t superframe_remain, frames;
     SidebandGapless gapless_init, gapless;
@@ -155,7 +162,19 @@ static ABI void *job_inline(void *buffer, const void *data, uint64_t size, const
 
 /* ---- ATRAC9 decoding ---- */
 static void at9_reset(Instance *in) {
+    free(in->commentary);
+    in->commentary=NULL;
     if (in->handle) Atrac9ReleaseHandle(in->handle);
+    if (in->substitute) {
+        in->handle=NULL;
+        in->info=(Atrac9CodecInfo){.channels=1,.samplingRate=48000,.superframeSize=COMMENTARY_RECORD_BYTES,
+            .framesInSuperframe=COMMENTARY_BLOCK_SAMPLES/COMMENTARY_FRAME_SAMPLES,
+            .frameSamples=COMMENTARY_FRAME_SAMPLES};
+        in->initialized=1;
+        in->frames=0;
+        in->superframe_remain=COMMENTARY_RECORD_BYTES;
+        return;
+    }
     in->handle=Atrac9GetHandle();
     in->initialized = Atrac9InitDecoder(in->handle,in->config)==0;
     if (in->initialized) Atrac9GetCodecInfo(in->handle,&in->info);
@@ -193,16 +212,54 @@ static void output_write(Output *o, const unsigned char *data, uint64_t size) {
         if (o->offset==c->size) { ++o->current; o->offset=0; }
     }
 }
+static uint32_t commentary_error(int32_t *internal,const char *reason,uint32_t clip,uint32_t index) {
+    static unsigned left=24;
+    if (left) {
+        --left;
+        fprintf(stderr,"Commentary: invalid SCW1 record, clip=%u block=%u (%s)\n",clip,index,reason);
+    }
+    *internal=-1;
+    return RESULT_CODEC_ERROR|RESULT_FATAL;
+}
+static uint32_t commentary_frame(Instance *in,const unsigned char *record,int16_t *pcm,int32_t *internal) {
+    CommentaryStream *state=in->commentary;
+    if (!in->frames) {
+        if (!state && !(state=in->commentary=calloc(1,sizeof(*state))))
+            return commentary_error(internal,"PCM cache allocation",0,0);
+        uint32_t clip,index;
+        if (!commentary_decode_record(record,state->pcm,&clip,&index))
+            return commentary_error(internal,"envelope, CRC or IMA header",clip,index);
+        const uint32_t blocks=commentary_clip_blocks(clip);
+        if (index>=blocks || (state->blocks && (clip!=state->clip || index!=state->next)))
+            return commentary_error(internal,"undeclared clip or unexpected block",clip,index);
+        static unsigned log_left=32;
+        if (!state->blocks && log_left) {
+            --log_left;
+            printf("Commentary: SCW1 clip=%u blocks=%u\n",clip,blocks);
+        }
+        state->clip=clip;
+        state->blocks=blocks;
+        state->next=index+1;
+    }
+    memcpy(pcm,state->pcm+in->frames*COMMENTARY_FRAME_SAMPLES,COMMENTARY_FRAME_SAMPLES*sizeof(*pcm));
+    return 0;
+}
 /* One frame; returns result flags. */
 static uint32_t at9_frame(Instance *in, const unsigned char **input, uint64_t *input_size, Output *out,
                           uint32_t *samples_written, int32_t *internal) {
     int channels=in->info.channels, frame=in->info.frameSamples, used=0;
     int16_t pcm[256*8];
     if (frame*channels>(int)(sizeof(pcm)/sizeof(*pcm))) return RESULT_CODEC_ERROR|RESULT_FATAL;
-    int e=Atrac9Decode(in->handle,*input,pcm,&used);
-    if (e) { *internal=e; return RESULT_CODEC_ERROR|RESULT_FATAL; }
+    if (in->substitute) {
+        uint32_t r=commentary_frame(in,*input,pcm,internal);
+        if (r) return r;
+        used=COMMENTARY_FRAME_BYTES;
+    } else {
+        int e=Atrac9Decode(in->handle,*input,pcm,&used);
+        if (e) { *internal=e; return RESULT_CODEC_ERROR|RESULT_FATAL; }
+        ++frames_decoded;
+    }
     *input+=used; *input_size-=(uint64_t)used; in->superframe_remain-=(uint32_t)used;
-    ++frames_decoded;
     uint32_t skip=0;
     if (in->gapless.skip_samples) {
         skip=in->gapless.skip_samples<(uint32_t)frame ? in->gapless.skip_samples : (uint32_t)frame;
@@ -219,7 +276,7 @@ static uint32_t at9_frame(Instance *in, const unsigned char **input, uint64_t *i
         int16_t v=pcm[(skip+s)*(uint32_t)channels+(uint32_t)c];
         size_t index=non_interleaved ? (size_t)c*samples+s : (size_t)s*(size_t)channels+(size_t)c;
         if (in->format==FORMAT_S16) memcpy(converted+index*2,&v,2);
-        else if (in->format==FORMAT_S32) { int32_t w=(int32_t)v<<16; memcpy(converted+index*4,&w,4); }
+        else if (in->format==FORMAT_S32) { int32_t w=(int32_t)v*65536; memcpy(converted+index*4,&w,4); }
         else { float f=(float)v/32768.0f; memcpy(converted+index*4,&f,4); }
     }
     output_write(out,converted,(uint64_t)samples*(uint64_t)channels*(uint64_t)pcm_size(in->format));
@@ -230,6 +287,14 @@ static uint32_t at9_frame(Instance *in, const unsigned char **input, uint64_t *i
         uint64_t skip_bytes=in->superframe_remain<*input_size ? in->superframe_remain : *input_size;
         *input+=skip_bytes; *input_size-=skip_bytes;
         in->superframe_remain=(uint32_t)in->info.superframeSize; in->frames=0;
+    } else if (gapless_end(in) && in->substitute) {
+        /* The full record was available before the first slice. These bytes
+         * belong to its remaining slices, even across single-frame jobs. */
+        const uint32_t tail=in->superframe_remain;
+        *input+=tail; *input_size-=tail;
+        in->gapless.skipped_samples+=(uint16_t)(tail/COMMENTARY_FRAME_BYTES*COMMENTARY_FRAME_SAMPLES);
+        in->superframe_remain=COMMENTARY_RECORD_BYTES;
+        in->frames=0;
     } else if (gapless_end(in)) {
         /* Drain the rest of the superframe so the next stream starts aligned. */
         while (in->frames%(uint32_t)in->info.framesInSuperframe && *input_size) {
@@ -242,7 +307,7 @@ static uint32_t at9_frame(Instance *in, const unsigned char **input, uint64_t *i
     }
     return 0;
 }
-static void parse_riff(Instance *in, const unsigned char **input, uint64_t *size) {
+static void parse_riff(Instance *in, uint32_t id, const unsigned char **input, uint64_t *size) {
     const unsigned char *p=*input, *end=p+*size;
     p+=12;
     while (p+8<=end) {
@@ -250,6 +315,8 @@ static void parse_riff(Instance *in, const unsigned char **input, uint64_t *size
         if (tag==0x61746164) break;                                   /* "data" */
         if (tag==0x20746d66 && length>=52 && p+52<=end) {             /* "fmt " */
             memcpy(in->config,p+44,4); at9_reset(in);
+            if (commentary_trace_enabled())
+                commentary_trace_init(id,"riff",in->config,in->substitute,in->initialized);
         } else if (tag==0x74636166 && length>=12 && p+12<=end) {      /* "fact" */
             uint32_t total, delay; memcpy(&total,p,4); memcpy(&delay,p+4,4);
             in->gapless_init.total_samples=total; in->gapless_init.skip_samples=(uint16_t)delay;
@@ -411,6 +478,19 @@ typedef struct {
     ChunkBuffer outputs[16]; int output_count;
     ChunkBuffer input_control, output_control;
 } Job;
+static int commentary_split_record(const Job *job,uint64_t offset,unsigned char *record) {
+    size_t remaining=COMMENTARY_RECORD_BYTES;
+    for (int i=0;i<job->input_count && remaining;++i) {
+        const ChunkBuffer *buffer=&job->inputs[i];
+        if (offset>=buffer->size) { offset-=buffer->size; continue; }
+        size_t count=(size_t)(buffer->size-offset);
+        if (count>remaining) count=remaining;
+        if (!buffer->address) return 0;
+        memcpy(record,(const unsigned char *)buffer->address+offset,count);
+        record+=count; remaining-=count; offset=0;
+    }
+    return !remaining;
+}
 static int parse_job(const unsigned char *p, uint32_t size, Job *job) {
     memset(job,0,sizeof(*job));
     for (const unsigned char *end=p+size; p<end;) {
@@ -444,6 +524,14 @@ static void run_job(Context *ctx, uint32_t id, Job *job) {
     const unsigned char *control=job->input_control.size ? job->input_control.address : NULL;
     const unsigned char *control_end=control ? control+job->input_control.size : NULL;
     const int mp3=in->codec==0;
+    const size_t init_offset=(SIDEBAND_FORMAT(f) ? 24 : 0)+(SIDEBAND_GAPLESS(f) ? 8 : 0)+
+        (CONTROL_RESAMPLE(f) ? 8 : 0);
+    const int raw_initialize=!mp3 && CONTROL_INITIALIZE(f) && job->input_control.size>=init_offset+8;
+    const int substitute=raw_initialize && !(in->codec_flags&1) && commentary_selected(control+init_offset);
+    if (raw_initialize && (in->substitute || substitute)) {
+        in->total_samples=0;
+        gapless_reset(in);
+    }
     if (CONTROL_RESET(f)) {
         in->total_samples=0; gapless_reset(in);
         if (mp3) mp3_reset(in); else if (in->initialized) at9_reset(in);
@@ -468,14 +556,21 @@ static void run_job(Context *ctx, uint32_t id, Job *job) {
     }
     if (control && CONTROL_RESAMPLE(f) && control+8<=control_end) control+=8;
     if (control && CONTROL_INITIALIZE(f) && control+8<=control_end) {
-        if (mp3) mp3_reset(in); else { memcpy(in->config,control,4); at9_reset(in); }
+        if (mp3) mp3_reset(in);
+        else {
+            in->substitute=substitute;
+            memcpy(in->config,control,4);
+            at9_reset(in);
+            if (commentary_trace_enabled())
+                commentary_trace_init(id,"control",in->config,in->substitute,in->initialized);
+        }
     }
     uint64_t in_size=0;
     for (int i=0;i<job->input_count;++i) in_size+=job->inputs[i].size;
     unsigned char *joined=NULL;
     const unsigned char *input=NULL;
     if (job->input_count==1) input=job->inputs[0].address;
-    else if (job->input_count>1) {
+    else if (job->input_count>1 && !in->substitute) {
         joined=malloc(in_size ? in_size : 1);
         uint64_t at=0;
         for (int i=0;i<job->input_count;++i) { memcpy(joined+at,job->inputs[i].address,job->inputs[i].size); at+=job->inputs[i].size; }
@@ -510,12 +605,20 @@ static void run_job(Context *ctx, uint32_t id, Job *job) {
         if (!RUN_MULTIPLE_FRAMES(f) || !in_size) break;
     }
     else if (in_size) for (;;) {
-        if (in->gapless_loop && gapless_end(in)) { gapless_reset(in); in->total_samples=0; }
+        unsigned char record[COMMENTARY_RECORD_BYTES];
+        if (in->substitute && gapless_end(in)) {
+            if (!in->gapless_loop || frames) break;
+            if (in->commentary) in->commentary->next=0;
+            gapless_reset(in); in->total_samples=0;
+        }
+        if (!in->substitute && in->gapless_loop && gapless_end(in)) { gapless_reset(in); in->total_samples=0; }
         /* The stream's last sample is out: the job is done, without asking for more input.
            Uncharted decodes each sound effect to its end in one go and dropped every effect
            whose last job reported partial input (engine noise, gunfire, menu clicks). */
         if (gapless_end(in) && frames) break;
-        if ((in->codec_flags & 1) && in_size>=4 && !memcmp(input,"RIFF",4)) { parse_riff(in,&input,&in_size); in->total_samples=0; }
+        if ((in->codec_flags & 1) && in_size>=4 && !memcmp(input,"RIFF",4)) {
+            parse_riff(in,id,&input,&in_size); in->total_samples=0;
+        }
         if (!in->initialized) { flags_result|=RESULT_NOT_INITIALIZED; break; }
         /* A full output after decoded frames ends the job normally (as on the PS4, and in
            shadPS4's Ajm): the error is only for an output too small for the first frame.
@@ -524,12 +627,25 @@ static void run_job(Context *ctx, uint32_t id, Job *job) {
             if (frames) break;
             flags_result|=RESULT_NOT_ENOUGH_ROOM;
         }
+        if (in->substitute && (in_size>INT32_MAX || (!input && job->input_count==1))) {
+            flags_result|=commentary_error(&internal,"input bounds",0,0);
+            break;
+        }
         if (in_size<in->superframe_remain) flags_result|=RESULT_PARTIAL_INPUT;
         if (flags_result) break;
+        if (in->substitute && job->input_count>1) {
+            if (!in->frames && !commentary_split_record(job,in_start-in_size,record)) {
+                flags_result|=commentary_error(&internal,"split input",0,0);
+                break;
+            }
+            input=record;
+        }
         uint32_t written=0;
         uint32_t r=at9_frame(in,&input,&in_size,&out,&written,&internal);
-        in->total_samples+=written; ++frames;
+        in->total_samples+=written;
+        if (!r || !in->substitute) ++frames;
         if (r) { flags_result|=r; break; }
+        if (in->substitute && (!in_size || (!in->frames && in->commentary->next==in->commentary->blocks))) break;
         if (!RUN_MULTIPLE_FRAMES(f)) break;
     }
     free(joined);
@@ -592,6 +708,7 @@ static ABI int32_t ajm_finalize(uint32_t id) {
     if (!c) { pthread_mutex_unlock(&lock); return ERR_INVALID_CONTEXT; }
     for (int i=0;i<=MAX_INSTANCES;++i) {
         if (c->instances[i].handle) Atrac9ReleaseHandle(c->instances[i].handle);
+        free(c->instances[i].commentary);
         mp3_release(&c->instances[i]);
     }
     free(c); contexts[id]=NULL;
@@ -639,7 +756,12 @@ static ABI int32_t ajm_instance_destroy(uint32_t id, uint32_t instance) {
     Context *c=context(id);
     Instance *in=c ? &c->instances[instance & MAX_INSTANCES] : NULL;
     int32_t r=!c ? ERR_INVALID_CONTEXT : !(instance & MAX_INSTANCES) || !in->used ? ERR_INVALID_INSTANCE : 0;
-    if (!r) { if (in->handle) Atrac9ReleaseHandle(in->handle); mp3_release(in); memset(in,0,sizeof(*in)); }
+    if (!r) {
+        if (in->handle) Atrac9ReleaseHandle(in->handle);
+        free(in->commentary);
+        mp3_release(in);
+        memset(in,0,sizeof(*in));
+    }
     pthread_mutex_unlock(&lock);
     return r;
 }

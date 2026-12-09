@@ -238,7 +238,7 @@ extern "C" int bbgpu_init(const BbGpuConfig* config) {
             height = h;
         }
     }
-    g_window_thread = std::thread([title, width, height] {
+    g_window_thread = std::thread([title, width, height, on_close = config->on_window_close] {
         Common::SetCurrentThreadName("bb:window");
         auto* window = new Frontend::WindowSDL(width, height, title.c_str());
         {
@@ -253,6 +253,10 @@ extern "C" int bbgpu_init(const BbGpuConfig* config) {
         std::printf("Window closed (close button, Alt+F4 or system quit request)\n");
         std::fflush(stdout);
         Vulkan::FlushPipelineCacheForExit();
+        if (on_close) {
+            on_close();
+            std::fflush(stdout);
+        }
         std::_Exit(0);
     });
     g_window_thread.detach();

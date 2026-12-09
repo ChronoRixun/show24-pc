@@ -9,6 +9,7 @@
  * Every function is logged the first time it is called, so a log shows which ones the game uses. */
 #define _GNU_SOURCE
 #include "runtime.h"
+#include "runtime_commentary.h"
 #include "gpu/bbgpu.h" /* local_service_requested */
 #include <stdio.h>
 #include <stdlib.h>
@@ -564,14 +565,15 @@ static ABI int32_t audio_system_state(void *state) { if (state) memset(state,0,1
  * LibAtrac9. The output layout is not documented: MLB The Show reads the frame samples at +0xC and
  * the frame bytes at +0x10 (it doubles both until a frame holds 480 samples, so 0 hung its audio
  * streaming thread). Sample rate, channels and frames per superframe go to +0, +4 and +8. */
-static ABI int32_t at9_parse_config(const uint8_t *config, uint32_t *info) {
+static int32_t parse_at9_geometry(const uint8_t *config, uint32_t *info) {
     static const uint32_t rates[16]={11025,12000,16000,22050,24000,32000,44100,48000,
                                      44100,48000,64000,88200,96000,128000,176400,192000};
     static const uint8_t frame_power[16]={6,6,7,7,7,8,8,8,6,6,7,7,7,8,8,8};
     static const uint8_t channels[6]={1,2,2,6,8,4};
     if (!config || !info) return (int32_t)0x80930005;              /* AJM_ERROR_INVALID_ADDRESS */
     const unsigned rate=config[1]>>4, layout=config[1]>>1&7;
-    if (config[0]!=0xfe || (config[1]&1) || layout>5) return (int32_t)0x80930003; /* INVALID_PARAMETER */
+    if (config[0]!=0xfe || ((config[1]&1) && !commentary_selected(config)) || layout>5)
+        return (int32_t)0x80930003; /* INVALID_PARAMETER */
     const unsigned frame_bytes=((unsigned)config[2]<<3|config[3]>>5)+1, superframe=config[3]>>3&3;
     info[0]=rates[rate];
     info[1]=channels[layout];
@@ -579,6 +581,11 @@ static ABI int32_t at9_parse_config(const uint8_t *config, uint32_t *info) {
     info[3]=1u<<frame_power[rate];
     info[4]=frame_bytes;
     return 0;
+}
+static ABI int32_t at9_parse_config(const uint8_t *config, uint32_t *info) {
+    int32_t result=parse_at9_geometry(config,info);
+    if (commentary_trace_enabled()) commentary_trace_parse(config,result,info);
+    return result;
 }
 
 /* ------------------------------------------------- unavailable services ---- */
