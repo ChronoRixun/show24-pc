@@ -14,9 +14,9 @@ listed under [Credits](#credits). What this port adds is listed under
 [What this port adds](#what-this-port-adds). Upstream's own README is kept in
 [docs/upstream-README.md](docs/upstream-README.md).
 
-**Status:** first release, [set-v0.1.0](https://github.com/ChronoRixun/show24-pc/releases/tag/set-v0.1.0), playable through the show-pc launcher 1.1.0 and later.
+**Status:** Stable [0.1.5](https://github.com/ChronoRixun/show24-pc/releases/tag/set-v0.1.5) (show-pc launcher 1.1.0 or later) and Beta [0.1.8-beta.1](https://github.com/ChronoRixun/show24-pc/releases/tag/set-v0.1.8-beta.1) (launcher 1.8.0 or later), with [head-to-head play over the internet](#head-to-head-beta) in the Beta.
 
-**Community:** join [The Show PC Community on Discord](https://discord.gg/uJ729Q9TYJ) for help and news.
+**Community:** join [The Show PC Community on Discord](https://discord.gg/uJ729Q9TYJ) for help, news and opponents for the head-to-head beta.
 
 ## What you will need
 
@@ -67,6 +67,48 @@ a 35-stop season path with a repeating bonus, Team Affinity chapters for all six
 Seasons, a Moments screen with 13 groups and 58 Moments, three Conquest maps and two seven-tile Showdowns.
 Their layout follows the retail game; the cards, packs and rewards come from your own game's disc.
 
+## Head-to-head (beta)
+
+Head-to-head play over the internet is in the **Beta** channel only: Show 24 Beta 0.1.8-beta.1 or later with the
+show-pc launcher 1.8.0 or later. The stable release stays single-player. Matches start from the game's own menus.
+
+1. In the launcher, open **Settings > Updates**, select the **Beta** channel for MLB The Show 24 and choose
+   **Update engine and server** on the Show 24 page.
+2. Turn on **Play online**, confirm your online name and press **Play**. Both players need the same Beta version
+   and matching roster mods.
+3. Open **Diamond Dynasty** and choose a mode.
+
+**Modes (all 1 vs 1)**
+
+- **Ranked Seasons** with your own squad: climb the rating ladder, check Standings and earn rewards in the Ranked
+  Forever Program.
+- **Events:** **Moonshot: Forever**, a three-inning event with Common pitchers. The handbook shows its rules; it has
+  a win reward track and a leaderboard.
+- **Battle Royale:** draft a squad and play three-inning games for rewards in the **BR Forever Program**. A run
+  ends at 12 wins or 2 losses.
+- From earlier betas: Diamond Dynasty **Casual**, friend challenges and **Online Rated** with MLB teams.
+
+Entry is free. Your squad, progress and rewards are saved on your PC.
+
+**How it works.** Your game still talks only to the local server on your PC. For a match, that server asks the
+project's pairing service to pair you with another player and relays the game between the two PCs.
+
+**What this beta is for.** So far, matches have been tested between PCs on the same home network through the
+pairing service. Play between different networks and over real distances is what this beta tests.
+
+**Known display limits on game version 1.00**
+
+- Moonshot win rewards show rarity art in place of player cards.
+- Programs leave out the **Ends In** timer.
+- The Ranked ladder leaves claimed stops unmarked.
+- Ranked **Highest Rating** can show a wrong number.
+
+Once you have played on 0.1.8-beta.1, the launcher does not roll back to the earlier online betas.
+
+**Finding opponents and reporting.** Post in **#find-a-match** on [Discord](https://discord.gg/uJ729Q9TYJ) to find
+an opponent. Tell us how your matches go in **#h2h-reports**, including when they work. For crashes and other
+bugs, use the [issue forms](https://github.com/ChronoRixun/show24-pc/issues/new/choose).
+
 ## Known limits
 
 - Tested on a few PCs so far.
@@ -75,8 +117,7 @@ Their layout follows the retail game; the cards, packs and rewards come from you
 - Not seen in the game yet: a full Showdown run on the seven-tile board (the picks after a won tile, the
   final), an exchange trade that reaches its total, and the themed Mini Seasons.
 - Not available: Storylines. The Community Market is empty offline.
-- The stable release is single-player. For DD friend challenges, Online Rated or DD Casual, install Show 24
-  Beta 0.1.7-beta.2 or later with launcher 1.7.0 or later.
+- The stable release is single-player. Head-to-head play is in the Beta channel; see [Head-to-head (beta)](#head-to-head-beta).
 - Showdown perk picks: the game has art for only seven perks, all Bronze, so Gold and Diamond picks show
   Bronze perks and the perk rounds run out after about three tiles.
 - On game 1.00 the hub's season box reads "OBJSTASH99".
