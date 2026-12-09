@@ -254,12 +254,18 @@ static int decimal_fields(const char *line, const char *tag, uint64_t *values, u
 int commentary_pack_validate(FILE *descriptor, unsigned mask, const int files[COMMENTARY_FILES],
                              const int original[COMMENTARY_FILES],
                              const uint64_t lengths[COMMENTARY_FILES],
-                             const uint64_t stock_lengths[COMMENTARY_FILES]) {
+                             const uint64_t stock_lengths[COMMENTARY_FILES], const char **reason) {
     char line[128];
     uint64_t fields[1+COMMENTARY_FILES], base[COMMENTARY_SHARDS+1]={0};
-    if (!mask || (mask&8 && mask!=15) || descriptor_line(descriptor,line)!=1 ||
-        strcmp(line,"BBPXP1\tCUSA43942\t01.00\t00ce5101") || descriptor_line(descriptor,line)!=1 ||
+    *reason="descriptor";
+    if (!mask || (mask&8 && mask!=15) || descriptor_line(descriptor,line)!=1) return 0;
+    if (strcmp(line,"BBPXP1\tCUSA43942\t01.00\t00ce5101")) {
+        if (!strncmp(line,"BBPXP1\t",7)) *reason="pack version";
+        return 0;
+    }
+    if (descriptor_line(descriptor,line)!=1 ||
         !decimal_fields(line,"FILES",fields,1+COMMENTARY_FILES) || fields[0]!=mask) return 0;
+    *reason="size";
     for (unsigned i=0;i<COMMENTARY_FILES;++i) {
         if (!lengths[i] || lengths[i]!=fields[i+1] || lengths[i]>(UINT64_C(4)<<30) ||
             (!(mask&8) && lengths[i]!=stock_lengths[i])) return 0;
@@ -268,8 +274,10 @@ int commentary_pack_validate(FILE *descriptor, unsigned mask, const int files[CO
         if (lengths[i]%SECTOR) return 0;
         base[i+1]=base[i]+lengths[i];
     }
+    if (lengths[COMMENTARY_TABLE]!=TABLE_SIZE) return 0;
+    *reason="identity";
     unsigned char skex[28];
-    if (lengths[COMMENTARY_TABLE]!=TABLE_SIZE || !read_at(files[0],skex,sizeof(skex),0) ||
+    if (!read_at(files[0],skex,sizeof(skex),0) ||
         memcmp(skex,"SKEX\x01\x51\xce\0",8) || le32(skex+24)!=PXP_CLIPS) return 0;
     for (unsigned i=1;i<COMMENTARY_SHARDS;++i)
         if (!read_at(files[i],skex,4,0) || memcmp(skex,"XVAG",4)) return 0;
@@ -278,6 +286,7 @@ int commentary_pack_validate(FILE *descriptor, unsigned mask, const int files[CO
     int status, clips=0;
     if (!table || !counts || !read_at(files[COMMENTARY_TABLE],table,TABLE_SIZE,0) ||
         !validate_table(table,base)) goto reject;
+    *reason="clip";
     while ((status=descriptor_line(descriptor,line))==1) {
         if (!decimal_fields(line,"CLIP",fields,4) || fields[0]<FIRST_AUDIO || fields[0]>=PXP_CLIPS ||
             !fields[3] || fields[3]>UINT32_MAX) goto reject;
@@ -295,6 +304,7 @@ int commentary_pack_validate(FILE *descriptor, unsigned mask, const int files[CO
     if (status<0 || !clips) goto reject;
     free(table);
     clip_blocks=counts;
+    *reason=NULL;
     return clips;
 reject:
     free(table);

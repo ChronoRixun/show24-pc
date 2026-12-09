@@ -14,7 +14,7 @@ void commentary_pack_clear(void);
 int commentary_pack_validate(FILE *descriptor, unsigned mask, const int files[COMMENTARY_FILES],
                              const int original[COMMENTARY_FILES],
                              const uint64_t lengths[COMMENTARY_FILES],
-                             const uint64_t stock_lengths[COMMENTARY_FILES]);
+                             const uint64_t stock_lengths[COMMENTARY_FILES], const char **reason);
 int commentary_selected(const unsigned char config[4]);
 uint32_t commentary_clip_blocks(uint32_t id);
 

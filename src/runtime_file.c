@@ -576,20 +576,29 @@ static int commentary_stock_identity(int fd,const char *magic) {
 }
 
 /* Run once on the host, after reading the original disc identity and before
- * the guest starts. Only the publication of a complete generation enables AJM. */
+ * the guest starts. Only the publication of a complete generation enables AJM.
+ * A descriptor in the active overlay turns the pack on; BB_COMMENTARY_CODEC=0
+ * keeps the stock commentary. */
 static void activate_commentary_pack(const char *serial,const char *version) {
     if (!commentary_attempted || commentary_active) return;
     const char *enabled=getenv("BB_COMMENTARY_CODEC");
-    if (!enabled || strcmp(enabled,"1")) return;
+    if (enabled && !strcmp(enabled,"0")) {
+        puts("Commentary: PXP overlay group disabled by BB_COMMENTARY_CODEC=0; using stock files");
+        return;
+    }
     char path[1024];
+    const char *reason="descriptor";
     const ModRule *descriptor_rule=commentary_rule(commentary_descriptor);
     int fds[COMMENTARY_FILES]={-1,-1,-1,-1};
     int original[COMMENTARY_FILES]={-1,-1,-1,-1};
     uint64_t lengths[COMMENTARY_FILES], stock_lengths[COMMENTARY_FILES];
     FILE *descriptor=NULL;
     unsigned mask=0;
-    if (strcmp(serial,"CUSA43942") || strcmp(version,"01.00") ||
-        !commentary_source(descriptor_rule,commentary_descriptor,path)) goto reject;
+    if (strcmp(serial,"CUSA43942") || strcmp(version,"01.00")) {
+        reason="version";
+        goto reject;
+    }
+    if (!commentary_source(descriptor_rule,commentary_descriptor,path)) goto reject;
     int descriptor_fd=commentary_pin(path);
     if (descriptor_fd<0) goto reject;
     HostStat descriptor_stat;
@@ -602,6 +611,7 @@ static void activate_commentary_pack(const char *serial,const char *version) {
     const size_t pack_length=(size_t)(strchr(descriptor_rule->source,'/')-descriptor_rule->source);
     for (unsigned i=0;i<COMMENTARY_FILES;++i) {
         HostStat stock;
+        reason="identity";
         if (translate(commentary_names[i],path,sizeof(path))) goto reject;
         original[i]=commentary_pin(path);
         if (original[i]<0 || host_fstat(original[i],&stock) ||
@@ -609,6 +619,7 @@ static void activate_commentary_pack(const char *serial,const char *version) {
         if ((i==0 && !commentary_stock_identity(original[i],"SKEX")) ||
             (i==COMMENTARY_TABLE && !commentary_stock_identity(original[i],"STBL"))) goto reject;
         stock_lengths[i]=(uint64_t)stock.st_size;
+        reason="files";
         const ModRule *rule=commentary_rule(commentary_names[i]);
         if (rule) {
             if (strncmp(rule->source,descriptor_rule->source,pack_length+1) ||
@@ -627,13 +638,13 @@ static void activate_commentary_pack(const char *serial,const char *version) {
         snprintf(file->path,sizeof(file->path),"/proc/self/fd/%d",file->fd);
 #endif
     }
-    int clips=commentary_pack_validate(descriptor,mask,fds,original,lengths,stock_lengths);
+    int clips=commentary_pack_validate(descriptor,mask,fds,original,lengths,stock_lengths,&reason);
     if (!clips) goto reject;
     fclose(descriptor);
     for (unsigned i=0;i<COMMENTARY_FILES;++i)
         if (original[i]!=fds[i]) close(original[i]);
     commentary_active=1;
-    printf("Commentary: BBPXP1 active (%d clips)\n",clips);
+    printf("Commentary: BBPXP1 replacement commentary active (%d clips)\n",clips);
     return;
 reject:
     if (descriptor) fclose(descriptor);
@@ -641,7 +652,10 @@ reject:
         if (fds[i]>=0 && fds[i]!=original[i]) close(fds[i]);
         if (original[i]>=0) close(original[i]);
     }
-    fputs("Commentary: rejected PXP overlay group; using stock files\n",stderr);
+    if (!strcmp(reason,"version"))
+        fprintf(stderr,"Commentary: rejected PXP overlay group (version: game %s %s, the pack is for "
+                "CUSA43942 01.00); using stock files\n",serial,version);
+    else fprintf(stderr,"Commentary: rejected PXP overlay group (%s); using stock files\n",reason);
 }
 
 static int commentary_file_current(const CommentaryFile *file) {

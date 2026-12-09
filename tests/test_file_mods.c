@@ -90,6 +90,215 @@ static void expect_long_stock_suffix_fallback(void) {
 }
 #endif
 
+/* Replacement commentary: a PXP descriptor in the active overlay turns the pack
+ * on for game 1.00; anything else keeps the stock commentary files. */
+enum {
+    PXP_SECTOR=1024, PXP_TABLE_BYTES=1455004, PXP_ROWS_AT=0x64, PXP_GROUPS_AT=0x1631d4,
+    PXP_GROUP_ROWS=583, PXP_FIRST=68, PXP_XVAG_BYTES=116
+};
+static const uint32_t pxp_ends[]={7178,62709,66111};
+static const char *const pxp_names[]={"PXP.SKX","PXP1.SKX","PXP2.SKX","PXP.TBL"};
+static uint64_t pxp_lengths[4];
+static char pxp_log[4096];
+
+static void set_env(const char *name,const char *value) {
+#ifdef _WIN32
+    char text[256];
+    snprintf(text,sizeof(text),"%s=%s",name,value ? value : "");
+    assert(!_putenv(text));
+#else
+    assert(value ? !setenv(name,value,1) : !unsetenv(name));
+#endif
+}
+static void put_le(unsigned char *p,uint32_t value,unsigned bytes) {
+    for (unsigned i=0;i<bytes;++i) p[i]=(unsigned char)(value>>(8*i));
+}
+static void pxp_xvag(unsigned char out[PXP_XVAG_BYTES],unsigned char config,uint32_t samples,
+                     unsigned char generation) {
+    const uint32_t fmat[]={1,9,samples,samples,1,48000,192,1,1};
+    memset(out,0,PXP_XVAG_BYTES);
+    memcpy(out,"XVAG",4);
+    put_le(out+4,PXP_XVAG_BYTES,4);
+    out[31]=generation;
+    unsigned char *p=out+32;
+    memcpy(p,"fmat",4);
+    put_le(p+4,36,4);
+    for (unsigned i=0;i<9;++i) put_le(p+8+4*i,fmat[i],4);
+    p+=44;
+    memcpy(p,"a9in",4);
+    put_le(p+4,24,4);
+    put_le(p+8,192,4);
+    put_le(p+12,1024,4);
+    p[16]=0xfe; p[17]=config; p[18]=0x05; p[19]=0xf0;
+    put_le(p+20,samples,4);
+    put_le(p+24,256,4);
+    put_le(p+28,256,4);
+    memcpy(p+32,"0000",4);
+}
+static void pxp_write(const char *dir,const char *name,const void *head,size_t size,uint64_t length) {
+    char path[256];
+    snprintf(path,sizeof(path),"%s/%s",dir,name);
+    FILE *f=fopen(path,"wb");
+    assert(f && fwrite(head,1,size,f)==size);
+    if (length>size) assert(!fseek(f,(long)length-1,SEEK_SET) && fputc(0,f)==0);
+    assert(!fclose(f));
+}
+/* One sector per clip with the retail table geometry; clip 68 holds a one-block
+ * ATRAC9 header (stock config) or its replacement (FE 71 config). */
+static void pxp_bank(const char *dir,unsigned char generation,int main_only) {
+    uint32_t sector=0, *positions=calloc(pxp_ends[2]+1,sizeof(*positions));
+    unsigned char *table=calloc(1,PXP_TABLE_BYTES), head[PXP_SECTOR+PXP_XVAG_BYTES];
+    assert(positions && table);
+    for (unsigned shard=0;shard<3;++shard) {
+        uint32_t relative=!shard;
+        for (uint32_t clip=shard ? pxp_ends[shard-1] : PXP_FIRST;clip<pxp_ends[shard];++clip)
+            positions[clip]=sector+relative++;
+        pxp_lengths[shard]=(uint64_t)relative*PXP_SECTOR;
+        sector+=relative;
+        memset(head,0,sizeof(head));
+        size_t size=PXP_XVAG_BYTES;
+        if (!shard) {
+            memcpy(head,"SKEX",4);
+            put_le(head+4,0x00ce5101,4);
+            put_le(head+24,pxp_ends[2],4);
+            head[32]=generation;
+            pxp_xvag(head+PXP_SECTOR,generation==1 ? 0x70 : 0x71,700,generation);
+            size=sizeof(head);
+        } else {
+            pxp_xvag(head,0x70,700,generation);
+        }
+        if (!shard || !main_only) pxp_write(dir,pxp_names[shard],head,size,pxp_lengths[shard]);
+    }
+    positions[pxp_ends[2]]=sector;
+    memcpy(table,"STBL",4);
+    put_le(table+4,0x00ce5101,4);
+    put_le(table+8,pxp_ends[2],4);
+    put_le(table+12,PXP_GROUPS_AT,4);
+    put_le(table+24,PXP_SECTOR,4);
+    put_le(table+28,PXP_GROUP_ROWS,4);
+    for (unsigned i=0;i<3;++i) put_le(table+36+4*i,pxp_ends[i],4);
+    table[64]=generation;
+    for (uint32_t clip=PXP_FIRST;clip<=pxp_ends[2];++clip) {
+        const uint32_t group=(clip<pxp_ends[2] ? clip : pxp_ends[2]-1)/PXP_GROUP_ROWS;
+        const uint32_t first=group*PXP_GROUP_ROWS, base=first>=PXP_FIRST ? positions[first] : 0;
+        put_le(table+PXP_GROUPS_AT+4*group,base,4);
+        put_le(table+PXP_ROWS_AT+6*clip,positions[clip]-base,2);
+        table[PXP_ROWS_AT+6*clip+5]=clip==pxp_ends[2] ? 0 : clip==pxp_ends[0] ? 0x42 : 2;
+    }
+    pxp_lengths[3]=PXP_TABLE_BYTES;
+    if (!main_only) pxp_write(dir,pxp_names[3],table,PXP_TABLE_BYTES,PXP_TABLE_BYTES);
+    free(table);
+    free(positions);
+}
+/* Configure and activate as the game boot does, capturing the engine log. */
+static void pxp_boot(const char *version) {
+    fflush(stdout);
+    fflush(stderr);
+    int saved_out=dup(1), saved_err=dup(2);
+    int log=open("commentary.log",O_WRONLY|O_CREAT|O_TRUNC,0644);
+    assert(saved_out>=0 && saved_err>=0 && log>=0 && dup2(log,1)>=0 && dup2(log,2)>=0);
+    runtime_file_configure("game","user");
+    runtime_file_activate_commentary("CUSA43942",version);
+    fflush(stdout);
+    fflush(stderr);
+    assert(dup2(saved_out,1)>=0 && dup2(saved_err,2)>=0);
+    assert(!close(log) && !close(saved_out) && !close(saved_err));
+    FILE *f=fopen("commentary.log","rb");
+    assert(f);
+    size_t n=fread(pxp_log,1,sizeof(pxp_log)-1,f);
+    assert(!fclose(f));
+    pxp_log[n]=0;
+}
+static void expect_pxp(int active,const char *line) {
+    unsigned char header[33]={0};
+    int fd=(int)do_open("/app0/PS4/AUDIO/PXP.SKX",0,0);
+    assert(fd>=3 && do_read(fd,header,sizeof(header))==(int64_t)sizeof(header) && !do_close(fd));
+    static const unsigned char selector[]={0xfe,0x71,0x05,0xf0};
+    if (commentary_active!=active || header[32]!=(active ? 2 : 1) ||
+        commentary_selected(selector)!=active || commentary_clip_blocks(PXP_FIRST)!=(uint32_t)active ||
+        (line ? !strstr(pxp_log,line) : strstr(pxp_log,"Commentary:")!=NULL)) {
+        fprintf(stderr,"Unexpected commentary state (want %s, %s):\n%s",active ? "active" : "stock",
+                line ? line : "no commentary line",pxp_log);
+        exit(1);
+    }
+    for (const char *p=strstr(pxp_log,"Commentary:");p;p=strstr(p+1,"Commentary:"))
+        printf("  %.*s\n",(int)strcspn(p,"\r\n"),p);
+}
+static void pxp_descriptor(void) {
+    char text[256];
+    snprintf(text,sizeof(text),"BBPXP1\tCUSA43942\t01.00\t00ce5101\nFILES\t1\t%llu\t%llu\t%llu\t%llu\n"
+             "CLIP\t%d\t%d\t%d\t1\n",(unsigned long long)pxp_lengths[0],(unsigned long long)pxp_lengths[1],
+             (unsigned long long)pxp_lengths[2],(unsigned long long)pxp_lengths[3],
+             PXP_FIRST,PXP_SECTOR,PXP_SECTOR+PXP_XVAG_BYTES);
+    write_file("mods/Pilot/pxp.txt",text);
+}
+static void commentary_pack_tests(void) {
+    assert(!mkdir("game/PS4",0755) && !mkdir("game/PS4/AUDIO",0755) && !mkdir("mods/Pilot",0755));
+    pxp_bank("game/PS4/AUDIO",1,0);
+    pxp_bank("mods/Pilot",2,1);
+    pxp_descriptor();
+    write_file("mods/pilot.manifest","BBMODS1\n"
+               "F\tPS4/AUDIO/PXP.commentary\tPilot/pxp.txt\n"
+               "F\tPS4/AUDIO/PXP.SKX\tPilot/PXP.SKX\n");
+    set_env("BB_COMMENTARY_CODEC",NULL);
+
+    set_env("BB_MODS_MANIFEST",NULL);
+    pxp_boot("01.00");
+    expect_pxp(0,NULL);
+    puts("Commentary pack: no overlay keeps stock commentary: PASS");
+
+    set_env("BB_MODS_MANIFEST","mods/pilot.manifest");
+    pxp_boot("01.00");
+    expect_pxp(1,"Commentary: BBPXP1 replacement commentary active (1 clips)");
+    puts("Commentary pack: overlay descriptor turns the pack on without a switch: PASS");
+
+    set_env("BB_COMMENTARY_CODEC","1");
+    pxp_boot("01.00");
+    expect_pxp(1,"Commentary: BBPXP1 replacement commentary active (1 clips)");
+    set_env("BB_COMMENTARY_CODEC","0");
+    pxp_boot("01.00");
+    expect_pxp(0,"Commentary: PXP overlay group disabled by BB_COMMENTARY_CODEC=0; using stock files");
+    puts("Commentary pack: BB_COMMENTARY_CODEC=1 keeps it on, =0 keeps stock: PASS");
+
+    set_env("BB_COMMENTARY_CODEC",NULL);
+    pxp_boot("01.21");
+    expect_pxp(0,"Commentary: rejected PXP overlay group (version: game CUSA43942 01.21, "
+                 "the pack is for CUSA43942 01.00); using stock files");
+    puts("Commentary pack: descriptor on game 01.21 is rejected, stock commentary: PASS");
+
+    /* Release the pinned generation before editing the pack. */
+    set_env("BB_MODS_MANIFEST",NULL);
+    runtime_file_configure("game","user");
+    FILE *f=fopen("mods/Pilot/PXP.SKX","ab");
+    assert(f && fputc(0,f)==0 && !fclose(f));
+    set_env("BB_MODS_MANIFEST","mods/pilot.manifest");
+    pxp_boot("01.00");
+    expect_pxp(0,"Commentary: rejected PXP overlay group (size); using stock files");
+    set_env("BB_MODS_MANIFEST",NULL);
+    runtime_file_configure("game","user");
+    pxp_bank("mods/Pilot",2,1);
+    f=fopen("mods/Pilot/PXP.SKX","r+b");
+    assert(f && fputc('X',f)=='X' && !fclose(f));
+    set_env("BB_MODS_MANIFEST","mods/pilot.manifest");
+    pxp_boot("01.00");
+    expect_pxp(0,"Commentary: rejected PXP overlay group (identity); using stock files");
+    set_env("BB_MODS_MANIFEST",NULL);
+    runtime_file_configure("game","user");
+    pxp_bank("mods/Pilot",2,1);
+    pxp_descriptor();
+    FILE *descriptor=fopen("mods/Pilot/pxp.txt","r+b");
+    assert(descriptor && !fseek(descriptor,20,SEEK_SET) && fputs("21",descriptor)>=0 && !fclose(descriptor));
+    set_env("BB_MODS_MANIFEST","mods/pilot.manifest");
+    pxp_boot("01.00");
+    expect_pxp(0,"Commentary: rejected PXP overlay group (pack version); using stock files");
+    pxp_descriptor();
+    pxp_boot("01.00");
+    expect_pxp(1,"Commentary: BBPXP1 replacement commentary active (1 clips)");
+    set_env("BB_MODS_MANIFEST",NULL);
+    runtime_file_configure("game","user");
+    puts("Commentary pack: size, identity and pack-version mismatches are rejected, stock commentary: PASS");
+}
+
 int main(int argc,char **argv) {
     assert(argc==2 && !chdir(argv[1]));
     assert(!mkdir("game",0755) && !mkdir("game/OLD",0755) && !mkdir("game/Cuba",0755));
@@ -233,5 +442,6 @@ int main(int argc,char **argv) {
 #ifndef _WIN32
     expect_long_stock_suffix_fallback();
 #endif
+    commentary_pack_tests();
     puts("Guest mod files: replacement, file and folder redirects, order, case, merged and virtual directories, read-only assets, writable saves, escape refusal PASS");
 }
