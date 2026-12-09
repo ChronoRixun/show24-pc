@@ -14,6 +14,7 @@
 #include "red_zone.h"
 #endif
 #include "cpu_patch.h"
+#include "runtime_rtts_guard.h"
 #if !defined(__x86_64__) || !defined(__GNUC__)
 #error This prototype requires x86-64 GCC or Clang (including MinGW).
 #endif
@@ -1525,7 +1526,7 @@ int main(int argc, char **argv) {
         }
         runtime_content_configure(values);
     }
-    char app_serial[16]="";
+    char app_serial[16]="", app_version[16]="";
     if (app0) {
         runtime_file_configure(app0, user_dir ? user_dir : "user");
 #ifdef _WIN32
@@ -1539,6 +1540,7 @@ int main(int argc, char **argv) {
         sfo_value(sfo,"TITLE_ID",app_serial,sizeof(app_serial),NULL);
         sfo_value(sfo,"TITLE",title,sizeof(title),NULL);
         sfo_value(sfo,"APP_VER",version,sizeof(version),NULL);
+        snprintf(app_version,sizeof(app_version),"%s",version);
         bbnet_configure(app0,app_serial,title,version);
         local_service_verify(app0,argv[1],app_serial,version); /* exits unless a supported build verified */
     }
@@ -1736,6 +1738,8 @@ int main(int argc, char **argv) {
         memcpy(image + relocs[i].target, &value, 8);
     }
     if (patch_file) apply_patches(patch_file, segments, ns, relocs, nr);
+    /* Before any other code patch: it checks the original bytes. */
+    runtime_rtts_guard(image, size, app_serial, app_version, app0);
     install_guest_hooks(segments, ns);
     {
         uint64_t image_end=0;
