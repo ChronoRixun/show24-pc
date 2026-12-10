@@ -1,0 +1,3 @@
+# Rule SHA256 path # reason
+BINARY bf1086e9fc459ca0e56cae3da420f53e38ce6d6494eeb166eebab4d1f293c309 tests/data/commentary_sinc_pcm.bin # synthetic chirp+noise sinc test vectors from tools/commentary/sinc_fixture.py (show24-spanish); no game or voice content
+BINARY 91ac5cf145e3a2a707a55238d9b097e35aed5e78276feedf0baefefb513ace16 tests/data/commentary_sinc_records.bin # synthetic chirp+noise sinc test vectors from tools/commentary/sinc_fixture.py (show24-spanish); no game or voice content
