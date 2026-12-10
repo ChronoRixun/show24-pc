@@ -22,6 +22,8 @@
 #
 # Installed run: python server\olserver.py run --install <folder>
 # Optional public catalogue: python server\olserver.py import-cards --install <folder> [--pictures]
+# Face pack from the player's own update:
+#   python server\olserver.py import-faces --base <1.00 folder> --update <1.21 folder> --out <pack folder>
 # The install launcher passes --show23-local-ca with the ca.pem from data\profiles\default\server.
 # Development runs keep their own working folder outside the install layout.
 import asyncio, base64, csv, datetime, hashlib, io, ipaddress, json, math, os, random, re, secrets, ssl, stat, struct, sys, tempfile, time, zipfile, zlib
@@ -195,6 +197,20 @@ _install, _command_args = install_option(sys.argv[1:] if __name__ == '__main__' 
 _instance, _command_args = instance_option(_command_args)
 if _command_args[:1] == ['setup']:
     sys.exit(load_adjacent('manual_mode').setup_cli(_install, _command_args[1:]))
+if _command_args[:1] == ['import-faces']:
+    from face_import import cli_import
+    _faces_install = None
+    if _install is not None:
+        try:
+            _faces_install = resolve_layout(HERE, ROOT, _install, instance=_instance)
+        except SystemExit as error:
+            if error.code not in (None, 0):
+                print(error.code, file=sys.stderr)
+            sys.exit(2)
+        if _faces_install.update is None:
+            print('install layout: import-faces needs an update in game.json', file=sys.stderr)
+            sys.exit(2)
+    sys.exit(cli_import(_command_args[1:], install=_faces_install))
 use_vendor(os.path.join(HERE, 'vendor'))
 LAYOUT = globals().get('_INHERITED_LAYOUT') or resolve_layout(HERE, ROOT, _install, instance=_instance)
 WORK = LAYOUT.work
@@ -515,7 +531,7 @@ class RosterRule(NamedTuple):
     guest: bytes
     root: Path
     source: bytes
-    directory: bool
+    directory: bool | None   # None: the source was missing when the manifest was read
 
 
 def overlay_components(path):
@@ -600,9 +616,14 @@ def load_roster_overlay(manifest, app0, log):
                 if kind == b'F' and (b'/' not in source or source.startswith(b'.')):
                     raise ValueError('pack source must start with its installed pack folder')
                 root = manifest.parent if kind == b'F' else Path(app0)
-                _, directory = overlay_source(root, source)
-                if kind == b'F' and directory:
-                    raise ValueError('pack source is a directory')
+                try:
+                    _, directory = overlay_source(root, source)
+                except FileNotFoundError:
+                    # Like configure_mods: a missing source keeps its rule (stock is served
+                    # where it applies), and every other rule still applies.
+                    log(f'content: missing overlay source {os.fsdecode(source)} for '
+                        f'{os.fsdecode(guest)}; falling back to stock')
+                    directory = None
                 rules.append(RosterRule(guest.lower(), root, source, directory))
     except (OSError, ValueError) as error:
         log(f'content: rejected roster overlay at line {line_number} ({error}); using stock')
@@ -640,6 +661,8 @@ def read_effective_roster(stock, disc_name, rules, log, budget=None):
             suffix = requested[len(rule.guest):]
             relative = rule.source + suffix
             try:
+                if rule.directory is None:
+                    raise FileNotFoundError('the overlay source is missing')
                 if suffix and not rule.directory:
                     raise NotADirectoryError('overlay file masks a roster parent')
                 source, directory = overlay_source(rule.root, relative)
@@ -8763,7 +8786,9 @@ def read_card_game_stats(r, team_id, *, v11, project=True):
     # Show 24 row writers 0x9e9b50 / 0x9f7ab0. The injury and trailing
     # strings can vary in length even on players with no game activity.
     cards = {}
-    for _ in range(stat_vector_count(r)):
+    players = stat_vector_count(r)
+    outs = 0 if players else None
+    for _ in range(players):
         item, _, team, lookup = struct.unpack('<iiQi', r.take(20))
         r.take(32)  # eight more i32
         r.take(4 if v11 else 3)  # one more flag precedes the injury string in v11
@@ -8771,6 +8796,8 @@ def read_card_game_stats(r, team_id, *, v11, project=True):
         batting_bytes, pitching_bytes = r.take(63), r.take(66)
         r.string(check_length=True)
         if not project:
+            count, = struct.unpack_from('<h', pitching_bytes, 2 * CARD_PITCHING_WORDS['pitching_outs'])
+            outs = outs + count if outs is not None and count >= 0 else None
             continue
         if item <= 0 or item != lookup or team != team_id or item in cards:
             raise ValueError('ambiguous game stat card or team')
@@ -8783,7 +8810,7 @@ def read_card_game_stats(r, team_id, *, v11, project=True):
         cards[item] = {'batting': bat, 'pitching': pitch}
     if project and not cards:
         raise ValueError('empty game stat card vector')
-    return cards
+    return cards if project else outs
 
 
 def decode_game_stats(r, aggregates, ids, record, *, v11=False, validate_only=False, strict=False):
@@ -8809,11 +8836,16 @@ def decode_game_stats(r, aggregates, ids, record, *, v11=False, validate_only=Fa
         if not validate_only and record['game_type'] == 'ARENA' and record['sub_mode'] == 8:
             record['conquest_challenge_id'] = challenge
         sides = {}
+        pitching_outs = {}
         for side in SUMMARY_SIDES:
             cards = read_card_game_stats(r, ids[side], v11=v11, project=not validate_only)
-            if validate_only:
-                continue
             words = aggregates[side]
+            if validate_only:
+                # Word 22 counts whole innings. The pitcher rows also count partial
+                # innings, without requiring a usable card ID for result reporting.
+                if cards is not None and cards // 3 == words[22]:
+                    pitching_outs[side] = cards
+                continue
             team = {field: words[index] for field, index in TEAM_STAT_WORDS.items()}
             totals = dict(team, pitching_outs=words[22])
             for field, total in totals.items():
@@ -8833,6 +8865,8 @@ def decode_game_stats(r, aggregates, ids, record, *, v11=False, validate_only=Fa
             sides[side] = {'team': team, 'cards': cards}
         if r.left():
             raise ValueError('unexpected bytes after game stat records')
+        if validate_only:
+            record['pitching_outs'] = pitching_outs
         return sides
     except (ValueError, struct.error) as error:
         if strict:
@@ -8907,7 +8941,31 @@ def decode_summary_record(data, *, include_stats=False, record_version=None, req
                                   validate_only=not include_stats, strict=require_complete)
         if include_stats:
             record['stats'] = stats
+    outs = record.get('pitching_outs', {})
+    if 'home' in outs and outs['home'] == outs.get('away') and totals['away']['runs'] > totals['home']['runs']:
+        record['full_line_score_innings'] = full_line_score_innings(record)
     return record
+
+
+def full_line_score_innings(record):
+    """Corroborate both completed halves by batting order, even for identical club names."""
+    sections = INNING_HEADER.split(record['log'])
+    score = {side: [0, 0] for side in SUMMARY_SIDES}
+    innings = list(zip(sections[1::2], sections[2::2]))
+    for inning, (label, section) in enumerate(innings, 1):
+        halves = BATTING_HEADER.split(section)[2::2]
+        if int(label) != inning or len(halves) != 2:
+            return None
+        for side, half in zip(('away', 'home'), halves):
+            rows = HALF_TOTALS.findall(half)
+            if len(rows) != 1:
+                return None
+            for i in range(2):
+                score[side][i] += int(rows[0][i])
+    if all(score[side] == [record['totals'][side][field] for field in ('runs', 'hits')]
+           for side in SUMMARY_SIDES):
+        return len(innings)
+    return None
 
 
 def decode_line_score(record, teams):
@@ -15768,7 +15826,7 @@ def pvp_service_reply(req, matcher, control):
                     session.mode, 'DD Casual'),
                 is_ai_game='false')
             return envelope(mini_xml(summary)), 'DD Casual: paired summary'
-        if not session.closed:
+        if not session.control_ended:
             if reply := h2h_dd_reply(name, q, session):
                 return reply
         if name == 'mlb_game.view_post_game' and session.dd_postgame:
@@ -15777,7 +15835,7 @@ def pvp_service_reply(req, matcher, control):
             return envelope(view_post_game(req['params'], consume=session.mode in PVP_PAID_MODES)), (
                 'DD Friend: postgame' if friend else 'DD Ranked: postgame' if session.mode == RANKED_MODE
                 else 'DD Casual: postgame')
-        if name == 'game_option.view' and session.closed:
+        if name == 'game_option.view' and session.control_ended:
             session.dd_postgame = False
     if name == 'pitcher_rotation_energy.view' and str(q.get('player_id', ACCOUNT_ID)) == str(ACCOUNT_ID):
         matcher.menu_seen = True

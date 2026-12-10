@@ -504,12 +504,31 @@ SETTLE_STOP_POLLS = 3     # polls SETTLE_POLL apart after an orderly stop began
 # two more reports, the pauses between them and the last polls, takes 15 + 2 + 4 + 2 + 4 + 3 * 4 + 2 * 2
 # = 43 s. The launcher waits olserver.LAUNCHER_STOP_WAIT (75 s) in all.
 SETTLE_STOP_WAIT = 45.0
+POSTGAME_LINGER = 45.0
 PEER_DEPARTURE_REASONS = ('quit_on', 'forfeit_on', 'concede_on', 'disconnected_on')
 
 
 def side_of(role):
     """The pairing host plays home (side 0), the joiner away (in-game-s3.md)."""
     return 'home' if role == 'host' else 'away'
+
+
+def completed_score(record):
+    """Require exact outs from both sides before trusting a departure as a played result."""
+    scheduled = record.get('scheduled')
+    outs = record.get('pitching_outs', {})
+    top, bottom = outs.get('home'), outs.get('away')
+    if (type(scheduled) is not int or not 1 <= scheduled <= 99
+            or type(top) is not int or type(bottom) is not int):
+        return False
+    if top < scheduled * 3 or top % 3 or not top - 3 <= bottom <= top:
+        return False
+    # A home lead when the final top half is complete is decisive, including a
+    # skipped bottom half or a walk-off. With an away lead and equal outs, the
+    # score may instead have changed before the first out in the next top half.
+    home, away = (record['totals'][s]['runs'] for s in ('home', 'away'))
+    return home > away or (away > home and bottom == top
+                           and record.get('full_line_score_innings') == top // 3)
 
 
 def result_report(record, side):
@@ -520,6 +539,8 @@ def result_report(record, side):
     reason = END_REASONS.get(record.get('outcome', ''))
     if reason is None:
         return None
+    if reason in PEER_DEPARTURE_REASONS and completed_score(record):
+        reason = 'finished'
     totals = record.get('totals', {})
     runs = {s: max(0, min(999, int(totals.get(s, {}).get('runs', 0)))) for s in ('home', 'away')}
     # Peers compare innings to corroborate a result. Keep the shared fixture length on the wire.
@@ -1950,6 +1971,8 @@ class GameControlSession:
         self.teams = dict(zip(('home', 'away'), teams))
         self.until = time.monotonic() + FIXTURE_LIFETIME
         self.opened = self.closed = False
+        self.control_ended = False
+        self.release_handle = None
         self.record = None
         self.player_ids = {role: player_word(self.match_id, role) for role in ('host', 'join')}
         # SHOW24_PVP_INNINGS for Online Rated, DD Casual and DD Ranked; an event or Battle Royale sets
@@ -2008,8 +2031,8 @@ class GameControlSession:
         return True
 
     def finish(self):
-        if not self.closed:
-            self.closed = True
+        if not self.control_ended:
+            self.control_ended = True
             self.owner.control_closed(self)
 
 
@@ -3579,16 +3602,19 @@ class Matcher:
         await self.stop()
 
     def control_closed(self, session):
-        self.cfg.game_control.remove(session)
-        if session.dd is not None:
-            self.cfg.board.withdraw(session.match_id)
-            session.dd = None
-        if self.cfg.search_owner is self and self.session is session:
-            self.cfg.search_owner = None
-        self.stop_search.set()
+        # Stock can keep its stream open through a long end-of-game presentation.
+        # Start the grace when it closes, keeping the match and its heartbeat alive
+        # while sending our result immediately.
+        report = result_report(session.record, side_of(session.role))
+        if report and report['reason'] == 'finished' and not self.shutting_down():
+            session.release_handle = asyncio.get_running_loop().call_later(
+                POSTGAME_LINGER, self.release_control, session)
+        else:
+            self.release_control(session)
         task = asyncio.create_task(self.settle(session))
         self.cfg.settling.add(task)
         task.add_done_callback(self.cfg.settling.discard)
+        task.add_done_callback(lambda _task: self.release_control(session))
         event = getattr(session, 'event', None)
         if event is not None:
             entry = (event['id'], session.event_run)
@@ -3599,6 +3625,21 @@ class Matcher:
             br_entry = (br['id'], session.br_run)
             self.cfg.br_pending.add(br_entry)
             task.add_done_callback(lambda _task: self.cfg.br_pending.discard(br_entry))
+
+    def release_control(self, session):
+        if session.closed:
+            return
+        session.closed = True
+        if session.release_handle is not None:
+            session.release_handle.cancel()
+            session.release_handle = None
+        self.cfg.game_control.remove(session)
+        if session.dd is not None:
+            self.cfg.board.withdraw(session.match_id)
+            session.dd = None
+        if self.cfg.search_owner is self and self.session is session:
+            self.cfg.search_owner = None
+        self.stop_search.set()
 
     def control_abandoned(self, session):
         """An open match had no ScoreInfo for PVP_ABANDON_SECONDS (GameControlSession.check_progress):
@@ -3692,7 +3733,7 @@ class Matcher:
                     return
                 if attempt + 1 < SETTLE_STOP_POLLS:
                     await asyncio.sleep(SETTLE_POLL)
-        if session.mode in PAID_MODES and report['reason'] == 'finished':
+        if session.mode in PAID_MODES and record['outcome'] == 'FINISHED':
             # A friend or casual game this copy saw finish still pays like a game against the CPU when the
             # peer never confirms it; the match is recorded as unconfirmed.
             self.settled(session, report, settlement)
@@ -3708,7 +3749,7 @@ class Matcher:
         if outcome in ('disputed', 'unconfirmed'):
             self.log(f'{label} result {match_id[:8]} {outcome} by the pairing service; this copy saw a {local}'
                      + (' and pays it from the local score' if session.mode in PAID_MODES
-                        and report['reason'] == 'finished' else ''))
+                        and session.record['outcome'] == 'FINISHED' else ''))
         if self.cfg.on_settled is None:
             return
         view = dict(match_id=match_id, side=side, role=role, mode=session.mode, report=report,
