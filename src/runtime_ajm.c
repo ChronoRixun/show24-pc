@@ -609,7 +609,13 @@ static void run_job(Context *ctx, uint32_t id, Job *job) {
         unsigned char record[COMMENTARY_RECORD_BYTES];
         if (in->substitute && gapless_end(in)) {
             if (!in->gapless_loop || frames) break;
-            if (in->commentary) memset(&in->commentary->stream,0,sizeof(in->commentary->stream));
+            if (in->commentary) {
+                /* A loop restarts the same clip at block 0: keep the clip check, drop the
+                   sinc history so the restart filters from silence, as at the first block. */
+                CommentaryStream *stream=&in->commentary->stream;
+                stream->next=0;
+                memset(stream->history,0,sizeof(stream->history));
+            }
             gapless_reset(in); in->total_samples=0;
         }
         if (!in->substitute && in->gapless_loop && gapless_end(in)) { gapless_reset(in); in->total_samples=0; }
