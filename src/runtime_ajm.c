@@ -60,8 +60,8 @@ _Static_assert(sizeof(SidebandFormat)==24 && sizeof(SidebandGapless)==8 && sizeo
 
 typedef struct {
     int16_t pcm[COMMENTARY_BLOCK_SAMPLES];
-    uint32_t clip, next, blocks;
-} CommentaryStream;
+    CommentaryStream stream;
+} CommentaryState;
 typedef struct {
     int used, codec, format, channels_hint, gapless_loop;
     uint32_t codec_flags;
@@ -69,7 +69,7 @@ typedef struct {
     unsigned char config[4];
     int initialized;
     int substitute;
-    CommentaryStream *commentary;
+    CommentaryState *commentary;
     Atrac9CodecInfo info;
     uint32_t superframe_remain, frames;
     SidebandGapless gapless_init, gapless;
@@ -221,25 +221,26 @@ static uint32_t commentary_error(int32_t *internal,const char *reason,uint32_t c
     *internal=-1;
     return RESULT_CODEC_ERROR|RESULT_FATAL;
 }
+static uint32_t commentary_block_count(const unsigned char *record) {
+    return commentary_clip_blocks(commentary_record_clip(record));
+}
 static uint32_t commentary_frame(Instance *in,const unsigned char *record,int16_t *pcm,int32_t *internal) {
-    CommentaryStream *state=in->commentary;
+    CommentaryState *state=in->commentary;
     if (!in->frames) {
         if (!state && !(state=in->commentary=calloc(1,sizeof(*state))))
             return commentary_error(internal,"PCM cache allocation",0,0);
+        const uint32_t blocks=commentary_block_count(record);
+        const int first=!state->stream.started;
         uint32_t clip,index;
-        if (!commentary_decode_record(record,state->pcm,&clip,&index))
-            return commentary_error(internal,"envelope, CRC or IMA header",clip,index);
-        const uint32_t blocks=commentary_clip_blocks(clip);
-        if (index>=blocks || (state->blocks && (clip!=state->clip || index!=state->next)))
-            return commentary_error(internal,"undeclared clip or unexpected block",clip,index);
+        const char *reason;
+        if (!commentary_decode_record(record,state->pcm,commentary_interp_mode(),blocks,
+                                      &state->stream,&clip,&index,&reason))
+            return commentary_error(internal,reason,clip,index);
         static unsigned log_left=32;
-        if (!state->blocks && log_left) {
+        if (first && log_left) {
             --log_left;
             printf("Commentary: SCW1 clip=%u blocks=%u\n",clip,blocks);
         }
-        state->clip=clip;
-        state->blocks=blocks;
-        state->next=index+1;
     }
     memcpy(pcm,state->pcm+in->frames*COMMENTARY_FRAME_SAMPLES,COMMENTARY_FRAME_SAMPLES*sizeof(*pcm));
     return 0;
@@ -608,7 +609,7 @@ static void run_job(Context *ctx, uint32_t id, Job *job) {
         unsigned char record[COMMENTARY_RECORD_BYTES];
         if (in->substitute && gapless_end(in)) {
             if (!in->gapless_loop || frames) break;
-            if (in->commentary) in->commentary->next=0;
+            if (in->commentary) memset(&in->commentary->stream,0,sizeof(in->commentary->stream));
             gapless_reset(in); in->total_samples=0;
         }
         if (!in->substitute && in->gapless_loop && gapless_end(in)) { gapless_reset(in); in->total_samples=0; }
@@ -645,7 +646,8 @@ static void run_job(Context *ctx, uint32_t id, Job *job) {
         in->total_samples+=written;
         if (!r || !in->substitute) ++frames;
         if (r) { flags_result|=r; break; }
-        if (in->substitute && (!in_size || (!in->frames && in->commentary->next==in->commentary->blocks))) break;
+        if (in->substitute && (!in_size || (!in->frames && in->commentary &&
+            in->commentary->stream.next==commentary_clip_blocks(in->commentary->stream.clip)))) break;
         if (!RUN_MULTIPLE_FRAMES(f)) break;
     }
     free(joined);

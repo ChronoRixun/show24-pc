@@ -320,6 +320,16 @@ if (WIN32)
     target_link_libraries(file-mods-test PRIVATE bcrypt)
 endif()
 
+# The sinc decode fixture: 16 SCW1 records and their expected 48 kHz PCM (tests/data).
+add_executable(commentary-sinc-test EXCLUDE_FROM_ALL ../tests/test_commentary_sinc.c ../src/runtime_commentary.c)
+set_target_properties(commentary-sinc-test PROPERTIES C_STANDARD 11 C_EXTENSIONS OFF)
+target_compile_options(commentary-sinc-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+target_link_libraries(commentary-sinc-test PRIVATE -pthread)
+if (WIN32)
+    target_sources(commentary-sinc-test PRIVATE ../src/compat_win.c)
+    target_link_libraries(commentary-sinc-test PRIVATE bcrypt)
+endif()
+
 # Run with no arguments (synthetic images) or with the 1.00 and 1.21 eboot.bin paths (read only).
 add_executable(rtts-guard-test EXCLUDE_FROM_ALL ../tests/test_rtts_guard.c ../src/runtime_rtts_guard.c)
 set_target_properties(rtts-guard-test PROPERTIES C_STANDARD 11 C_EXTENSIONS OFF)

@@ -233,6 +233,15 @@ static void pxp_descriptor(unsigned mask) {
              PXP_FIRST,PXP_SECTOR,PXP_SECTOR+PXP_XVAG_BYTES);
     write_file("mods/Pilot/pxp.txt",text);
 }
+/* The second descriptor generation adds a mandatory interpolation line before FILES. */
+static void pxp_descriptor2(unsigned mask,const char *interp) {
+    char text[256];
+    snprintf(text,sizeof(text),"BBPXP2\tCUSA43942\t01.00\t00ce5101\nINTERP\t%s\nFILES\t%u\t%llu\t%llu\t%llu\t%llu\n"
+             "CLIP\t%d\t%d\t%d\t1\n",interp,mask,(unsigned long long)pxp_lengths[0],
+             (unsigned long long)pxp_lengths[1],(unsigned long long)pxp_lengths[2],
+             (unsigned long long)pxp_lengths[3],PXP_FIRST,PXP_SECTOR,PXP_SECTOR+PXP_XVAG_BYTES);
+    write_file("mods/Pilot/pxp.txt",text);
+}
 static void expect_pxp_generation(const char *guest,size_t offset,unsigned char generation) {
     unsigned char header[64]={0};
     int fd=(int)do_open(guest,0,0);
@@ -281,13 +290,44 @@ static void commentary_pack_tests(void) {
 
     set_env("BB_MODS_MANIFEST","mods/pilot.manifest");
     pxp_boot("01.00");
-    expect_pxp(1,"Commentary: BBPXP1 replacement commentary active (1 clips)");
+    expect_pxp(1,"Commentary: BBPXP1 replacement commentary active (1 clips, linear)");
     expect_pxp_generation("/app0/PS4/AUDIO/PXP1.SKX",31,2);
     puts("Commentary pack: new-layout descriptor turns the pack on, PXP1 serves .d/ bytes: PASS");
 
+    /* Second descriptor generation: sinc on, and linear still selectable. */
+    pxp_descriptor2(15,"1");
+    pxp_boot("01.00");
+    expect_pxp(1,"Commentary: BBPXP1 replacement commentary active (1 clips, sinc)");
+    if (commentary_interp_mode()!=COMMENTARY_INTERP_SINC) {
+        fprintf(stderr,"Unexpected interpolation mode %d\n",commentary_interp_mode());
+        exit(1);
+    }
+    pxp_descriptor2(15,"0");
+    pxp_boot("01.00");
+    expect_pxp(1,"Commentary: BBPXP1 replacement commentary active (1 clips, linear)");
+    if (commentary_interp_mode()!=COMMENTARY_INTERP_LINEAR) {
+        fprintf(stderr,"Unexpected interpolation mode %d\n",commentary_interp_mode());
+        exit(1);
+    }
+    pxp_descriptor2(15,"2");
+    pxp_boot("01.00");
+    expect_pxp(0,"Commentary: rejected PXP overlay group (descriptor); using stock files");
+    char text[256];
+    snprintf(text,sizeof(text),"BBPXP2\tCUSA43942\t01.00\t00ce5101\nFILES\t15\t%llu\t%llu\t%llu\t%llu\n"
+             "CLIP\t%d\t%d\t%d\t1\n",(unsigned long long)pxp_lengths[0],(unsigned long long)pxp_lengths[1],
+             (unsigned long long)pxp_lengths[2],(unsigned long long)pxp_lengths[3],
+             PXP_FIRST,PXP_SECTOR,PXP_SECTOR+PXP_XVAG_BYTES);
+    write_file("mods/Pilot/pxp.txt",text);
+    pxp_boot("01.00");
+    expect_pxp(0,"Commentary: rejected PXP overlay group (descriptor); using stock files");
+    pxp_descriptor(15);
+    pxp_boot("01.00");
+    expect_pxp(1,"Commentary: BBPXP1 replacement commentary active (1 clips, linear)");
+    puts("Commentary pack: BBPXP2 selects sinc or linear, an unknown INTERP is rejected: PASS");
+
     set_env("BB_COMMENTARY_CODEC","1");
     pxp_boot("01.00");
-    expect_pxp(1,"Commentary: BBPXP1 replacement commentary active (1 clips)");
+    expect_pxp(1,"Commentary: BBPXP1 replacement commentary active (1 clips, linear)");
     expect_pxp_generation("/app0/PS4/AUDIO/PXP1.SKX",31,2);
     set_env("BB_COMMENTARY_CODEC","0");
     pxp_boot("01.00");
@@ -355,7 +395,7 @@ static void commentary_pack_tests(void) {
     expect_pxp(0,"Commentary: rejected PXP overlay group (pack version); using stock files");
     pxp_descriptor(15);
     pxp_boot("01.00");
-    expect_pxp(1,"Commentary: BBPXP1 replacement commentary active (1 clips)");
+    expect_pxp(1,"Commentary: BBPXP1 replacement commentary active (1 clips, linear)");
     expect_pxp_generation("/app0/PS4/AUDIO/PXP1.SKX",31,2);
     set_env("BB_MODS_MANIFEST",NULL);
     runtime_file_configure("game","user");

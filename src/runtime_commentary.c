@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "runtime.h"
 #include "runtime_commentary.h"
+#include "commentary_sinc_table.h"
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -15,6 +16,7 @@ static const uint32_t shard_ends[]={7178,62709,PXP_CLIPS};
 static const unsigned char selector[]={0xfe,0x71,0x05,0xf0};
 static const unsigned char stock_config[]={0xfe,0x70,0x05,0xf0};
 static uint32_t *clip_blocks;
+static int interp_mode;
 
 static uint16_t le16(const unsigned char *p) { return (uint16_t)(p[0]|p[1]<<8); }
 static uint32_t le32(const unsigned char *p) { return le16(p)|(uint32_t)le16(p+2)<<16; }
@@ -25,9 +27,16 @@ int commentary_selected(const unsigned char config[4]) {
 uint32_t commentary_clip_blocks(uint32_t id) {
     return clip_blocks && id<PXP_CLIPS ? clip_blocks[id] : 0;
 }
+int commentary_interp_mode(void) {
+    return interp_mode;
+}
+uint32_t commentary_record_clip(const unsigned char record[COMMENTARY_RECORD_BYTES]) {
+    return le32(record+4);
+}
 void commentary_pack_clear(void) {
     free(clip_blocks);
     clip_blocks=NULL;
+    interp_mode=COMMENTARY_INTERP_LINEAR;
 }
 
 static int read_at(int fd, void *buf, size_t size, uint64_t offset) {
@@ -257,10 +266,17 @@ int commentary_pack_validate(FILE *descriptor, unsigned mask, const int files[CO
                              const uint64_t stock_lengths[COMMENTARY_FILES], const char **reason) {
     char line[128];
     uint64_t fields[1+COMMENTARY_FILES], base[COMMENTARY_SHARDS+1]={0};
+    int interp=COMMENTARY_INTERP_LINEAR;
     *reason="descriptor";
     if (!mask || (mask&8 && mask!=15) || descriptor_line(descriptor,line)!=1) return 0;
-    if (strcmp(line,"BBPXP1\tCUSA43942\t01.00\t00ce5101")) {
-        if (!strncmp(line,"BBPXP1\t",7)) *reason="pack version";
+    if (!strcmp(line,"BBPXP1\tCUSA43942\t01.00\t00ce5101")) {
+        /* The original descriptor: linear interpolation. */
+    } else if (!strcmp(line,"BBPXP2\tCUSA43942\t01.00\t00ce5101")) {
+        if (descriptor_line(descriptor,line)!=1 ||
+            !decimal_fields(line,"INTERP",fields,1) || fields[0]>COMMENTARY_INTERP_SINC) return 0;
+        interp=(int)fields[0];
+    } else {
+        if (!strncmp(line,"BBPXP1\t",7) || !strncmp(line,"BBPXP2\t",7)) *reason="pack version";
         return 0;
     }
     if (descriptor_line(descriptor,line)!=1 ||
@@ -304,6 +320,7 @@ int commentary_pack_validate(FILE *descriptor, unsigned mask, const int files[CO
     if (status<0 || !clips) goto reject;
     free(table);
     clip_blocks=counts;
+    interp_mode=interp;
     *reason=NULL;
     return clips;
 reject:
@@ -358,22 +375,81 @@ static uint32_t record_crc(const unsigned char record[COMMENTARY_RECORD_BYTES]) 
     }
     return ~crc;
 }
+/* 43:128 windowed-sinc interpolation of one record's 344 stream samples.
+ *
+ * scipy's resample_poly samples the filter's output at input time m*43/128; this engine
+ * yields the output delayed by COMMENTARY_SINC_DELAY samples, so output n holds the
+ * filter output at m = n - DELAY. The padded filter's centre is at 1290, hence the tap
+ * for stream sample r (0..344 relative to the record, plus the lookahead; negative r
+ * reaches into the previous record's history) is
+ *     1290 + 43*(n - DELAY) - 128*r = 129 + 43*n - 128*r.
+ * The delay is the smallest for which every tap stays inside this record (its own
+ * lookahead sample included); the history is the smallest covering the negative taps. */
+static void interpolate_sinc(const int16_t source[COMMENTARY_IMA_SAMPLES],
+                             const int16_t history[COMMENTARY_SINC_HISTORY],
+                             int16_t out[COMMENTARY_BLOCK_SAMPLES])
+{
+    const int base=COMMENTARY_SINC_CENTER-COMMENTARY_SINC_DOWN*COMMENTARY_SINC_DELAY;
+    for (unsigned n=0; n<COMMENTARY_BLOCK_SAMPLES; ++n) {
+        const int first=base+COMMENTARY_SINC_DOWN*(int)n;
+        double sum=0.0;
+        for (int r=-COMMENTARY_SINC_HISTORY; r<COMMENTARY_IMA_SAMPLES; ++r) {
+            const int index=first-COMMENTARY_SINC_UP*r-COMMENTARY_SINC_PRE_PAD;
+            if ((unsigned)index<(unsigned)COMMENTARY_SINC_TAPS) {
+                const double value=r<0 ? history[r+COMMENTARY_SINC_HISTORY] : source[r];
+                /* Two statements keep the multiply and add separate (no fused op). */
+                const double term=commentary_sinc_taps[index]*value;
+                sum=sum+term;
+            }
+        }
+        /* Nearest integer, ties away from zero, then the s16 limit. */
+        int rounded=(int)(sum<0 ? sum-0.5 : sum+0.5);
+        if (rounded>32767) rounded=32767;
+        if (rounded<-32768) rounded=-32768;
+        out[n]=(int16_t)rounded;
+    }
+}
 int commentary_decode_record(const unsigned char record[COMMENTARY_RECORD_BYTES],
-                             int16_t pcm[COMMENTARY_BLOCK_SAMPLES],
-                             uint32_t *clip, uint32_t *index) {
+                             int16_t pcm[COMMENTARY_BLOCK_SAMPLES], int interp, uint32_t blocks,
+                             CommentaryStream *stream, uint32_t *clip, uint32_t *index,
+                             const char **reason) {
     *clip=le32(record+4);
     *index=le32(record+8);
-    if (memcmp(record,"SCW1",4) || le32(record+12)!=record_crc(record)) return 0;
-    int16_t source[COMMENTARY_IMA_SAMPLES];
-    if (!commentary_decode_ima(record+16,source)) return 0;
-    for (unsigned n=0;n<COMMENTARY_BLOCK_SAMPLES;++n) {
-        unsigned phase=n*(COMMENTARY_IMA_SAMPLES-1);
-        unsigned at=phase/COMMENTARY_BLOCK_SAMPLES;
-        int fraction=(int)(phase%COMMENTARY_BLOCK_SAMPLES);
-        int sample=source[at]*(COMMENTARY_BLOCK_SAMPLES-fraction)+source[at+1]*fraction;
-        /* Nearest integer, ties away from zero. */
-        int half=COMMENTARY_BLOCK_SAMPLES/2;
-        pcm[n]=(int16_t)((sample+(sample<0 ? -half : half))/COMMENTARY_BLOCK_SAMPLES);
+    if (memcmp(record,"SCW1",4) || le32(record+12)!=record_crc(record)) {
+        *reason="envelope, CRC or IMA header";
+        return 0;
     }
+    int16_t source[COMMENTARY_IMA_SAMPLES];
+    if (!commentary_decode_ima(record+16,source)) {
+        *reason="envelope, CRC or IMA header";
+        return 0;
+    }
+    if (*index>=blocks) {
+        *reason="undeclared clip or unexpected block";
+        return 0;
+    }
+    if (stream->started && (*clip!=stream->clip || *index!=stream->next)) {
+        *reason="undeclared clip or unexpected block";
+        return 0;
+    }
+    if (interp==COMMENTARY_INTERP_SINC) {
+        interpolate_sinc(source,stream->history,pcm);
+    } else {
+        for (unsigned n=0;n<COMMENTARY_BLOCK_SAMPLES;++n) {
+            unsigned phase=n*(COMMENTARY_IMA_SAMPLES-1);
+            unsigned at=phase/COMMENTARY_BLOCK_SAMPLES;
+            int fraction=(int)(phase%COMMENTARY_BLOCK_SAMPLES);
+            int sample=source[at]*(COMMENTARY_BLOCK_SAMPLES-fraction)+source[at+1]*fraction;
+            /* Nearest integer, ties away from zero. */
+            int half=COMMENTARY_BLOCK_SAMPLES/2;
+            pcm[n]=(int16_t)((sample+(sample<0 ? -half : half))/COMMENTARY_BLOCK_SAMPLES);
+        }
+    }
+    memcpy(stream->history,source+COMMENTARY_IMA_SAMPLES-1-COMMENTARY_SINC_HISTORY,
+           sizeof(stream->history));
+    stream->started=1;
+    stream->clip=*clip;
+    stream->next=*index+1;
+    *reason=NULL;
     return 1;
 }

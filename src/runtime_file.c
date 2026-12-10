@@ -667,7 +667,8 @@ static void activate_commentary_pack(const char *serial,const char *version) {
     for (unsigned i=0;i<COMMENTARY_FILES;++i)
         if (original[i]!=fds[i]) close(original[i]);
     commentary_active=1;
-    printf("Commentary: BBPXP1 replacement commentary active (%d clips)\n",clips);
+    printf("Commentary: BBPXP1 replacement commentary active (%d clips, %s)\n",clips,
+           commentary_interp_mode()==COMMENTARY_INTERP_SINC ? "sinc" : "linear");
     return;
 reject:
     if (descriptor) fclose(descriptor);

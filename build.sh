@@ -32,6 +32,16 @@ MINGW*|MSYS*)
     fi
     cp out/gpu/bb-probe.exe out/gpu/bb-gpu-capabilities.exe out/gpu/bb-play.exe out/
     echo "Built $PWD/out/bb-probe.exe"
+    if [[ ${1:-} == --test ]]; then
+        # The CMake test targets are the Windows form of the section below; they need no
+        # GPU device. ajm-test's no-argument run uses its synthetic ATRAC9 fixture.
+        ninja -C out/gpu file-mods-test commentary-sinc-test rtts-guard-test ajm-test >/dev/null
+        (mod_fixture=$(mktemp -d); trap 'rm -rf -- "$mod_fixture"' EXIT
+         out/gpu/file-mods-test.exe "$(cygpath -w "$mod_fixture")")
+        out/gpu/commentary-sinc-test.exe tests/data
+        out/gpu/rtts-guard-test.exe
+        out/gpu/ajm-test.exe
+    fi
     exit 0
     ;;
 esac
@@ -104,13 +114,20 @@ fi
 echo "Built $PWD/out/bb-probe"
 # GPU check for run.sh (live_resolution=auto): links only the Vulkan loader.
 "$CC" -std=c11 -O2 -Wall -Wextra -Werror tools/gpu_capabilities.c "${libraries[@]}" -o out/bb-gpu-capabilities
+if [ -n "${MSYSTEM:-}" ]; then
+    compat=(src/compat_win.c -lbcrypt)
+else
+    compat=()
+fi
 if [[ ${1:-} == --test ]]; then
     "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -pthread "${includes[@]}" -I. -Isrc tests/test_pad.c "${libraries[@]}" -o out/pad-test
     out/pad-test
     "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -pthread -I. -Isrc tests/test_runtime.c "${runtime[@]}" out/libatrac9.a -lm "${gpu[@]}" "${libraries[@]}" -o out/runtime-test
     out/runtime-test
-    "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -pthread -Isrc tests/test_file_mods.c src/runtime_commentary.c -o out/file-mods-test
+    "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -pthread -Isrc tests/test_file_mods.c src/runtime_commentary.c "${compat[@]}" -o out/file-mods-test
     (mod_fixture=$(mktemp -d); trap 'rm -rf -- "$mod_fixture"' EXIT; out/file-mods-test "$mod_fixture")
+    "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -pthread -Isrc tests/test_commentary_sinc.c src/runtime_commentary.c "${compat[@]}" -o out/commentary-sinc-test
+    out/commentary-sinc-test tests/data
     "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -pthread -I. -Isrc tests/test_sema.c "${runtime[@]}" out/libatrac9.a -lm "${gpu[@]}" "${libraries[@]}" -o out/sema-test
     out/sema-test
     "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -pthread -I. -Isrc tests/test_ajm.c "${runtime[@]}" out/libatrac9.a -lm "${gpu[@]}" "${libraries[@]}" -o out/ajm-test
