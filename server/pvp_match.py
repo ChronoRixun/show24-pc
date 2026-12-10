@@ -2,6 +2,8 @@
 
 import asyncio
 import base64
+import contextvars
+import copy
 import hashlib
 import hmac
 import http.client
@@ -21,7 +23,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from uuid import UUID
-from threading import BoundedSemaphore
+from threading import BoundedSemaphore, Lock
 from urllib.parse import parse_qs
 
 RECORD_SIZE = 170
@@ -51,7 +53,23 @@ DD_STADIUM_IDS = (*range(30), 77)
 # The 01.00 and 01.21 stadium records at VA 0x2c0a0e0 name id 99 MILB_SWP (Shield Woods Park).
 SHIELD_WOODS_PARK = 99
 DD_EVENT_STADIUM_IDS = (*DD_STADIUM_IDS, SHIELD_WOODS_PARK)
-DD_EXCHANGE_WAIT, DD_EXCHANGE_POLL = 18.0, 0.5
+# The DD squad exchange (exchange_dd_squads) waits DD_EXCHANGE_WAIT for both squads and both ready
+# marks. The upload is sent once; only an unanswered one (a timeout or a dropped connection), a rate
+# limit (429) or a service error (5xx) is sent again, after DD_EXCHANGE_RETRY doubling to
+# DD_EXCHANGE_RETRY_MAX: on a phone hotspot about one pairing call in three went unanswered. While it
+# waits for the peer's squad or ready mark the exchange polls every DD_EXCHANGE_POLL, and every
+# DD_EXCHANGE_POLL_MISSED after a poll that got no usable answer (each call is a new TCP and TLS
+# connection, and a carrier path dropped new connections when they came every half second). 45 s
+# fits three calls at their full timeout (PAIRING_CONNECT_TIMEOUT + PAIRING_READ_TIMEOUT); the 01.00
+# server code is part of the pairing identity, so both copies of a match run these same values. The
+# squad calls do not refresh the pairing game's idle timer (60 s on the service), so the exchange
+# heartbeats the game every DD_EXCHANGE_HEARTBEAT.
+DD_EXCHANGE_WAIT = 45.0
+DD_EXCHANGE_POLL, DD_EXCHANGE_POLL_MISSED = 2.0, 4.0
+DD_EXCHANGE_RETRY, DD_EXCHANGE_RETRY_MAX = 1.0, 4.0
+DD_EXCHANGE_HEARTBEAT = 15.0
+# The heartbeat that confirms the DD peer once the runtime took the fixture asks again for this long.
+DD_CONFIRM_WAIT = 20.0
 MODE_LABEL = {MODE: 'Online Rated', DD_CASUAL: 'DD Casual', DD_FRIEND: 'DD Friend', DD_RANKED: 'DD Ranked',
               DD_EVENTS: 'DD Events', DD_BR: 'DD Battle Royale'}
 EVENT_MENU_WINDOW = 900     # an Events search must follow the Events screen (arena_events.*) within this
@@ -62,7 +80,22 @@ SHARED_ACCOUNT_ID = 0x0123456789abcdef
 LOCAL_ACCOUNT_ID = SHARED_ACCOUNT_ID
 H2H_PORT = 3450
 VIRTUAL_PEER = '127.77.77.77'
-FIXTURE_WAIT = 3.0
+# A searching host heartbeats its waiting pairing game every SEARCH_HEARTBEAT (the service drops a game
+# after 60 s without one) and reads the open games of its queue every SEARCH_LIST, checked after each
+# heartbeat, so in practice with every heartbeat (with the search backoff, SEARCH_BACKOFF_MAX, while
+# the service does not answer). Each call is a new TCP and TLS connection; it was 1 s and 3 s.
+# The cost is join latency: a player who joins a waiting host is seen by the host's next heartbeat,
+# up to SEARCH_HEARTBEAT later (the joiner meanwhile waits in its squad exchange or for the relay),
+# and two hosts that created games at the same moment see the older one up to SEARCH_LIST later.
+SEARCH_HEARTBEAT, SEARCH_LIST = 5.0, 5.0
+# Once a match is found each copy publishes its fixture and waits for its engine (the relay tunnel) to
+# take it. The joiner's fixture is only taken after the host has heard of the join, published its own
+# fixture and registered with the relay, which needs the host's next heartbeat (up to SEARCH_HEARTBEAT
+# later) plus the relay setup on a phone link: FIXTURE_WAIT_JOIN. A host only waits on the fixture it
+# already published, so FIXTURE_WAIT_HOST is shorter. The DD modes wait in their squad exchange first
+# (DD_EXCHANGE_WAIT), so they may use these same waits; the fixture's own lifetime is unchanged.
+FIXTURE_WAIT_JOIN = SEARCH_HEARTBEAT + 5.0
+FIXTURE_WAIT_HOST = 8.0
 FIXTURE_LIFETIME = 300
 SEARCH_LIFETIME = 600
 # Beta 1 abandoned-match rule (work/pvp-friend/beta1-open-items.md): an open match that receives no
@@ -333,7 +366,8 @@ class ArenaMenuContext:
         elif (0 < self.step < len(self.SEQUENCE) and name == self.SEQUENCE[self.step]
               and now < self.until and (name != 'playnow_settings.view' or args.get('type') == 'GLOBAL')):
             self.step += 1
-        else:
+        # A friend-list refresh also reads the block list. Only the expected read advances the sequence.
+        elif name != 'player.get_block_list':
             self.step = 0
 
     def take(self):
@@ -464,8 +498,11 @@ SETTLE_POLL = 2.0
 SETTLE_POLL_MAX = 15.0
 SETTLE_BACKOFF = 1.5
 SETTLE_STOP_POLLS = 3     # polls SETTLE_POLL apart after an orderly stop began
-# A stop waits this long for settlements: a report with its retries and the last polls, every call at
-# its full 5 s timeout, take 38 s. The launcher waits olserver.LAUNCHER_STOP_WAIT (75 s) in all.
+# A stop waits this long for settlements. Calls started once the stop began take at most
+# PAIRING_SHUTDOWN_TIMEOUT (4 s); one call started before it may still run its normal budget
+# (PAIRING_CONNECT_TIMEOUT + PAIRING_READ_TIMEOUT, 15 s). The worst case, that call as the first report,
+# two more reports, the pauses between them and the last polls, takes 15 + 2 + 4 + 2 + 4 + 3 * 4 + 2 * 2
+# = 43 s. The launcher waits olserver.LAUNCHER_STOP_WAIT (75 s) in all.
 SETTLE_STOP_WAIT = 45.0
 PEER_DEPARTURE_REASONS = ('quit_on', 'forfeit_on', 'concede_on', 'disconnected_on')
 
@@ -814,8 +851,34 @@ FRIEND_GAME_KIND = 9                          # 0xcfa654: SetupArenaFriend
 FRIEND_ID = re.compile('[a-f0-9]{16}')
 PLAYER_NAME = re.compile(r'[A-Za-z0-9_-]{3,16}')
 FRIEND_ENGAGED_LIFETIME = 600
+# The friend task runs a round every FRIEND_LOBBY_POLL (every second while a challenge is in flight);
+# a round only calls the service for what is due. In menus (Play online on, no search or match) the
+# presence heartbeat (or, with legacy signals, the lobby game's) goes out every FRIEND_IDLE_HEARTBEAT,
+# right away when it carries news (a status change or knocks to dismiss), and one round after a
+# heartbeat that got no answer (then with the poll backoff); the friend list is read every
+# FRIEND_ROSTER_POLL (rounds fall due 14-16 s apart), and at once when the game asks for it (sign-in,
+# and after this server's "list changed" push). Each call is a new TCP and TLS connection, and on a
+# phone the carrier path drops bursts of them: menus opened about 40 a minute with a 2 s heartbeat and
+# a 6 s list, now about 7.
+# Worst cases in menus (docs/pvp-24.md, "Friend timing"):
+# - a knock (another player's challenge) is seen up to FRIEND_IDLE_HEARTBEAT plus one round after
+#   it was sent. The service keeps a knock for 30 s (its KNOCK_TTL), so a heartbeat that gets no
+#   answer in that window can lose it: the challenger's FRIEND_KNOCK_ANSWER then ends the challenge
+#   as unavailable and its player can send it again;
+# - a friend who came online (or whose status changed) is listed up to FRIEND_ROSTER_POLL later;
+# - a friend who closed the game without deleting its presence stays listed up to the service's
+#   60 s idle timeout plus FRIEND_ROSTER_POLL.
 FRIEND_LOBBY_POLL = 2.0
-FRIEND_ROSTER_POLL = 6.0
+FRIEND_IDLE_HEARTBEAT = 20.0
+FRIEND_ROSTER_POLL = 14.0
+# While this copy searches, exchanges squads or plays, the friend presence heartbeat (a service with
+# statuses keeps the presence listed as in a game) and a challenge's signalling game once the match was
+# found are asked only this often, not every FRIEND_LOBBY_POLL, and the list is not read: each call is
+# a new connection, and the match's own calls must get through on a carrier path that drops new
+# connections when they come too fast. The service drops a presence after 60 s without a heartbeat
+# (its idle timeout) and asks for one every 20 s; a presence that lapsed anyway is registered again
+# when the player is free (friend_register).
+FRIEND_BUSY_HEARTBEAT = 20.0
 PUSH_FRIENDS_CHANGED = 1                      # ClientInternalType: 0xae7d63 asks for the friend list again
 FRIEND_LIST_LIMIT = 50
 FRIEND_NOTE_LIMIT = 1400
@@ -1419,6 +1482,9 @@ class FriendDesk:
         self.lock = asyncio.Lock()
         self.rows = {}
         self.listed_at = 0.0
+        self.beat_at = 0.0          # when the last presence heartbeat went out (0: one is due)
+        self.beat_status = None     # the status it carried (None: none, or no heartbeat yet)
+        self.lobby_beat_at = 0.0    # when the legacy lobby game was last heartbeat or created
         self.engaged = None         # dict: role, game, peer, peer_name, uuid, accepted, until
         self.name_warned = False    # the game's own name differs from the pairing name (logged once)
         # Players met (a challenge with them accepted): name key -> tag, kept per service in the
@@ -1463,10 +1529,10 @@ class PairingResponseError(http.client.HTTPException):
     """The service returned a reply outside the client protocol limits."""
 
 
-def _time_left(deadline):
+def _time_left(deadline, stage='request'):
     remaining = deadline - time.monotonic()
     if remaining <= 0:
-        raise TimeoutError('pairing request deadline exceeded')
+        raise TimeoutError(f'pairing {stage} deadline exceeded')
     return remaining
 
 
@@ -1481,7 +1547,7 @@ def _pairing_addresses(host, port, deadline):
         pass
     # System DNS calls cannot be interrupted. Bound both the caller and the number
     # of lookups that can still be running after a caller has timed out.
-    if not _dns_slots.acquire(timeout=_time_left(deadline)):
+    if not _dns_slots.acquire(timeout=_time_left(deadline, 'DNS')):
         raise TimeoutError('pairing DNS deadline exceeded')
     try:
         lookup = _dns_pool.submit(socket.getaddrinfo, host, port, family=socket.AF_INET, type=socket.SOCK_STREAM)
@@ -1489,7 +1555,7 @@ def _pairing_addresses(host, port, deadline):
         _dns_slots.release()
         raise
     lookup.add_done_callback(lambda _: _dns_slots.release())
-    return lookup.result(timeout=_time_left(deadline))
+    return lookup.result(timeout=_time_left(deadline, 'DNS'))
 
 
 class PairingAnswer(dict):
@@ -1540,13 +1606,102 @@ class _PairingSocket(io.RawIOBase):
         super().close()
 
 
-class PairingClient:
-    """Blocking client for the pairing API (one request per connection, JSON in and out)."""
+# Pairing call budgets. Every call opens its own connection (DNS, TCP, TLS 1.3 and the pin check). On a
+# phone hotspot about one call in three ran past the old 5 s all-in deadline, so a normal call now has
+# PAIRING_CONNECT_TIMEOUT to connect and then PAIRING_READ_TIMEOUT for the request and the whole reply.
+# Calls made once an orderly stop began (Matcher.call: Config.shutting_down or Config.stopping) have one
+# all-in PAIRING_SHUTDOWN_TIMEOUT instead, so the stop still fits SETTLE_STOP_WAIT and the launcher's
+# olserver.LAUNCHER_STOP_WAIT.
+PAIRING_CONNECT_TIMEOUT = 10.0
+PAIRING_READ_TIMEOUT = 5.0
+PAIRING_SHUTDOWN_TIMEOUT = 4.0
+PAIRING_COUNT_WINDOW = 60.0
 
-    def __init__(self, host, port, source=None, timeout=5.0, tls=None):
+
+class PairingLinks:
+    """What the pairing connections of one PairingClient share (its shortened copies too; calls run
+    in worker threads, so all of it is behind one lock).
+
+    TLS session reuse: the session of the last answered call is offered by the next connection, which
+    then skips the certificate exchange of a full handshake. Each session is offered once (taken out,
+    then replaced by the session of the connection that offered it). The pin is checked on every
+    connection, a resumed one included: a resumed session still presents the certificate it was made
+    with, and one that does not ends the call and turns reuse off for this client.
+
+    The connection count: TCP connections opened per PAIRING_COUNT_WINDOW (attempts, answered or
+    not, since a carrier path limits the attempts), and how many of them resumed a TLS session."""
+
+    def __init__(self):
+        self.lock = Lock()
+        self.context = self.session = None
+        self.reuse = True
+        self.start, self.opened, self.resumed, self.counted = None, 0, 0, []
+
+    def take_session(self, context):
+        with self.lock:
+            session, self.session = self.session, None
+            return session if self.reuse and self.context is context else None
+
+    def keep_session(self, context, session):
+        if session is None:
+            return
+        with self.lock:
+            if self.reuse:
+                self.context, self.session = context, session
+
+    def stop_reuse(self):
+        with self.lock:
+            self.reuse, self.session = False, None
+
+    def _roll(self, now):
+        if self.start is not None and now - self.start >= PAIRING_COUNT_WINDOW:
+            self.counted.append((self.opened, self.resumed))
+            self.start, self.opened, self.resumed = None, 0, 0
+
+    def count(self, *, resumed=False):
+        """One connection attempt (``resumed``: one that resumed a TLS session, counted already)."""
+        with self.lock:
+            now = time.monotonic()
+            self._roll(now)
+            if resumed:
+                self.resumed += 1
+                return
+            if self.start is None:
+                self.start = now
+            self.opened += 1
+
+    def counts(self):
+        """(opened, resumed) of every window that ended since the last call; never an empty window."""
+        with self.lock:
+            self._roll(time.monotonic())
+            counted, self.counted = self.counted, []
+            return counted
+
+
+class PairingClient:
+    """Blocking client for the pairing API (one request per connection, JSON in and out).
+
+    A call has ``connect_timeout`` for DNS, TCP, TLS and the pin, then ``read_timeout`` for the request
+    and its reply. ``timeout`` (None by default) replaces both with one all-in deadline per call."""
+
+    def __init__(self, host, port, source=None, timeout=None, tls=None, *,
+                 connect_timeout=PAIRING_CONNECT_TIMEOUT, read_timeout=PAIRING_READ_TIMEOUT):
         self.host, self.port, self.timeout = host, port, timeout
+        self.connect_timeout, self.read_timeout = connect_timeout, read_timeout
         self.source = (source, 0) if source else None
         self.tls = tls                   # an ssl context from tls_context(), or None (loopback HTTP)
+        self.links = PairingLinks()      # shared with shortened() copies
+
+    @property
+    def longest(self):
+        """The longest one call can take."""
+        return self.timeout if self.timeout is not None else self.connect_timeout + self.read_timeout
+
+    def shortened(self, timeout):
+        """This client with one all-in deadline of at most ``timeout`` seconds per call."""
+        short = copy.copy(self)
+        short.timeout = min(timeout, self.longest)
+        return short
 
     def connect(self, deadline):
         last_error = OSError('no address for the pairing service')
@@ -1554,26 +1709,35 @@ class PairingClient:
             sock = None
             try:
                 sock = socket.socket(family, kind, protocol)
-                sock.settimeout(_time_left(deadline))
+                sock.settimeout(_time_left(deadline, 'connect'))
                 if self.source is not None:
                     sock.bind(self.source)
+                self.links.count()
                 sock.connect(address)
             except OSError as error:
                 if sock is not None:
                     sock.close()
                 last_error = error
-                _time_left(deadline)
+                _time_left(deadline, 'connect')
                 continue
             try:
                 if self.tls is None:
                     connection = http.client.HTTPConnection(self.host, self.port)
                 else:
-                    sock.settimeout(_time_left(deadline))
-                    sock = self.tls.wrap_socket(sock, server_hostname=self.host)
+                    sock.settimeout(_time_left(deadline, 'connect'))
+                    sock = self.tls.wrap_socket(sock, server_hostname=self.host,
+                                                session=self.links.take_session(self.tls))
+                    if sock.session_reused:
+                        self.links.count(resumed=True)
                     pin = getattr(self.tls, 'pvp_pin', None)
                     if pin:
-                        presented = hashlib.sha256(sock.getpeercert(binary_form=True) or b'').hexdigest()
-                        if presented != pin:
+                        # Every connection, a resumed one too: its session keeps the certificate it was made with.
+                        certificate = sock.getpeercert(binary_form=True)
+                        if not certificate and sock.session_reused:
+                            self.links.stop_reuse()
+                            raise ssl.SSLError('a resumed pairing TLS session shows no certificate to pin; '
+                                               'session reuse is off for this service')
+                        if hashlib.sha256(certificate or b'').hexdigest() != pin:
                             raise ssl.SSLError('the pairing service certificate does not match SHOW24_PVP_TLS_PIN')
                     connection = http.client.HTTPSConnection(self.host, self.port, context=self.tls)
                 connection.sock = sock
@@ -1584,7 +1748,8 @@ class PairingClient:
         raise last_error
 
     def request(self, method, path, body=None, token=None):
-        deadline = time.monotonic() + self.timeout
+        started = time.monotonic()
+        deadline = started + (self.timeout if self.timeout is not None else self.connect_timeout)
         headers = {'Accept': 'application/json', 'Connection': 'close'}
         payload = None
         if body is not None:
@@ -1593,7 +1758,10 @@ class PairingClient:
         if token is not None:
             headers['Authorization'] = f'Bearer {token}'
         connection = self.connect(deadline)
+        tls_sock = connection.sock if self.tls is not None else None
         try:
+            if self.timeout is None:
+                deadline = time.monotonic() + self.read_timeout     # connected: the read budget starts
             try:
                 peer = connection.sock.getpeername()[0]
             except (OSError, IndexError, TypeError, AttributeError):
@@ -1603,6 +1771,10 @@ class PairingClient:
             # Retain ownership of the socket for the one reply, including its body.
             with http.client.HTTPResponse(connection.sock, method=method) as response:
                 response.begin()
+                if tls_sock is not None:
+                    # Taken once the reply began (the session then holds the ticket the service sent after
+                    # the handshake) and before reading the body, which closes the socket.
+                    self.links.keep_session(self.tls, tls_sock.session)
                 limit = MAX_PAIRING_JSON
                 if response.length is not None and response.length > limit:
                     raise PairingResponseError('pairing response exceeds the JSON byte budget')
@@ -1899,13 +2071,16 @@ class Config:
         self.service, self.identity, self.name = service, identity, name
         self.bind, self.port, self.ticket = bind, port, ticket
         self.build, self.innings, self.tls, self.on_settled = build, innings, tls, on_settled
-        self.poll, self.list_every = 1.0, 3.0
-        self.fixture_wait = FIXTURE_WAIT
+        self.poll, self.list_every = SEARCH_HEARTBEAT, SEARCH_LIST
+        self.fixture_wait = None     # None: the role-specific wait (FIXTURE_WAIT_JOIN / FIXTURE_WAIT_HOST)
         self.board = FixtureBoard()
         self.game_control = GameControlBoard(bind, port, build)
         self.search_owner = None
         self.settling = set()
         self.stopping = asyncio.Event()     # set by an orderly stop: settlements poll once more and end
+        # Set as an orderly stop begins (olserver.stop_service, before the game connections close):
+        # pairing calls from then on use the short PAIRING_SHUTDOWN_TIMEOUT.
+        self.shutting_down = False
         self.dd_data_hash = None
         # The same data without SHOW24_PVP_INNINGS, for the DD friend queues (set by from_environment
         # and olserver.pvp_configuration; a configuration without it uses dd_data_hash).
@@ -1916,6 +2091,7 @@ class Config:
         self.ranked_prepare = None
         self.friend = None          # a FriendDesk when friend games are enabled
         self.friend_poll, self.friend_roster_poll = FRIEND_LOBBY_POLL, FRIEND_ROSTER_POLL
+        self.friend_heartbeat = FRIEND_IDLE_HEARTBEAT
         self.relay_hosts = ()       # SHOW24_PVP_RELAY_HOSTS: relays allowed besides the service host
         # SHOW24_PVP_DD_EVENTS: an object with prepare() -> {'event': {...}, 'run': n, 'frozen': (snapshot,
         # squad)} and validate_peer(event_id, snapshot), both raising ValueError with a player message.
@@ -1928,6 +2104,14 @@ class Config:
         # The last abandoned match ({"state": "abandoned", ...}) for GET /__pvp/match; None when there
         # is none. Set by Matcher.control_abandoned, cleared when the next match session opens.
         self.abandoned = None
+
+    def fixture_wait_for(self, role):
+        """How long ``role`` ('host' or 'join') waits for its engine to take the published fixture.
+        Tests may set ``fixture_wait`` to one value for every role; the default is role-specific
+        (a joiner waits for the host's next heartbeat plus relay setup, FIXTURE_WAIT_JOIN)."""
+        if self.fixture_wait is not None:
+            return self.fixture_wait
+        return FIXTURE_WAIT_HOST if role == 'host' else FIXTURE_WAIT_JOIN
 
     def identity_for_mode(self, mode, key=None, *, innings=None):
         """The pairing identity of a queue. A friend match lives in a queue only the two
@@ -2027,6 +2211,65 @@ def squad_summary(squad):
     return f'{(name or "Squad")!r} (first starter {starter!r})'
 
 
+def retryable(status):
+    """A pairing call worth asking again: unanswered (0: a timeout, a refused or dropped connection),
+    rate limited (429) or a service error (5xx)."""
+    return status in (0, 429) or status >= 500
+
+
+def malformed(answer):
+    """A reply Matcher.call mapped to status 0 because the service answered outside the protocol
+    (PairingResponseError: not JSON, not an object, over the size limits). Not a network loss."""
+    error = answer.get('error') if isinstance(answer, dict) else None
+    return isinstance(error, dict) and error.get('code') == PairingResponseError.__name__
+
+
+# Background polls (the search, the friend presence and lobby) back off while the pairing service does
+# not answer: each round with no answer doubles the wait from POLL_BACKOFF up to the poll's cap, and any
+# answer resets it. The search caps lower: a player who joined this copy's game waits in the squad
+# exchange (DD_EXCHANGE_WAIT) until the host's heartbeat sees the match.
+POLL_BACKOFF, POLL_BACKOFF_MAX, SEARCH_BACKOFF_MAX = 2.0, 15.0, 8.0
+# The PollBackoff of the poll round the current task runs (set by Matcher.search and friend_presence in
+# their own tasks); Matcher.call notes each status in it.
+_POLL_ROUND = contextvars.ContextVar('pairing_poll_round', default=None)
+
+
+class PollBackoff:
+    """Spacing of one background poll while the pairing service does not answer. Matcher.call notes
+    every status of the round; delay() ends the round. A round with an answer (any status but the
+    retryable ones) resets the backoff; a round with only unanswered calls lengthens it. One log line
+    when a streak starts, and one when a streak of two rounds or more ends."""
+
+    def __init__(self, log, what, cap=POLL_BACKOFF_MAX):
+        self.log, self.what, self.cap = log, what, cap
+        self.streak, self.answered, self.missed = 0, False, None
+
+    def note(self, status, answer=None):
+        if retryable(status):
+            if self.missed is None:
+                error = answer.get('error') if isinstance(answer, dict) else None
+                self.missed = (error.get('code') if isinstance(error, dict) else None) or status
+        else:
+            self.answered = True
+
+    def delay(self, normal):
+        """The wait before the next round (``normal`` while the service answers)."""
+        answered, missed = self.answered, self.missed
+        self.answered, self.missed = False, None
+        if answered:
+            if self.streak > 1:
+                self.log(f'{self.what}: the pairing service answers again after {self.streak} unanswered rounds')
+            self.streak = 0
+        elif missed is not None:
+            self.streak += 1
+            if self.streak == 1:
+                self.log(f'{self.what}: the pairing service did not answer ({missed}); polling less often '
+                         f'until it does')
+        if not self.streak:
+            return normal
+        return max(normal, min(self.cap, POLL_BACKOFF * 2 ** (self.streak - 1)))
+
+
 class Matcher:
     """Pairing search owned by one main game connection."""
 
@@ -2044,12 +2287,15 @@ class Matcher:
         self.friend_task = None
         self.friend_stop = asyncio.Event()
         self.events_waiting = []        # players waiting in this copy's Events queue (the leaderboard)
+        self.matching = False           # found() runs: the squad exchange, then the match's heartbeat
 
     async def events_waiting_refresh(self):
         """Read the players waiting in the active event's queue (its open games on the pairing
         service) for the Events leaderboard, which shows them as rows (owner decision 2026-12-06:
         server-only, read-only; the Play button's quick search still joins the oldest). Empty when
         Events are off, the service cannot be read or nobody waits."""
+        if self.friend_busy():
+            return                      # no list reads during a search or match; the last list stays
         self.events_waiting = []
         info = self.cfg.events.active() if self.cfg.events is not None and hasattr(self.cfg.events, 'active') else None
         if not info:
@@ -2064,11 +2310,38 @@ class Matcher:
             return
         self.events_waiting = events_waiting_rows(answer.get('games'), info['id'], (self.game or (None,))[0])
 
+    def shutting_down(self):
+        """An orderly stop began (olserver.stop_service): calls take the short all-in timeout."""
+        stopping = getattr(self.cfg, 'stopping', None)
+        return bool(getattr(self.cfg, 'shutting_down', False) or stopping is not None and stopping.is_set())
+
     async def call(self, what, *args):
+        client = self.client
+        if self.shutting_down():
+            client = client.shortened(PAIRING_SHUTDOWN_TIMEOUT)
         try:
-            return await asyncio.to_thread(getattr(self.client, what), *args)
+            status, answer = await asyncio.to_thread(getattr(client, what), *args)
         except (OSError, http.client.HTTPException) as error:
-            return 0, {'error': {'code': type(error).__name__}}
+            status, answer = 0, {'error': {'code': type(error).__name__}}
+        poll = _POLL_ROUND.get()
+        if poll is not None:
+            poll.note(status, answer)
+        self.log_connections()
+        return status, answer
+
+    def log_connections(self):
+        """One line per PAIRING_COUNT_WINDOW in which this copy opened pairing connections."""
+        if not isinstance(self.client, PairingClient):
+            return
+        for opened, resumed in self.client.links.counts():
+            self.log(f'pairing service: {opened} new connection{"s" if opened != 1 else ""} in the last minute'
+                     + (f' ({resumed} resumed a TLS session)' if self.client.tls is not None else ''))
+
+    @staticmethod
+    def poll_delay(normal):
+        """The wait before the next round of the current task's background poll."""
+        poll = _POLL_ROUND.get()
+        return normal if poll is None else poll.delay(normal)
 
     async def refuse(self, reason):
         empty = bytes(16)
@@ -2201,6 +2474,8 @@ class Matcher:
         label = MODE_LABEL[req['mode']]
         settings = search_settings(req)
         deadline = time.monotonic() + SEARCH_LIFETIME
+        poll = _POLL_ROUND.set(PollBackoff(self.log, f'{label} search', SEARCH_BACKOFF_MAX))
+        unanswered_join = False
         try:
             if unreadable:
                 # This game's own challenge has settings this version cannot read, so it has no
@@ -2213,6 +2488,14 @@ class Matcher:
                 if status == 200:
                     await self.joined(req, answer)
                     return
+                if status == 0 and not malformed(answer) and not unanswered_join:
+                    # The join may have reached the service with its answer lost. The service names
+                    # neither the game nor its token anywhere else, so that game cannot be found or
+                    # released; its host waits for this copy until its own exchange or rendezvous
+                    # times out. The search goes on (docs/pvp-24.md, "Unanswered joins").
+                    unanswered_join = True
+                    self.log(f'{label}: a quick join got no answer; it may have taken a game this copy '
+                             'cannot see (logged once per search)')
                 if status == 404 and not self.stop_search.is_set():
                     status, answer = await self.call('create', identity, settings, self.name)
                     if status == 201:
@@ -2226,11 +2509,11 @@ class Matcher:
                             break
                         self.game = None
                         if not self.stop_search.is_set():
-                            status, answer = await self.call('join_game', identity, older, self.name, settings)
+                            status, answer = await self.join_older(identity, older, settings, label)
                             if status == 200:
                                 await self.joined(req, answer)
                                 return
-                await self.pause(self.cfg.poll)
+                await self.pause(self.poll_delay(self.cfg.poll))
             if not self.delivered and not self.stop_search.is_set():
                 await self.refuse(f'{label} search ended before a match was available')
         except (KeyError, ValueError, TypeError, OSError) as error:
@@ -2252,6 +2535,30 @@ class Matcher:
             if (req['mode'] == DD_FRIEND and desk is not None and desk.engaged is not None
                     and desk.engaged['uuid'] == req['friend_key']):
                 await self.friend_release()
+            _POLL_ROUND.reset(poll)
+
+    async def join_older(self, identity, older, settings, label):
+        """Join the older waiting game ``older`` (wait_as_host found it). An unanswered join may still
+        have reached the service, so before joining anything else this copy reads the open games:
+        while ``older`` is still listed the join did not land and it is asked once more (a join that
+        did land leaves the game matched and unlisted, so the second can never match a second game);
+        a game no longer listed may be held by this copy without its token, and the search goes on."""
+        status, answer = await self.call('join_game', identity, older, self.name, settings)
+        if status != 0 or malformed(answer) or self.stop_search.is_set():
+            return status, answer
+        listed, games = await self.call('list_games', identity)
+        open_ids = ({g.get('game_id') for g in games['games'] if isinstance(g, dict)}
+                    if listed == 200 and isinstance(games.get('games'), list) else None)
+        if open_ids is None:
+            self.log(f'{label}: a join of {older[:8]} got no answer and the open games could not be read')
+            return status, answer
+        if older not in open_ids:
+            self.log(f'{label}: a join of {older[:8]} got no answer and that game is no longer open; '
+                     'it may be held by this copy')
+            return status, answer
+        if self.stop_search.is_set():
+            return status, answer
+        return await self.call('join_game', identity, older, self.name, settings)
 
     def set_game(self, answer, role):
         game_id, token = answer['game_id'], answer[f'{role}_token']
@@ -2265,7 +2572,7 @@ class Matcher:
         game_id, token, _ = self.game
         next_list = time.monotonic() + self.cfg.list_every
         while not self.stop_search.is_set() and time.monotonic() < deadline:
-            await self.pause(self.cfg.poll)
+            await self.pause(self.poll_delay(self.cfg.poll))
             if self.stop_search.is_set():
                 return
             status, answer = await self.call('heartbeat', game_id, token)
@@ -2326,17 +2633,45 @@ class Matcher:
         br = req.get('br') if req is not None and req['mode'] == DD_BR else None
         frozen = req.get('frozen') if req is not None and req['mode'] in (DD_RANKED, DD_EVENTS, DD_BR) else None
         snapshot, own = frozen if frozen is not None else self.cfg.dd_freeze()
-        status, answer = await self.call('put_squad', game_id, token, snapshot)
-        if status != 200 or answer.get('stored') is not True:
-            raise ValueError(f'DD squad upload failed ({status})')
-        deadline = time.monotonic() + DD_EXCHANGE_WAIT
-        match = None
+        # Every call here may be asked again: the service keeps the first upload of a side and answers
+        # an identical one "stored" again (a different one is refused 409), a ready mark is a set
+        # member, and reading the peer's squad changes nothing. Only an unanswered call, a rate limit
+        # or a service error is asked again (retryable); any other refusal, a reply outside the
+        # protocol and a peer squad this copy refuses end the match as before.
+        now = time.monotonic()
+        deadline, beat = now + DD_EXCHANGE_WAIT, now + DD_EXCHANGE_HEARTBEAT
+        stored, match, misses = False, None, 0
+
+        async def ask(what, failure, valid):
+            """One exchange call: its answer, None to ask again, or ValueError."""
+            nonlocal misses
+            status, answer = await self.call(what, game_id, token, *((snapshot,) if what == 'put_squad' else ()))
+            if retryable(status) and not malformed(answer):
+                misses += 1
+                if misses == 1:
+                    error = answer.get('error')
+                    code = error.get('code') if isinstance(error, dict) else None
+                    self.log(f'DD squad exchange: {what} got no usable answer ({code or status}); asking again')
+                return None
+            if status != 200 or not valid(answer):
+                raise ValueError(f'{failure} ({status})')
+            misses = 0
+            return answer
+
         while not self.stop_search.is_set() and time.monotonic() < deadline:
-            if match is None:
-                status, answer = await self.call('peer_squad', game_id, token)
-                if status != 200 or 'peer_squad' not in answer:
-                    raise ValueError(f'DD squad download failed ({status})')
-                if answer['peer_squad'] is not None:
+            if time.monotonic() >= beat:
+                # Keep the pairing game alive while the exchange runs long.
+                status, _ = await self.call('heartbeat', game_id, token)
+                if status in (401, 403, 404):
+                    raise ValueError(f'DD peer left during the squad exchange ({status})')
+                beat = time.monotonic() + DD_EXCHANGE_HEARTBEAT
+            answer = True
+            if not stored:
+                answer = await ask('put_squad', 'DD squad upload failed', lambda a: a.get('stored') is True)
+                stored = answer is not None
+            if stored and match is None and answer is not None:
+                answer = await ask('peer_squad', 'DD squad download failed', lambda a: 'peer_squad' in a)
+                if answer is not None and answer['peer_squad'] is not None:
                     if event is not None:
                         # Both copies hold the same event rules (the queue is keyed by them): the peer's
                         # squad must satisfy them here too, or this copy refuses the match.
@@ -2352,19 +2687,29 @@ class Matcher:
                         # Both copies started from one DD save (the lan01 kits did): each side still
                         # plays its own squad, they are just the same squad.
                         self.log('DD squads are identical on both sides: the two copies share one DD save')
-            if match is not None and not self.stop_search.is_set():
-                status, answer = await self.call('ready_squad', game_id, token)
-                if status != 200 or type(answer.get('peer_ready')) is not bool:
-                    raise ValueError(f'DD squad readiness failed ({status})')
-                if answer['peer_ready']:
+            if match is not None and answer is not None and not self.stop_search.is_set():
+                answer = await ask('ready_squad', 'DD squad readiness failed',
+                                   lambda a: type(a.get('peer_ready')) is bool)
+                if answer is not None and answer['peer_ready']:
                     return match
-            await self.pause(DD_EXCHANGE_POLL)
+            if not stored:          # the upload got no usable answer: sent again with the backoff
+                wait = min(DD_EXCHANGE_RETRY_MAX, DD_EXCHANGE_RETRY * 2 ** (misses - 1))
+            else:                   # waiting on the peer's squad or ready mark
+                wait = DD_EXCHANGE_POLL_MISSED if misses else DD_EXCHANGE_POLL
+            await self.pause(wait)
         if not self.stop_search.is_set():
             raise ValueError('timed out waiting for both DD squads')
 
     async def found(self, req, peer_name, peer_settings, relay, answer):
         if self.stop_search.is_set():
             return
+        self.matching = True
+        try:
+            await self.found_match(req, peer_name, peer_settings, relay, answer)
+        finally:
+            self.matching = False
+
+    async def found_match(self, req, peer_name, peer_settings, relay, answer):
         game_id, token, role = self.game
         mode = req['mode']
         label = MODE_LABEL[mode]
@@ -2397,12 +2742,20 @@ class Matcher:
                 return
         self.cfg.board.publish(game_id, role, {key: relay[key] for key in ('port', 'credential')} | {'host': host})
         self.log(f'{label} fixture {game_id[:8]} published as {role}')
-        if not await self.cfg.board.wait_taken(game_id, self.stop_search, self.cfg.fixture_wait):
+        if not await self.cfg.board.wait_taken(game_id, self.stop_search, self.cfg.fixture_wait_for(role)):
             if not self.stop_search.is_set():
                 raise ValueError(f'runtime did not acknowledge the {label} fixture')
             return
         if dd is not None:
-            status, confirmed = await self.call('heartbeat', game_id, token)
+            # Asked again for DD_CONFIRM_WAIT while it gets no usable answer (retryable).
+            until, wait = time.monotonic() + DD_CONFIRM_WAIT, DD_EXCHANGE_RETRY
+            while True:
+                status, confirmed = await self.call('heartbeat', game_id, token)
+                if (self.stop_search.is_set() or not retryable(status) or malformed(confirmed)
+                        or time.monotonic() + wait >= until):
+                    break
+                await self.pause(wait)
+                wait = min(DD_EXCHANGE_RETRY_MAX, wait * 2)
             if self.stop_search.is_set():
                 return
             if status != 200 or confirmed.get('state') != 'matched':
@@ -2477,8 +2830,21 @@ class Matcher:
         self.friend_task = asyncio.create_task(self.friend_presence(desk))
 
     def friend_busy(self):
+        """A search, squad exchange or match runs on this copy: background polls quieten."""
         session = self.session
         return self.cfg.search_owner is not None or bool(session and not session.closed)
+
+    def friend_signal_due(self, engaged):
+        """Whether a step of the challenge's signalling game asks the service now: every round, but
+        once this copy found its match (the squad exchange, then the match) only every
+        FRIEND_BUSY_HEARTBEAT. The match's own calls then tell when the other copy leaves."""
+        if not self.matching:
+            return True
+        now = time.monotonic()
+        if now - engaged.get('quiet_at', -FRIEND_BUSY_HEARTBEAT) < FRIEND_BUSY_HEARTBEAT:
+            return False
+        engaged['quiet_at'] = now
+        return True
 
     async def friend_wait(self, seconds):
         try:
@@ -2488,6 +2854,8 @@ class Matcher:
 
     async def friend_presence(self, desk):
         identity = self.cfg.identity_for_mode(DD_FRIEND_LOBBY)
+        # This task's poll rounds (presence or lobby heartbeat, list, notes) back off while unanswered.
+        poll = _POLL_ROUND.set(PollBackoff(self.log, 'DD Friend ' + ('presence' if desk.use_notes else 'lobby')))
         try:
             while not self.friend_stop.is_set():
                 try:
@@ -2500,7 +2868,8 @@ class Matcher:
                     self.log(f'DD Friend presence step failed ({type(error).__name__}: {error})')
                 except (OSError, AttributeError, RuntimeError):
                     break                       # the game connection is gone
-                await self.friend_wait(min(1.0, self.cfg.friend_poll) if desk.engaged else self.cfg.friend_poll)
+                await self.friend_wait(self.poll_delay(min(1.0, self.cfg.friend_poll) if desk.engaged
+                                                       else self.cfg.friend_poll))
         finally:
             await self.friend_release()
             if desk.lobby is not None:
@@ -2513,6 +2882,7 @@ class Matcher:
             desk.presence = None
             desk.listed_at = 0.0
             desk.lobby, desk.rows, desk.owner = None, {}, None
+            _POLL_ROUND.reset(poll)
 
     @staticmethod
     def pairing_game(answer, role):
@@ -2524,7 +2894,7 @@ class Matcher:
 
     async def friend_step(self, desk, identity):
         engaged = desk.engaged
-        if engaged is not None:
+        if engaged is not None and self.friend_signal_due(engaged):
             await self.friend_engaged_step(desk, engaged)
         if self.friend_stop.is_set():
             return
@@ -2537,13 +2907,20 @@ class Matcher:
                                              self.name)
             if status == 201:
                 desk.lobby = self.pairing_game(answer, 'host')
+                desk.lobby_beat_at = time.monotonic()
                 self.log(f'DD Friend: listed as {self.name} ({desk.lobby[0][:8]})')
             return
         if self.friend_busy():
             await self.call('delete', *desk.lobby)
             desk.lobby = None
             return
+        now = time.monotonic()
+        if now - desk.lobby_beat_at < self.cfg.friend_heartbeat:
+            return                      # in menus every FRIEND_IDLE_HEARTBEAT (FRIEND_LOBBY_POLL)
+        desk.lobby_beat_at = now
         status, answer = await self.call('heartbeat', *desk.lobby)
+        if retryable(status):
+            desk.lobby_beat_at = 0.0    # unanswered: asked again next round, with the poll backoff
         if status in (401, 403, 404):
             desk.lobby = None
         elif status == 200 and answer.get('state') == 'matched':
@@ -2623,8 +3000,8 @@ class Matcher:
         """Refresh the list returned to the game at sign-in and on updates."""
         self.friend_seen()
         desk = self.friend_desk()
-        if desk is None:
-            return
+        if desk is None or self.friend_busy() and desk.listed_at:
+            return                      # a search or match keeps the last list (friend_update_list too)
         async with desk.lock:
             await self.friend_list(desk)
 
@@ -2682,7 +3059,10 @@ class Matcher:
                     self.log('DD Friend: the pairing service did not confirm this player\'s tag')
                     await self.call('delete_presence', *presence)
                     return
+                # A new presence is listed as available: its first heartbeat is due one interval later.
                 desk.presence = presence
+                desk.beat_at = time.monotonic()
+                desk.beat_status = PRESENCE_AVAILABLE if answer.get('status') == PRESENCE_AVAILABLE else None
                 statuses = answer.get('status') in (PRESENCE_AVAILABLE, PRESENCE_IN_GAME)
                 if statuses != desk.statuses:
                     desk.statuses = statuses
@@ -2697,7 +3077,7 @@ class Matcher:
             if now >= until:
                 del desk.retiring[game]
                 await self.call('delete', *game)
-        if desk.engaged is not None:
+        if desk.engaged is not None and self.friend_signal_due(desk.engaged):
             await self.friend_notes_step(desk, desk.engaged)
         if self.friend_stop.is_set():
             return
@@ -2713,11 +3093,21 @@ class Matcher:
             if desk.presence is None:
                 await self.friend_register(desk, identity)
                 return
-        dismiss, desk.dismiss = desk.dismiss[:FRIEND_DISMISS_LIMIT], desk.dismiss[FRIEND_DISMISS_LIMIT:]
         # With statuses the presence stays listed while busy ("In a game" on friends' lists); the
-        # service then refuses knocks to it, and this server takes none (below).
+        # service then refuses knocks to it, and this server takes none (below). The heartbeat goes out
+        # when the status changes or (in menus) knocks wait to be dismissed, and otherwise every
+        # FRIEND_BUSY_HEARTBEAT while busy and every FRIEND_IDLE_HEARTBEAT in menus (cfg.friend_heartbeat).
         extra = ((PRESENCE_IN_GAME if busy else PRESENCE_AVAILABLE),) if desk.statuses else ()
+        status_now = (extra or (None,))[0]
+        interval = FRIEND_BUSY_HEARTBEAT if busy else self.cfg.friend_heartbeat
+        news = desk.beat_status != status_now or (bool(desk.dismiss) and not busy)
+        if not news and now - desk.beat_at < interval:
+            return
+        desk.beat_at, desk.beat_status = now, status_now
+        dismiss, desk.dismiss = desk.dismiss[:FRIEND_DISMISS_LIMIT], desk.dismiss[FRIEND_DISMISS_LIMIT:]
         status, answer = await self.call('heartbeat_presence', *desk.presence, dismiss, *extra)
+        if retryable(status) and not busy:
+            desk.beat_at = 0.0          # unanswered in menus: asked again next round, with the poll backoff
         if status in (401, 403, 404):
             desk.presence = None
         elif status == 400 and extra:
@@ -3252,7 +3642,7 @@ class Matcher:
             if status == 200:
                 settlement = clean_settlement(answer.get('settlement'))
                 break
-            if status not in (0, 429) and status < 500:
+            if not retryable(status):
                 break
             if attempt < 2:
                 await asyncio.sleep(SETTLE_POLL)

@@ -16129,6 +16129,8 @@ def install_stop_signals(stop, log):
 
 async def stop_service(listeners, log, opts):
     STOPPING.set()
+    if hasattr(opts.get('pvp'), 'shutting_down'):
+        opts['pvp'].shutting_down = True    # pairing calls from now on use the short shutdown timeout
     if getattr(opts.get('pvp'), 'abandoned', None) is not None:
         opts['pvp'].abandoned = None    # GET /__pvp/match: an orderly stop clears an abandoned match
     for listener in listeners:
