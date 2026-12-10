@@ -362,6 +362,130 @@ static void commentary_pack_tests(void) {
     puts("Commentary pack: size, identity and pack-version mismatches are rejected, stock commentary: PASS");
 }
 
+/* Capture the engine log while configuring a manifest. */
+static void configure_capture(const char *records,char *text,size_t size) {
+    write_file("mods/.manifest",records);
+#ifdef _WIN32
+    assert(!_putenv("BB_MODS_MANIFEST=mods/.manifest"));
+#else
+    assert(!setenv("BB_MODS_MANIFEST","mods/.manifest",1));
+#endif
+    fflush(stdout);
+    fflush(stderr);
+    int saved_out=dup(1), saved_err=dup(2);
+    int log=open("mods-configure.log",O_WRONLY|O_CREAT|O_TRUNC,0644);
+    assert(saved_out>=0 && saved_err>=0 && log>=0 && dup2(log,1)>=0 && dup2(log,2)>=0);
+    runtime_file_configure("game","user");
+    fflush(stdout);
+    fflush(stderr);
+    assert(dup2(saved_out,1)>=0 && dup2(saved_err,2)>=0);
+    assert(!close(log) && !close(saved_out) && !close(saved_err));
+    FILE *f=fopen("mods-configure.log","rb");
+    assert(f);
+    size_t n=fread(text,1,size-1,f);
+    assert(!fclose(f));
+    text[n]=0;
+}
+#ifdef _WIN32
+/* Junctions need no privilege; a native symlink usually does. */
+static int make_link(const char *link,const char *target) {
+    char link_abs[1024], target_abs[1024];
+    if (!_fullpath(link_abs,link,sizeof(link_abs)) || !_fullpath(target_abs,target,sizeof(target_abs)))
+        return 0;
+    char command[2200];
+    snprintf(command,sizeof(command),"cmd /c mklink /J \"%s\" \"%s\" >nul 2>&1",link_abs,target_abs);
+    if (system(command)) return 0;
+    DWORD attributes=GetFileAttributesA(link_abs);
+    return attributes!=INVALID_FILE_ATTRIBUTES && (attributes&FILE_ATTRIBUTE_REPARSE_POINT)!=0;
+}
+#else
+static int make_link(const char *link,const char *target) {
+    char cwd[PATH_MAX], target_abs[1024];
+    if (!getcwd(cwd,sizeof(cwd))) return 0;
+    snprintf(target_abs,sizeof(target_abs),"%s/%s",cwd,target);
+    return !symlink(target_abs,link);
+}
+#endif
+/* A folder-backed F record merges into the guest path like an R directory
+ * redirect: pack files win, missing children come from stock, listings are
+ * the union, and later records still take precedence. */
+static void folder_source_tests(void) {
+    assert(!mkdir("game/heads",0755));
+    write_file("game/heads/A","stock A");
+    write_file("game/heads/B","stock B");
+    assert(!mkdir("mods/Pack/heads",0755) && !mkdir("mods/Pack/heads/newsub",0755));
+    write_file("mods/Pack/heads/A","pack A");
+    write_file("mods/Pack/heads/newsub/C","new C");
+    manifest("BBMODS1\nF\theads\tPack/heads\n");
+    expect_file("heads/A","pack A");
+    puts("Folder source: pack file served at the guest path: PASS");
+    expect_file("heads/B","stock B");
+    puts("Folder source: child missing from the pack folder falls back to stock: PASS");
+    expect_file("heads/newsub/C","new C");
+    puts("Folder source: child absent from stock is served from the pack folder: PASS");
+    expect_directory("heads",(const char *[]){"A","B","newsub"},(const unsigned char[]){8,8,4},3);
+    expect_directory("heads/newsub",(const char *[]){"C"},(const unsigned char[]){8},1);
+    puts("Folder source: listing is the union of stock and pack, no duplicates: PASS");
+
+    write_file("mods/Pack/heads/D","from folder");
+    write_file("mods/Pack/later","from later file");
+    write_file("mods/Pack/earlier","from earlier file");
+    manifest("BBMODS1\nF\theads\tPack/heads\nF\theads/D\tPack/later\n");
+    expect_file("heads/D","from later file");
+    expect_directory("heads",(const char *[]){"A","B","D","newsub"},(const unsigned char[]){8,8,8,4},4);
+    manifest("BBMODS1\nF\theads/D\tPack/earlier\nF\theads\tPack/heads\n");
+    expect_file("heads/D","from folder");
+    puts("Folder source: record order keeps later entries winning: PASS");
+
+    assert(!mkdir("mods/Elsewhere",0755));
+    write_file("mods/Elsewhere/secret","escape");
+    if (make_link("mods/Pack/heads/linkdir","mods/Elsewhere")) {
+        manifest("BBMODS1\nF\theads\tPack/heads\n");
+        assert(do_open("heads/linkdir/secret",0,0)==-EACCES);
+        GuestStat linkstat;
+        assert(do_stat("heads/linkdir",&linkstat)==-EACCES);
+        expect_directory("heads",(const char *[]){"A","B","D","newsub"},(const unsigned char[]){8,8,8,4},4);
+        puts("Folder source: a link inside the pack folder is not served: PASS");
+    } else
+        puts("Folder source: link-inside-pack test skipped (fixture could not create a link)");
+
+    assert(!mkdir("game/missingdir",0755));
+    write_file("game/missingdir/child","stock under missing");
+    char log[4096];
+    configure_capture("BBMODS1\nF\tmissingdir\tPack/absent-dir\n",log,sizeof(log));
+    assert(strstr(log,"Mods: loaded 1 overlay entries"));
+    assert(strstr(log,"Mods: missing source Pack/absent-dir for missingdir; falling back to stock"));
+    expect_file("missingdir/child","stock under missing");
+    expect_directory("missingdir",(const char *[]){"child"},(const unsigned char[]){8},1);
+    puts("Folder source: a missing folder source logs the fallback, manifest loads, stock served: PASS");
+
+    manifest("BBMODS1\nF\theads\tPack/heads\nF\theads/E\t.Pack/heads\n");
+    expect_file("heads/A","stock A");
+    expect_file("base","original");
+    puts("Folder source: a source starting with a dot is still rejected: PASS");
+
+    const int files[]={4095,4096};
+    for (size_t i=0;i<sizeof(files)/sizeof(*files);++i) {
+        size_t capacity=(size_t)(1+files[i])*32+64;
+        char *records=malloc(capacity);
+        assert(records);
+        size_t used=(size_t)snprintf(records,capacity,"BBMODS1\nF\theads\tPack/heads\n");
+        for (int n=0;n<files[i];++n)
+            used+=(size_t)snprintf(records+used,capacity-used,"F\tf%d\tPack/text\n",n);
+        configure_capture(records,log,sizeof(log));
+        free(records);
+        if (files[i]==4095) {
+            assert(strstr(log,"Mods: loaded 4096 overlay entries") && !strstr(log,"rejected invalid"));
+            expect_file("heads/A","pack A");
+        } else {
+            assert(strstr(log,"Mods: rejected invalid overlay manifest") && !strstr(log,"loaded"));
+            expect_file("heads/A","stock A");
+            expect_file("base","original");
+        }
+    }
+    puts("Folder source: 4,096 records load, 4,097 are rejected: PASS");
+}
+
 int main(int argc,char **argv) {
     assert(argc==2 && !chdir(argv[1]));
     assert(!mkdir("game",0755) && !mkdir("game/OLD",0755) && !mkdir("game/Cuba",0755));
@@ -506,5 +630,6 @@ int main(int argc,char **argv) {
     expect_long_stock_suffix_fallback();
 #endif
     commentary_pack_tests();
+    folder_source_tests();
     puts("Guest mod files: replacement, file and folder redirects, order, case, merged and virtual directories, read-only assets, writable saves, escape refusal PASS");
 }

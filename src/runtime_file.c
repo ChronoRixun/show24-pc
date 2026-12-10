@@ -283,7 +283,8 @@ static int game_path(const char *p) {
            (!strncmp(p,"/hostapp",8) && (!p[8] || p[8]=='/'));
 }
 /* Launcher manifests use slash-separated UTF-8 paths and one tab-delimited
- * record per entry. Both source roots are chosen by the host, not the pack. */
+ * record per entry. A source is a file or, for a directory-style F record,
+ * a folder. Both source roots are chosen by the host, not the pack. */
 #define MOD_PATH_LIMIT 480
 #define MOD_RULE_LIMIT 4096
 enum { MOD_SOURCE_MISSING=-1, MOD_SOURCE_FILE=0, MOD_SOURCE_DIRECTORY=1 };
@@ -480,7 +481,7 @@ static void configure_mods(const char *app0) {
         const int e=mod_source(line[0]=='F' ? mod_root : mod_game_root,source,"",
                                resolved,sizeof(resolved),&directory,NULL);
         if (e==ENOENT) directory=MOD_SOURCE_MISSING;
-        else if (e || (line[0]=='F' && directory==MOD_SOURCE_DIRECTORY)) goto invalid;
+        else if (e) goto invalid;
         if (count==capacity) {
             capacity=capacity ? capacity*2 : 16;
             ModRule *next=realloc(rules,capacity*sizeof(*rules));
@@ -757,7 +758,8 @@ static int lookup_read_path(const char *guest,char *out,size_t size,ModView *vie
     int mapped=0;
     if (selected) {
         const char *suffix=view->relative+selected->length;
-        const int file_rule=selected->kind=='F' || selected->directory==MOD_SOURCE_FILE;
+        const int file_rule=selected->directory==MOD_SOURCE_FILE ||
+            (selected->kind=='F' && selected->directory==MOD_SOURCE_MISSING);
         int source_missing=0;
         e=mod_source(selected->kind=='F' ? mod_root : mod_game_root,selected->source,
                      file_rule ? "" : suffix,out,size,&directory,&source_missing);
@@ -778,7 +780,7 @@ static int lookup_read_path(const char *guest,char *out,size_t size,ModView *vie
                 ? ENOENT : ENOTDIR;
         } else if (!e) {
             mapped=1;
-            view->redirected=selected->kind=='R' && directory;
+            view->redirected=directory;
         }
     } else {
         e=stock_path_info(guest,out,size,&directory);
