@@ -377,14 +377,21 @@ static uint32_t record_crc(const unsigned char record[COMMENTARY_RECORD_BYTES]) 
 }
 /* 43:128 windowed-sinc interpolation of one record's 344 stream samples.
  *
- * scipy's resample_poly samples the filter's output at input time m*43/128; this engine
- * yields the output delayed by COMMENTARY_SINC_DELAY samples, so output n holds the
- * filter output at m = n - DELAY. The padded filter's centre is at 1290, hence the tap
- * for stream sample r (0..344 relative to the record, plus the lookahead; negative r
- * reaches into the previous record's history) is
- *     1290 + 43*(n - DELAY) - 128*r = 129 + 43*n - 128*r.
- * The delay is the smallest for which every tap stays inside this record (its own
- * lookahead sample included); the history is the smallest covering the negative taps. */
+ * scipy's resample_poly samples the filter's output at input time m*43/128. It pre-pads
+ * the filter with (down - half_len % down) = 10 zeros and crops (half_len + 10)/down = 30
+ * output samples, so the padded filter's centre is at 1290 and the padded tap for stream
+ * sample r is 1290 + 43*n - 128*r at output sample n. This engine emits the output
+ * delayed by COMMENTARY_SINC_DELAY, i.e. output n holds resample_poly's sample n - DELAY,
+ * so (with r relative to the record, 0..344 including its own lookahead, and r<0 reading
+ * the previous record's history) the padded tap is 129 + 43*n - 128*r.
+ * The delay is the smallest for which no tap falls on an input sample past the record's
+ * lookahead: at n = 1023, r = 345 is padded tap 1290 + 43*(1023 - DELAY) - 128*345. With
+ * DELAY = 26 that is tap 1 (inside the filter) and with 27 it is -42. (Tap 1 of the padded
+ * filter is one of the 10 zero pre-pad coefficients, so DELAY = 26 would give the same
+ * numbers but would still touch an input sample the record does not carry.) The history
+ * H = 19 is the smallest covering the left side: at n = 0, r = -19 is padded tap 2561 and
+ * r = -20 is 2689, past the 2571-tap padded filter. Both bounds are asserted in
+ * tests/test_commentary_sinc.c. */
 static void interpolate_sinc(const int16_t source[COMMENTARY_IMA_SAMPLES],
                              const int16_t history[COMMENTARY_SINC_HISTORY],
                              int16_t out[COMMENTARY_BLOCK_SAMPLES])

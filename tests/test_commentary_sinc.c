@@ -26,9 +26,9 @@ int main(int argc,char **argv) {
     snprintf(path,sizeof(path),"%s/commentary_sinc_pcm.bin",dir);
     load(path,expected,sizeof(expected));
 
-    /* The delay and history are the smallest the filter alignment allows: the last output
-     * references padded tap 344 (this record's lookahead), and one sample less delay would
-     * reference 345; the first output references -19. */
+    /* The delay and history are the smallest the filter alignment allows: the last output's
+     * first tap lies in input sample 344 (this record's lookahead), so one sample less delay
+     * would put it in input sample 345; the first output's last tap is input sample -19. */
     const int base=COMMENTARY_SINC_CENTER-COMMENTARY_SINC_DOWN*COMMENTARY_SINC_DELAY;
     const int last=base+COMMENTARY_SINC_DOWN*(COMMENTARY_BLOCK_SAMPLES-1);
     assert(floor_div(last,COMMENTARY_SINC_UP)==COMMENTARY_IMA_SAMPLES-1);
