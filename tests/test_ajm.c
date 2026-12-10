@@ -123,6 +123,83 @@ static void stock_test(const char *save) {
     assert(!destroy(context,id));
     printf("PASS: stock ATRAC9 fixture (%zu nonzero samples) and SCW1 magic isolation\n",nonzero);
 }
+/* A synthetic SCW1 record: clip and block in the header, an IMA block that steps away from
+ * silence, and the record CRC. The pack descriptor is the only place that selects sinc
+ * (runtime_commentary.c:323), so the loop test passes the mode to commentary_decode_record
+ * directly, as the AJM calls it per record. */
+static uint32_t scw_crc(const unsigned char record[COMMENTARY_RECORD_BYTES]) {
+    uint32_t crc=UINT32_MAX;
+    for (unsigned i=0;i<COMMENTARY_RECORD_BYTES;++i) {
+        if (i==12) i=16;
+        crc^=record[i];
+        for (unsigned bit=0;bit<8;++bit)
+            crc=(crc>>1)^((crc&1) ? UINT32_C(0xedb88320) : 0);
+    }
+    return ~crc;
+}
+static void scw_record(unsigned char record[COMMENTARY_RECORD_BYTES], uint32_t clip,
+                       uint32_t index) {
+    memset(record,0,sizeof(unsigned char)*COMMENTARY_RECORD_BYTES);
+    memcpy(record,"SCW1",4);
+    for (unsigned i=0;i<4;++i) {
+        record[4+i]=(unsigned char)(clip>>(8*i));
+        record[8+i]=(unsigned char)(index>>(8*i));
+    }
+    /* Predictor 1000 above zero, step index 20, and nibbles that move both ways. */
+    record[16]=0xe8; record[17]=0x03; record[18]=20;
+    for (unsigned i=4;i<COMMENTARY_IMA_BYTES;++i)
+        record[16+i]=(unsigned char)(0x13+7*i+3*index);
+    const uint32_t crc=scw_crc(record);
+    for (unsigned i=0;i<4;++i) record[12+i]=(unsigned char)(crc>>(8*i));
+}
+/* What runtime_ajm.c:612-618 does when a gapless commentary instance reaches the stream's
+ * end and loops: the same clip restarts at block 0, keeping its identity and dropping the
+ * sinc history so the restart filters from silence as the first block did. */
+static void loop_restart(CommentaryStream *stream) {
+    stream->next=0;
+    memset(stream->history,0,sizeof(stream->history));
+}
+static void loop_test(void) {
+    enum { BLOCKS=3, CLIP_A=70, CLIP_B=71 };
+    unsigned char clip[BLOCKS][COMMENTARY_RECORD_BYTES], other[COMMENTARY_RECORD_BYTES];
+    int16_t fresh[COMMENTARY_BLOCK_SAMPLES], pcm[COMMENTARY_BLOCK_SAMPLES];
+    uint32_t clip_id=0, index=0;
+    const char *reason=NULL;
+    for (unsigned k=0;k<BLOCKS;++k) scw_record(clip[k],CLIP_A,k);
+    scw_record(other,CLIP_B,0);
+    /* The reference: block 0 of this clip on a stream that has decoded nothing, so its
+     * history is the zero history a restart must give back. */
+    CommentaryStream reference={0};
+    assert(commentary_decode_record(clip[0],fresh,COMMENTARY_INTERP_SINC,BLOCKS,&reference,
+                                   &clip_id,&index,&reason));
+    assert(clip_id==CLIP_A && index==0 && !reason);
+    CommentaryStream stream={0};
+    for (unsigned k=0;k<BLOCKS;++k) {
+        assert(commentary_decode_record(clip[k],pcm,COMMENTARY_INTERP_SINC,BLOCKS,&stream,
+                                       &clip_id,&index,&reason));
+        assert(clip_id==CLIP_A && index==k && !reason);
+    }
+    assert(stream.started && stream.clip==CLIP_A && stream.next==BLOCKS);
+    loop_restart(&stream);
+    /* The first record after the loop is a different clip: a loop restarts this clip, so it
+     * is not block 0 and must be refused. A memset of the whole stream here (the previous
+     * runtime behaviour) would forget the clip and accept it. */
+    assert(!commentary_decode_record(other,pcm,COMMENTARY_INTERP_SINC,BLOCKS,&stream,
+                                     &clip_id,&index,&reason));
+    assert(reason && !strcmp(reason,"undeclared clip or unexpected block"));
+    assert(clip_id==CLIP_B && stream.clip==CLIP_A && stream.next==0);
+    /* This clip from block 0 is the loop restart: accepted, and its first block decodes
+     * exactly as it did on the fresh stream. */
+    assert(commentary_decode_record(clip[0],pcm,COMMENTARY_INTERP_SINC,BLOCKS,&stream,
+                                   &clip_id,&index,&reason));
+    assert(clip_id==CLIP_A && index==0 && !reason && stream.clip==CLIP_A && stream.next==1);
+    assert(!memcmp(pcm,fresh,sizeof(pcm)));
+    /* And the clip check still holds once the restart's block has been decoded. */
+    assert(!commentary_decode_record(other,pcm,COMMENTARY_INTERP_SINC,BLOCKS,&stream,
+                                     &clip_id,&index,&reason));
+    assert(reason && !strcmp(reason,"undeclared clip or unexpected block"));
+    puts("PASS: gapless sinc loop restarts block 0 from silence and keeps the clip check");
+}
 static void gate_test(int active) {
     uint32_t original[5], alternate[5];
     const uint32_t expected[]={48000,1,4,256,48};
@@ -422,6 +499,7 @@ int main(int argc, char **argv) {
         gate_test(0);
     }
     stock_test(argc==3 && !strcmp(argv[1],"--stock-pcm") ? argv[2] : NULL);
+    loop_test();
     assert(!finalize(context));
     if (trace) runtime_report();
     return 0;
