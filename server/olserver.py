@@ -9032,6 +9032,16 @@ def decode_line_score(record, teams):
     return last, scores, errors
 
 
+def fallback_innings(record):
+    # Used when the line score cannot be decoded: the innings the log shows, else the scheduled length for a
+    # finished game, else 0. Only the summary's inning count uses it; runs and errors stay empty.
+    sections = INNING_HEADER.split(record.get('log') or '')
+    labels = [int(label) for label in sections[1::2] if str(label).strip().isdigit()]
+    if labels:
+        return max(labels)
+    return (record.get('scheduled') or 0) if record.get('outcome') == 'FINISHED' else 0
+
+
 # VERIFIED script aliases (FRONTEND.PS4 chunks 0x3daae0, 0x1d0720). Values are GUESS defaults.
 SUMMARY_DEFAULTS = {
     's_____99z7rvf5xb__': 0,   # 0xec726f5d
@@ -10217,10 +10227,9 @@ def mini_shared(name, state, run, query, params):
         return mini_ack(run)
     squad = active_saved_squad(run)
     if name in ('arena_squad.filter_inventory', MINI_PREFIX + 'filtered_players'):
-        reply = filter_inventory(params, squad, state=state)
-        if ET.fromstring(reply).find('arena_cards/arena_card') is None:
-            raise MiniSeasonRefusal('There are no eligible replacement players for this filter.')
-        return reply
+        # An empty list (count 0) is what main DD and Events send; the game shows it. A refusal (status 1)
+        # here makes the game leave Diamond Dynasty (seen in a beta.4 game, 2026-12-11).
+        return filter_inventory(params, squad, state=state)
     team = mini_team(state, run, 0)
     if name == 'arena_squad.rarity_counts':
         return rarity_counts(params, squad, team)
@@ -15818,7 +15827,7 @@ def pvp_service_reply(req, matcher, control):
             try:
                 innings, runs, errors = decode_line_score(record, teams)
             except ValueError:
-                innings, runs, errors = 0, {}, {}
+                innings, runs, errors = fallback_innings(record), {}, {}
             summary = ET.fromstring(summary_response(teams, record, innings, runs, errors))
             summary.find('arena_game_summary').attrib.update(
                 game_type={'dd_friend': 'DD Friend', RANKED_MODE: 'DD Ranked', 'events': 'DD Events',
