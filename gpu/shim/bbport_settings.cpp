@@ -16,7 +16,9 @@ namespace BbSettings {
 
 namespace {
 
-constexpr std::uint64_t EightGiB = 8ULL << 30;
+// 8 GB cards report a device-local heap slightly under 8 GiB, so the line sits at
+// 7.5 GiB to catch only the 6 GB class.
+constexpr std::uint64_t GuardMemoryBytes = 7680ULL << 20;
 std::optional<int> saved_upscaler;
 bool upscaler_override = false;
 bool fsr4_guard_applied = false;
@@ -202,7 +204,7 @@ void Load() {
 
 bool NeedsFsr4Guard(unsigned vendor, std::string_view device_name, bool accelerated_int8,
                     std::uint64_t device_local_bytes) {
-    if (device_local_bytes && device_local_bytes < EightGiB) {
+    if (device_local_bytes && device_local_bytes < GuardMemoryBytes) {
         return true;
     }
     constexpr unsigned Nvidia = 0x10de;
@@ -225,6 +227,8 @@ void ConfigureFsr4Guard(unsigned vendor, std::string_view device_name, bool acce
                         std::uint64_t device_local_bytes, bool fsr4_supported,
                         bool fsr411_supported) {
     const bool slow = NeedsFsr4Guard(vendor, device_name, accelerated_int8, device_local_bytes);
+    std::printf("GPU memory: %llu MiB device-local (FSR 4 guard: %s)\n",
+                static_cast<unsigned long long>(device_local_bytes >> 20), slow ? "on" : "off");
     fsr4_guard_warning = slow && (fsr4_supported || fsr411_supported);
     const bool supported_choice = (saved_upscaler == UpscalerFsr4 && fsr4_supported) ||
                                   (saved_upscaler == UpscalerFsr411 && fsr411_supported);

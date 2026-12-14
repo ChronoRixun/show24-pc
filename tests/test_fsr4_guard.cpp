@@ -34,6 +34,7 @@ int main(int argc, char** argv) {
     constexpr unsigned Nvidia = 0x10de;
     constexpr unsigned Amd = 0x1002;
     constexpr std::uint64_t GiB = 1ULL << 30;
+    constexpr std::uint64_t MiB = 1ULL << 20;
     CHECK(NeedsFsr4Guard(Nvidia, "NVIDIA GeForce GTX 1660 Ti", true, 6 * GiB));
     CHECK(NeedsFsr4Guard(Nvidia, "NVIDIA GeForce GTX 1080 Ti", true, 11 * GiB));
     CHECK(NeedsFsr4Guard(Amd, "AMD Radeon", false, 16 * GiB));
@@ -41,6 +42,12 @@ int main(int argc, char** argv) {
     CHECK(!NeedsFsr4Guard(Nvidia, "NVIDIA GeForce RTX 2070", true, 8 * GiB));
     CHECK(!NeedsFsr4Guard(Nvidia, "NVIDIA GeForce RTX 4070", false, 12 * GiB));
     CHECK(!NeedsFsr4Guard(Amd, "AMD Radeon", true, 8 * GiB));
+    // 8 GB cards report a heap slightly under 8 GiB; only the 6 GB class is guarded.
+    CHECK(!NeedsFsr4Guard(Nvidia, "NVIDIA GeForce RTX 5060 Ti", true, 8151 * MiB));
+    CHECK(!NeedsFsr4Guard(Nvidia, "NVIDIA GeForce RTX 5060 Ti", true, 8188 * MiB));
+    CHECK(!NeedsFsr4Guard(Nvidia, "NVIDIA GeForce RTX 5060 Ti", true, 7680 * MiB));
+    CHECK(NeedsFsr4Guard(Nvidia, "NVIDIA GeForce RTX 5060 Ti", true, 6144 * MiB));
+    CHECK(NeedsFsr4Guard(Nvidia, "NVIDIA GeForce RTX 5050", true, 7679 * MiB));
 
     const char* path = argv[1];
     SetEnv("BB_CONFIG", path);
@@ -78,6 +85,13 @@ int main(int argc, char** argv) {
     std::ofstream{path} << "upscaler=fsr4\n";
     Load();
     ConfigureFsr4Guard(Nvidia, "NVIDIA GeForce RTX 2070", true, 8 * GiB, true, true);
+    CHECK(settings.upscaler == UpscalerFsr4);
+    CHECK(!Fsr4GuardWarning());
+    CHECK(!Fsr4GuardNotice());
+
+    std::ofstream{path} << "upscaler=fsr4\n";
+    Load();
+    ConfigureFsr4Guard(Nvidia, "NVIDIA GeForce RTX 5060 Ti", true, 8151 * MiB, true, true);
     CHECK(settings.upscaler == UpscalerFsr4);
     CHECK(!Fsr4GuardWarning());
     CHECK(!Fsr4GuardNotice());
