@@ -1,9 +1,9 @@
-"""Captioned covers for the authored Showdowns.
+"""Captioned covers for the authored Showdowns and Mini Seasons.
 
 The stock SHOWDOWN_STARTER cover carries its caption in the picture: "Face Off Against Final Boss
 Verlander", white italic text on a dark band along the bottom. The select screen draws no text on a
 tile, so an authored Showdown on a plain stock background shows no caption. This module paints the
-same kind of band on a stock Showdown background from the game folder and returns a WebP of the
+title and boss bands on a stock Showdown background from the game folder and returns a WebP of the
 Starter's size and format (512 x 512 RGB).
 
 Nothing here is stored in the repository: the server builds the pictures in memory at start and
@@ -28,6 +28,7 @@ TEXT_MARGIN = 24
 SHEAR = 0.2  # Applied only when no italic face is installed.
 ITALIC_FACES = ('segoeuii.ttf', 'calibrii.ttf', 'ariali.ttf', 'DejaVuSans-Oblique.ttf',
                 'LiberationSans-Italic.ttf')
+BOLD_ITALIC_FACES = ('seguisbi.ttf', 'arialbi.ttf', 'DejaVuSans-BoldOblique.ttf', 'LiberationSans-BoldItalic.ttf')
 UPRIGHT_FACES = ('segoeui.ttf', 'arial.ttf', 'DejaVuSans.ttf', 'LiberationSans-Regular.ttf')
 
 
@@ -52,8 +53,8 @@ def _font(faces, size):
     return None
 
 
-def _fitted(draw, text, faces, width):
-    for size in range(TEXT_SIZE, 13, -1):
+def _fitted(draw, text, faces, width, max_size=TEXT_SIZE):
+    for size in range(max_size, 13, -1):
         font = _font(faces, size)
         if font is None:
             return None
@@ -73,13 +74,14 @@ def _square(picture):
     return picture.crop((left, top, left + side, top + side)).resize((SIZE, SIZE), Image.Resampling.LANCZOS)
 
 
-def _text_layer(text):
+def _text_layer(text, *, heading=False):
     """White caption on a transparent layer, italic from the face or by shearing an upright face."""
     from PIL import Image, ImageDraw, ImageFont
     layer = Image.new('RGBA', (SIZE, SIZE - BAND_TOP), (0, 0, 0, 0))
     draw = ImageDraw.Draw(layer)
     width = SIZE - 2 * TEXT_MARGIN
-    font = _fitted(draw, text, ITALIC_FACES, width)
+    faces = BOLD_ITALIC_FACES + ITALIC_FACES if heading else ITALIC_FACES
+    font = _fitted(draw, text, faces, width, 38 if heading else TEXT_SIZE)
     sheared = font is None
     if sheared:
         font = _fitted(draw, text, UPRIGHT_FACES, width - 12) or ImageFont.load_default(TEXT_SIZE - 3)
@@ -94,17 +96,58 @@ def _text_layer(text):
     return layer
 
 
-def render(source, boss):
+def render(source, boss, title=''):
     """WebP bytes of the captioned cover, or None when Pillow or the source picture is unusable."""
     try:
         from PIL import Image
         with Image.open(source) as picture:
             square = _square(picture.convert('RGB')).convert('RGBA')
+        if title:
+            # r_HomeMain shows only the cover. Match the Starter heading and keep the boss footer.
+            heading = title.removesuffix(' Showdown').upper()
+            shade = Image.new('RGBA', (SIZE, 128))
+            for y in range(shade.height):
+                shade.paste((8, 8, 24, 205 * (128 - y) // 128), (0, y, SIZE, y + 1))
+            square.alpha_composite(shade)
+            square.alpha_composite(_text_layer(heading, heading=True), (0, 20))
         band = Image.new('RGBA', (SIZE, SIZE - BAND_TOP), BAND_FILL)
         square.alpha_composite(band, (0, BAND_TOP))
         square.alpha_composite(_text_layer(caption(boss)), (0, BAND_TOP))
         out = io.BytesIO()
         square.convert('RGB').save(out, 'WEBP', quality=88, method=4)
+        return out.getvalue()
+    except Exception:
+        return None
+
+
+def render_mini(source, title, accent):
+    """Wide Mini Seasons cover. The game places its own title and rules over the top and bottom."""
+    try:
+        from PIL import Image, ImageDraw, ImageOps
+        with Image.open(source) as picture:
+            base = picture.convert('L').resize((1024, 512), Image.Resampling.LANCZOS)
+        cover = ImageOps.colorize(base, '#090c1b', accent, whitepoint=255).convert('RGBA')
+        stripe = Image.new('RGBA', (1056, 512))  # Bleed past both sides when tilted.
+        draw = ImageDraw.Draw(stripe)
+        text = title.upper()
+        for size in range(86, 29, -2):
+            font = _font(BOLD_ITALIC_FACES + ITALIC_FACES + UPRIGHT_FACES, size)
+            if not font:
+                return None
+            left, top, right, bottom = draw.textbbox((0, 0), text, font=font)
+            if right - left <= 850:
+                break
+        else:
+            return None
+        draw.rectangle((0, 187, stripe.width, 319), fill=(8, 11, 25, 229))
+        draw.rectangle((0, 319, stripe.width, 325), fill=accent)
+        draw.rectangle((0, 184, stripe.width, 187), fill=accent)
+        x, y = (stripe.width - right - left) // 2, (506 - top - bottom) // 2
+        draw.text((x + 3, y + 4), text, font=font, fill=accent)
+        draw.text((x, y), text, font=font, fill='white')
+        cover.alpha_composite(stripe.rotate(4, resample=Image.Resampling.BICUBIC), (-16, 0))
+        out = io.BytesIO()
+        cover.convert('RGB').save(out, 'WEBP', quality=88, method=4)
         return out.getvalue()
     except Exception:
         return None
@@ -124,7 +167,7 @@ def main(argv):
     latest = max((p for p in content.iterdir() if p.name[1:].isdigit()), key=lambda p: int(p.name[1:]))
     for row in json.loads((latest / 'showdowns.json').read_text(encoding='utf-8')):
         boss = boss_name(row)
-        data = render(base / 'CROSS' / 'LIVE' / (row['cover'] + '.WEBP'), boss) if boss else None
+        data = render(base / 'CROSS' / 'LIVE' / (row['cover'] + '.WEBP'), boss, row['name']) if boss else None
         print(row['id'], boss or '(no boss)', 'written' if data else 'skipped')
         if data:
             (out / (texture_name(row['id']) + '.webp')).write_bytes(data)

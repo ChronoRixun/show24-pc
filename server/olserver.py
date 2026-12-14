@@ -5088,13 +5088,13 @@ def showdown_covers_module():
 
 
 def showdown_caption_requests(definitions):
-    """(raid id, stock cover, boss) for each authored Showdown whose stock cover is in the game folder."""
+    """(raid id, stock cover, boss, title) for each authored Showdown whose stock cover is in the game folder."""
     showdown_covers = showdown_covers_module()
     requests = []
     for raid_id, definition in sorted(definitions.items()):
         boss = showdown_covers.boss_name(definition)
         if boss and authored_texture(definition['cover']):
-            requests.append((raid_id, definition['cover'], boss))
+            requests.append((raid_id, definition['cover'], boss, definition['name']))
     return tuple(requests)
 
 
@@ -5105,13 +5105,13 @@ def showdown_caption_art(folders, requests):
     A cover that cannot be built is left out, and its tile keeps the plain stock picture."""
     showdown_covers = showdown_covers_module()
     registry = {'entries': [], 'files': {}, 'names': {}}
-    for index, (raid_id, cover, boss) in enumerate(requests):
+    for index, (raid_id, cover, boss, title) in enumerate(requests):
         source = next((Path(folder, 'CROSS', 'LIVE', cover + '.WEBP') for folder in folders
                        if Path(folder, 'CROSS', 'LIVE', cover + '.WEBP').is_file()), None)
-        data = showdown_covers.render(source, boss) if source else None
+        data = showdown_covers.render(source, boss, title) if source else None
         name = showdown_covers.texture_name(raid_id)
         if data and register_picture(registry, name, SHOWDOWN_CAPTION_ART_BASE + index, f'showdown-caption-{index}', data):
-            registry['names'][(raid_id, cover, boss)] = name
+            registry['names'][(raid_id, cover, boss, title)] = name
     return registry
 
 
@@ -8271,15 +8271,17 @@ def card_art():
     covers = tuple(row['cover'] for row in content.showdowns.values())
     showdown = authored_preview_art(UPDATE_DIR, covers, 'showdown', 521100)
     captions = active_showdown_caption_art()
+    mini = active_mini_caption_art()
     program_textures = tuple(dict.fromkeys(
         row[field] for row in content.programs.values() for field in ('texture_name', 'texture_name_bkg')
         if row[field] and not Path(LAYOUT.base, 'CROSS', 'LIVE', row[field] + '.WEBP').is_file()))
     program = authored_preview_art(UPDATE_DIR, program_textures, 'program', 521200)
     gear = equipment_faces()
     return {'entries': (players['entries'] + packs['entries'] + affinity['entries'] + conquest['entries']
-                        + showdown['entries'] + captions['entries'] + gear['entries'] + program['entries']),
+                        + showdown['entries'] + captions['entries'] + gear['entries'] + program['entries']
+                        + mini['entries']),
             'files': ChainMap(players['files'], packs['files'], affinity['files'], conquest['files'],
-                              showdown['files'], captions['files'], gear['files'], program['files']),
+                              showdown['files'], captions['files'], gear['files'], program['files'], mini['files']),
             'override': players['override']}
 
 
@@ -9283,6 +9285,31 @@ def mini_catalogue():
     return active_title_content().mini_seasons
 
 
+MINI_COVER_ACCENTS = {3: '#24caca', 4: '#ffbd45', 5: '#ab85ff', 7: '#ff375d'}
+
+
+@lru_cache(maxsize=8)
+def mini_caption_art(folders, requests):
+    registry = {'entries': [], 'files': {}, 'names': {}}
+    sources = (Path(folder, 'CROSS', 'LIVE', 'MINISEASONS_CLASSIC.WEBP') for folder in folders)
+    source = next((path for path in sources if path.is_file()), None)
+    if source:
+        for goal, title, accent in requests:
+            data = showdown_covers_module().render_mini(source, title, accent)
+            key = f'MINI_CAPTION_{goal}'
+            if data and register_picture(registry, key, 521300 + goal, f'mini-caption-{goal}', data):
+                registry['names'][goal] = key
+    return registry
+
+
+def active_mini_caption_art():
+    folders = tuple(str(folder) for folder in (LAYOUT.update, LAYOUT.base) if folder)
+    requests = tuple((goal, tile['name'], MINI_COVER_ACCENTS[goal])
+                     for goal, tile in (mini_catalogue() or {}).items()
+                     if goal in MINI_COVER_ACCENTS and not tile['classic'] and tile['texture'] == 'MINISEASONS_CLASSIC')
+    return mini_caption_art(folders, requests)
+
+
 def mini_goal_id(run):
     # Runs saved before r19 are Classic runs without a goal ID.
     return run.get('goal_id', 1) if isinstance(run, dict) else 1
@@ -9647,14 +9674,14 @@ def mini_missions(parent, run, wins, state=None, season=None):
         mini_node(mission, 'item', **item)
 
 
-def mini_challenge_row(response, state, run, goal_id, tile):
+def mini_challenge_row(response, state, run, goal_id, tile, cover=None):
     records, _, _, _, order = mini_standings(run)
     wins, losses = records[0]
     if tile is None:
         name, description, texture, classic = 'Classic', 'Play a season with your Diamond Dynasty squad.', \
             'MINISEASONS_CLASSIC', True
     else:
-        name, texture, classic = tile['name'], tile['texture'], tile['classic']
+        name, texture, classic = tile['name'], cover or tile['texture'], tile['classic']
         description = ' | '.join(filter(None, (MINI_RULE_TEXT, tile['roster_rule'])))
     if run and run.get('postseason'):
         champion = mini_team(state, run, run['postseason']['champion'])['name']
@@ -9679,9 +9706,10 @@ def mini_challenges(state):
         mini_challenge_row(response, state, active, 1, None)
         return mini_xml(response)
     parked = state.get('mini_season_parked', {})
+    covers = active_mini_caption_art()['names']
     for goal_id, tile in catalogue.items():
         run = active if active is not None and mini_goal_id(active) == goal_id else parked.get(str(goal_id))
-        mini_challenge_row(response, state, run, goal_id, tile)
+        mini_challenge_row(response, state, run, goal_id, tile, covers.get(goal_id))
     return mini_xml(response)
 
 
@@ -13238,6 +13266,39 @@ def ranked_squad_check():
     return mini_xml(response)
 
 
+def ranked_reward_previews(item, level):
+    # The ladder opens the parent pack's item_exclusives directly. A choice pack preview
+    # needs its ordered cards here, not another copy of the unopened pack.
+    exclusives = item.find('item_exclusives')
+    for product, quantity in ranked_stop_packs(level):
+        choice = choice_pack_products().get(product)
+        if choice:
+            options = choice_pack_options(choice)
+            catalogue = choice_card_catalogue(options)
+            if options and options <= catalogue.keys():
+                for group in choice['rounds']:
+                    for option in group['options']:
+                        exclusives.append(program_card_item(catalogue[option], 1, tag='item_exclusive'))
+                continue
+        mini_node(exclusives, 'item_exclusive', **dict(program_pack_fields(product), quantity=quantity))
+
+    # Local display IDs only. These never enter the inventory or the settlement table.
+    stems = {3: 'ALLSTAR', 4: 'PENNANT', 5: 'WILDCARD', 6: 'DIVISIONAL', 7: 'CHAMPIONSHIP', 8: 'WORLDSERIES'}
+    if level in stems:
+        # The popup keeps the parent description visible while scrolling through the list.
+        item.set('description', item.get('description') + ' Banner and icon are previews only.')
+        banner, icon = ranked_cosmetics(level)
+        stem = stems[level]
+        for sub, name, texture, field, suffix in (
+                (10006, banner, 'PROFILEBANNER_RS_' + stem, 'texture_name_sm', '_SM'),
+                (10005, icon, 'ICON_RS_' + stem, 'texture_name_lg', '_LG')):
+            ref = 250000 + 2 * level + (sub == 10005)
+            mini_node(exclusives, 'item_exclusive', id=ref, item_id=ref, type_id=ITEM_TYPE['Unlockable'],
+                      sub_category_id=sub, name=name, description=name,
+                      texture_name=texture, quantity=1, rarity_id=0, no_sell=1,
+                      is_live_set=0, captain=0, captained=0, set_name='', **{field: texture + suffix})
+
+
 def ranked_ladder_view(state):
     """arena_season.view {is_coop:0} (stash SEASONINFO). The script reads info.program_id and
     rewards.reward[i].item (type_id, item_exclusives); the rest is Show 23's layout, guessed here."""
@@ -13263,11 +13324,7 @@ def ranked_ladder_view(state):
         row.attrib.update(division=str(tier.level - 1), division_name=name, rating=str(tier.threshold),
                           games_required=str(int(tier.level == 1)), stubs=str(tier.stubs), xp='0',
                           description=line)
-        # The stop's EXCLUSIVE REWARDS (the script reads item.item_exclusives: vcount, [i].id, [i].type_id).
-        # Every pack the stop pays is listed; the layout of this list is GUESSED (G5).
-        exclusives = row.find('item/item_exclusives')
-        for product, quantity in ranked_stop_packs(tier.level):
-            mini_node(exclusives, 'item_exclusive', **dict(program_pack_fields(product), quantity=quantity))
+        ranked_reward_previews(row.find('item'), tier.level)
     return mini_xml(response)
 
 
@@ -14174,7 +14231,7 @@ def event_dashboard(state, event):
     # Use the maximum OVR for uncapped Events so the client always has a numeric operand.
     cap = event.rules['team_max_ovr']
     detail = mini_node(events, 'event', name=event.title, id=event.id, description=event_description(event),
-                       texture='PACK_THESHOW',
+                       texture='EVENT_FORMAT24',
                        stadium_id=event.stadium_id or 0, program_id=event_program_id(event),
                        ovr_limit=99 if cap is None else cap,
                        end_time=0, innings=event.innings,
