@@ -18,6 +18,17 @@ namespace {
 
 constexpr unsigned Nvidia = 0x10de;
 
+constexpr struct {
+    PresentMode mode;
+    const char* key;
+    const char* env;
+} PresentModes[] = {
+    {PresentMailbox, "mailbox", "Mailbox"},
+    {PresentFifo, "fifo", "Fifo"},
+    {PresentFifoRelaxed, "fifo_relaxed", "FifoRelaxed"},
+    {PresentImmediate, nullptr, "Immediate"},
+};
+
 // 8 GB cards report a device-local heap slightly under 8 GiB, so the line sits at
 // 7.5 GiB to catch only the 6 GB class.
 constexpr std::uint64_t GuardMemoryBytes = 7680ULL << 20;
@@ -126,6 +137,14 @@ void Set(Values& v, const std::string& key, const std::string& value) {
         v.model_lod = std::clamp(i, -2, 2);
     } else if (key == "live_resolution") {
         v.live_resolution = value == "auto" ? -1 : std::clamp(i, 0, 1);
+    } else if (key == "present_mode") {
+        v.present_mode = PresentAuto;
+        for (const auto& mode : PresentModes) {
+            if (mode.key && value == mode.key) {
+                v.present_mode = mode.mode;
+                break;
+            }
+        }
     } else if (key == "accumulate_runs") {
         v.accumulate_runs = value == "1" ? 1 : value == "0" ? 0 : -1;
     } else if (key == "output_res") {
@@ -153,6 +172,7 @@ Values& Get() {
 void Load() {
     auto& v = Get();
     v.upscaler = UpscalerFsr3;
+    v.present_mode = PresentAuto;
     v.accumulate_runs = -1;
     saved_upscaler.reset();
     upscaler_override = false;
@@ -204,8 +224,28 @@ void Load() {
     }
     v.startup_model_lod = v.model_lod;
     v.startup_output_res = v.output_res;
+    v.startup_present_mode = v.present_mode;
     v.startup_live_resolution = v.live_resolution;
     v.startup_accumulate_runs = v.accumulate_runs;
+}
+
+PresentDecision ResolvePresentMode(std::string_view env, PresentMode ini, unsigned supported) {
+    PresentMode requested = ini == PresentAuto ? PresentMailbox : ini;
+    const char* source = ini == PresentAuto ? "default" : "bbport.ini";
+    for (const auto& mode : PresentModes) {
+        if (env == mode.env) {
+            requested = mode.mode;
+            source = "BB_PRESENT_MODE";
+            break;
+        }
+    }
+    // An unavailable explicit request follows the automatic order. Vulkan guarantees FIFO.
+    for (auto mode : {requested, PresentMailbox, PresentFifoRelaxed}) {
+        if (supported & mode) {
+            return {requested, mode, source};
+        }
+    }
+    return {requested, PresentFifo, source};
 }
 
 AccumulateDecision ResolveAccumulateRuns(unsigned vendor, int ini, std::string_view env) {
@@ -369,6 +409,15 @@ void Save() {
     // Read by run.sh at start.
     std::fprintf(file, "live_resolution=%s\n", v.live_resolution < 0 ? "auto"
                                                   : v.live_resolution ? "1" : "0");
+    const auto present = v.present_mode.load();
+    const char* present_key = "auto";
+    for (const auto& mode : PresentModes) {
+        if (mode.key && mode.mode == present) {
+            present_key = mode.key;
+            break;
+        }
+    }
+    std::fprintf(file, "present_mode=%s\n", present_key);
     const int runs = v.accumulate_runs;
     std::fprintf(file, "accumulate_runs=%s\n", runs == 1 ? "1" : runs == 0 ? "0" : "auto");
     std::fclose(file);

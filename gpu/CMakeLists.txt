@@ -315,6 +315,11 @@ add_executable(accumulate-settings-test EXCLUDE_FROM_ALL ../tests/test_accumulat
 target_include_directories(accumulate-settings-test PRIVATE shim)
 target_compile_options(accumulate-settings-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 
+add_executable(present-mode-test EXCLUDE_FROM_ALL ../tests/test_present_mode.cpp
+    shim/bbport_settings.cpp)
+target_include_directories(present-mode-test PRIVATE shim)
+target_compile_options(present-mode-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+
 # Explicit test targets; neither launches the game nor needs a Vulkan device.
 add_executable(file-mods-test EXCLUDE_FROM_ALL ../tests/test_file_mods.c ../src/runtime_commentary.c)
 set_target_properties(file-mods-test PROPERTIES C_STANDARD 11 C_EXTENSIONS OFF)

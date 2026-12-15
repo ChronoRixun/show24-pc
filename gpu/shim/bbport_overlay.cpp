@@ -435,6 +435,41 @@ void Menu() {
          "Off: everything renders at the preset's size, changes need a restart. Auto turns "
          "it on for strong discrete GPUs. Applies after restarting the game.");
 
+    ImGui::SeparatorText("Display");
+    static constexpr struct {
+        BbSettings::PresentMode mode;
+        const char* label;
+    } choices[] = {
+        {BbSettings::PresentAuto, "Automatic (recommended)"},
+        {BbSettings::PresentMailbox, "Mailbox (smooth, no tearing)"},
+        {BbSettings::PresentFifo, "V-Sync"},
+        {BbSettings::PresentFifoRelaxed, "Relaxed V-Sync (late frames shown at once)"},
+    };
+    const unsigned supported = s.supported_present_modes;
+    const auto saved = s.present_mode.load();
+    // A saved mode from another GPU can be unavailable on this surface.
+    const auto current = (supported & saved) ? saved : BbSettings::PresentAuto;
+    const char* preview = choices[0].label;
+    for (const auto& choice : choices) {
+        if (choice.mode == current) {
+            preview = choice.label;
+        }
+    }
+    ImGui::TextUnformatted("Display mode (restart needed)");
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::BeginCombo("##display_mode", preview)) {
+        for (const auto& choice : choices) {
+            if (choice.mode != BbSettings::PresentAuto && !(supported & choice.mode)) {
+                continue;
+            }
+            if (ImGui::Selectable(choice.label, choice.mode == current)) {
+                Store(s.present_mode, choice.mode, choice.mode != saved);
+            }
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::TextWrapped("Some AMD cards don't offer Mailbox; Automatic then uses Relaxed V-Sync.");
+
     ImGui::SeparatorText("Testing");
     const bool nvidia = s.nvidia_gpu;
     bool skip_waits = nvidia || s.accumulate_runs == 1;
@@ -451,6 +486,7 @@ void Menu() {
     // (scripts/patches.py, patches/Bloodborne.xml), which the Uncharted launch never applies.
     bool restart = s.object_motion != s.startup_object_motion ||
                    s.live_resolution != s.startup_live_resolution ||
+                   s.present_mode != s.startup_present_mode ||
                    s.accumulate_runs != s.startup_accumulate_runs ||
                    BbSettings::ResolutionNeedsRestart();
     if (restart) {

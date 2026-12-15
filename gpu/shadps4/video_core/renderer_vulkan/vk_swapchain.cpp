@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <cstdio>
 #include <limits>
+#include <string>
 #include "bbport_settings.h"
 #include "common/assert.h"
 #include "common/logging/log.h"
@@ -23,7 +25,6 @@ static constexpr vk::SurfaceFormatKHR SURFACE_FORMAT_HDR = {
 Swapchain::Swapchain(const Instance& instance_, const Frontend::WindowSDL& window_)
     : instance{instance_}, window{window_}, surface{CreateSurface(instance.GetInstance(), window)} {
     FindPresentFormat();
-    FindPresentMode();
 
     Create(window.GetWidth(), window.GetHeight());
     ImGui::Core::Initialize(instance, window, image_count, surface_format.format);
@@ -42,6 +43,7 @@ void Swapchain::Create(u32 width_, u32 height_) {
     Destroy();
 
     SetSurfaceProperties();
+    FindPresentMode();
 
     const std::array queue_family_indices = {
         instance.GetGraphicsQueueFamilyIndex(),
@@ -196,35 +198,50 @@ void Swapchain::FindPresentFormat() {
 }
 
 void Swapchain::FindPresentMode() {
-    const auto [modes_result, modes] =
+    auto [modes_result, modes] =
         instance.GetPhysicalDevice().getSurfacePresentModesKHR(surface);
     if (modes_result != vk::Result::eSuccess) {
-        LOG_ERROR(Render, "Failed to query available present modes, falling back to Fifo as "
-                          "guaranteed supported option.");
-        present_mode = vk::PresentModeKHR::eFifo;
-        return;
+        LOG_ERROR(Render, "Failed to query present modes: {}", vk::to_string(modes_result));
+        modes = {vk::PresentModeKHR::eFifo};
     }
 
-    const auto requested_mode = EmulatorSettings.GetPresentMode();
-    if (requested_mode == "Mailbox") {
-        present_mode = vk::PresentModeKHR::eMailbox;
-    } else if (requested_mode == "Fifo") {
-        present_mode = vk::PresentModeKHR::eFifo;
-    } else if (requested_mode == "Immediate") {
-        present_mode = vk::PresentModeKHR::eImmediate;
-    } else {
-        LOG_ERROR(Render_Vulkan, "Unknown present mode {}, defaulting to Mailbox.",
-                  EmulatorSettings.GetPresentMode());
-        present_mode = vk::PresentModeKHR::eMailbox;
+    static constexpr std::pair<BbSettings::PresentMode, vk::PresentModeKHR> known[] = {
+        {BbSettings::PresentMailbox, vk::PresentModeKHR::eMailbox},
+        {BbSettings::PresentFifo, vk::PresentModeKHR::eFifo},
+        {BbSettings::PresentFifoRelaxed, vk::PresentModeKHR::eFifoRelaxed},
+        {BbSettings::PresentImmediate, vk::PresentModeKHR::eImmediate},
+    };
+    unsigned supported = 0;
+    std::string names;
+    for (const auto mode : modes) {
+        if (!names.empty()) {
+            names += ", ";
+        }
+        names += vk::to_string(mode);
+        for (const auto& [setting, value] : known) {
+            if (mode == value) {
+                supported |= setting;
+            }
+        }
     }
 
-    if (std::ranges::find(modes, present_mode) == modes.cend()) {
-        // FIFO is guaranteed to be supported by the Vulkan spec.
-        constexpr auto fallback = vk::PresentModeKHR::eFifo;
-        LOG_WARNING(Render, "Requested present mode {} is not supported, falling back to {}.",
-                    vk::to_string(present_mode), vk::to_string(fallback));
-        present_mode = fallback;
-    }
+    auto& settings = BbSettings::Get();
+    settings.supported_present_modes = supported;
+    // A resize can recreate the swapchain before the player applies a pending restart.
+    const auto decision = BbSettings::ResolvePresentMode(
+        EmulatorSettings.GetPresentMode(), settings.startup_present_mode, supported);
+    const auto to_vk = [](BbSettings::PresentMode mode) {
+        for (const auto& [setting, value] : known) {
+            if (setting == mode) {
+                return value;
+            }
+        }
+        return vk::PresentModeKHR::eFifo;
+    };
+    present_mode = to_vk(decision.selected);
+    std::printf("Present mode: requested %s (%s), using %s (supported: %s)\n",
+                vk::to_string(to_vk(decision.requested)).c_str(), decision.source,
+                vk::to_string(present_mode).c_str(), names.c_str());
 }
 
 void Swapchain::SetSurfaceProperties() {
