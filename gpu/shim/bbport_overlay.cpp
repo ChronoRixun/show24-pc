@@ -434,10 +434,24 @@ void Menu() {
          "stays at 1080p, noticeably slower on the Steam Deck and older GPUs. "
          "Off: everything renders at the preset's size, changes need a restart. Auto turns "
          "it on for strong discrete GPUs. Applies after restarting the game.");
+
+    ImGui::SeparatorText("Testing");
+    const bool nvidia = s.nvidia_gpu;
+    bool skip_waits = nvidia || s.accumulate_runs == 1;
+    ImGui::BeginDisabled(nvidia);
+    if (ImGui::Checkbox("AMD/Intel test: skip extra compute waits (restart needed)", &skip_waits)) {
+        Store(s.accumulate_runs, skip_waits ? 1 : -1, true);
+    }
+    ImGui::EndDisabled();
+    ImGui::TextWrapped("%s", nvidia ? "Already on for NVIDIA cards."
+                                   : "Off by default on AMD and Intel graphics cards, which haven't "
+                                     "been checked yet. Already on for NVIDIA.");
+
     // No game-effect, cheat or model-detail toggles here: those were Bloodborne patches
     // (scripts/patches.py, patches/Bloodborne.xml), which the Uncharted launch never applies.
     bool restart = s.object_motion != s.startup_object_motion ||
                    s.live_resolution != s.startup_live_resolution ||
+                   s.accumulate_runs != s.startup_accumulate_runs ||
                    BbSettings::ResolutionNeedsRestart();
     if (restart) {
         ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f),

@@ -16,6 +16,8 @@ namespace BbSettings {
 
 namespace {
 
+constexpr unsigned Nvidia = 0x10de;
+
 // 8 GB cards report a device-local heap slightly under 8 GiB, so the line sits at
 // 7.5 GiB to catch only the 6 GB class.
 constexpr std::uint64_t GuardMemoryBytes = 7680ULL << 20;
@@ -124,6 +126,8 @@ void Set(Values& v, const std::string& key, const std::string& value) {
         v.model_lod = std::clamp(i, -2, 2);
     } else if (key == "live_resolution") {
         v.live_resolution = value == "auto" ? -1 : std::clamp(i, 0, 1);
+    } else if (key == "accumulate_runs") {
+        v.accumulate_runs = value == "1" ? 1 : value == "0" ? 0 : -1;
     } else if (key == "output_res") {
         for (int r = 0; r < OutputCount; ++r) {
             if (value == std::to_string(OutputWidths[r]) + "x" + std::to_string(OutputHeights[r])) {
@@ -149,6 +153,7 @@ Values& Get() {
 void Load() {
     auto& v = Get();
     v.upscaler = UpscalerFsr3;
+    v.accumulate_runs = -1;
     saved_upscaler.reset();
     upscaler_override = false;
     fsr4_guard_applied = false;
@@ -200,6 +205,18 @@ void Load() {
     v.startup_model_lod = v.model_lod;
     v.startup_output_res = v.output_res;
     v.startup_live_resolution = v.live_resolution;
+    v.startup_accumulate_runs = v.accumulate_runs;
+}
+
+AccumulateDecision ResolveAccumulateRuns(unsigned vendor, int ini, std::string_view env) {
+    // Keep temporary environment overrides out of the file when the menu saves.
+    if (env == "1" || env == "0") {
+        return {env == "1", "BB_ACCUMULATE_RUNS"};
+    }
+    if (ini == 1 || ini == 0) {
+        return {ini == 1, "bbport.ini"};
+    }
+    return {vendor == Nvidia, "default"};
 }
 
 bool NeedsFsr4Guard(unsigned vendor, std::string_view device_name, bool accelerated_int8,
@@ -207,7 +224,6 @@ bool NeedsFsr4Guard(unsigned vendor, std::string_view device_name, bool accelera
     if (device_local_bytes && device_local_bytes < GuardMemoryBytes) {
         return true;
     }
-    constexpr unsigned Nvidia = 0x10de;
     if (vendor == Nvidia) {
         // GeForce GTX (including Pascal and GTX Turing) may report accelerated DP4A,
         // but lack the RTX matrix hardware. RTX names identify that hardware even
@@ -226,6 +242,7 @@ bool NeedsFsr4Guard(unsigned vendor, std::string_view device_name, bool accelera
 void ConfigureFsr4Guard(unsigned vendor, std::string_view device_name, bool accelerated_int8,
                         std::uint64_t device_local_bytes, bool fsr4_supported,
                         bool fsr411_supported) {
+    Get().nvidia_gpu = vendor == Nvidia;
     const bool slow = NeedsFsr4Guard(vendor, device_name, accelerated_int8, device_local_bytes);
     std::printf("GPU memory: %llu MiB device-local (FSR 4 guard: %s)\n",
                 static_cast<unsigned long long>(device_local_bytes >> 20), slow ? "on" : "off");
@@ -352,6 +369,8 @@ void Save() {
     // Read by run.sh at start.
     std::fprintf(file, "live_resolution=%s\n", v.live_resolution < 0 ? "auto"
                                                   : v.live_resolution ? "1" : "0");
+    const int runs = v.accumulate_runs;
+    std::fprintf(file, "accumulate_runs=%s\n", runs == 1 ? "1" : runs == 0 ? "0" : "auto");
     std::fclose(file);
 }
 

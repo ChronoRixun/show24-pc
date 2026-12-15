@@ -10,6 +10,7 @@
 #include "core/libraries/videoout/driver.h"
 #include <xxhash.h>
 #include "video_core/renderer_vulkan/ui_composition.h"
+#include "bbport_settings.h"
 #include "bbport_toggles.h"
 #include "video_core/renderer_vulkan/vk_frame_capture.h"
 #include "common/debug.h"
@@ -2457,17 +2458,17 @@ namespace {
 /// load of that binding).
 /// On by default on NVIDIA only (vendor 0x10DE), where it was measured and compared visually;
 /// other drivers keep the barriers until they have been checked. BB_ACCUMULATE_RUNS=1 or 0
-/// overrides the vendor rule; toggle 1 << 31 switches it off in a running game.
+/// overrides bbport.ini and the vendor rule; toggle 1 << 31 switches it off in a running game.
 bool AccumulateRunsEnabled(const Instance& instance) {
     static const bool enabled = [&] {
         const char* env = std::getenv("BB_ACCUMULATE_RUNS");
         const u32 vendor = instance.GetVendorID();
-        const bool forced = env && (env[0] == '0' || env[0] == '1');
-        const bool on = forced ? env[0] == '1' : vendor == 0x10DE;
+        const auto decision = BbSettings::ResolveAccumulateRuns(
+            vendor, BbSettings::Get().startup_accumulate_runs, env ? env : "");
         std::printf("Compute: barriers inside runs of accumulating shader 46487ff8 are %s "
-                    "(GPU vendor %#x%s)\n",
-                    on ? "skipped" : "kept", vendor, forced ? ", BB_ACCUMULATE_RUNS" : "");
-        return on;
+                    "(GPU vendor %#x, %s)\n",
+                    decision.enabled ? "skipped" : "kept", vendor, decision.source);
+        return decision.enabled;
     }();
     return enabled;
 }

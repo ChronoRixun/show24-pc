@@ -82,6 +82,9 @@ struct Values {
     /// Live resolution and preset changes (run.sh): 0 off by default (startup patch, fastest
     /// on the Steam Deck and older GPUs), -1 auto (strong discrete GPUs), 1 on. On restart.
     std::atomic<int> live_resolution{0};
+    /// Skip barriers between accumulating dispatches: -1 auto, 1 on, 0 off (ini only).
+    std::atomic<int> accumulate_runs{-1};
+    std::atomic<bool> nvidia_gpu{false};
     /// Why FSR 4 cannot run (assets, device features), or null. Set by the renderer.
     std::atomic<const char*> fsr4_problem{nullptr};
     std::atomic<bool> fsr4_supported{false}, fsr411_supported{false};
@@ -106,12 +109,18 @@ struct Values {
     int startup_model_lod = 0;
     int startup_output_res = OutputDefault;
     int startup_live_resolution = 0;
+    int startup_accumulate_runs = -1;
 };
 
 Values& Get();
 
 /// Reads the file, then the environment overrides. Called once at start.
 void Load();
+struct AccumulateDecision {
+    bool enabled;
+    const char* source;
+};
+AccumulateDecision ResolveAccumulateRuns(unsigned vendor, int ini, std::string_view env);
 bool NeedsFsr4Guard(unsigned vendor, std::string_view device_name, bool accelerated_int8,
                     std::uint64_t device_local_bytes);
 void ConfigureFsr4Guard(unsigned vendor, std::string_view device_name, bool accelerated_int8,
