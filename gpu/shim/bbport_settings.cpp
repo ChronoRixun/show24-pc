@@ -124,7 +124,8 @@ void Set(Values& v, const std::string& key, const std::string& value) {
     } else if (key == "reactive_max") {
         v.reactive_max = Clamp(f, 0.0f, 1.0f);
     } else if (key == "debug_view") {
-        v.debug_view = std::clamp(i, 0, DebugViewCount - 1);
+        // A value saved while the menu still offered it would leave no way to turn it off.
+        v.debug_view = DebugViewsAllowed() ? std::clamp(i, 0, DebugViewCount - 1) : int(DebugNone);
     } else if (key == "show_fps") {
         v.show_fps = i != 0;
     } else if (key == "fsr4_guard_applied") {
@@ -375,6 +376,14 @@ bool ResolutionNeedsRestart() {
         (v.preset != v.startup_preset || v.output_res != v.startup_output_res ||
          (v.upscaler == UpscalerOff) != (v.startup_upscaler == UpscalerOff) ||
          (v.upscaler == UpscalerTaa) != (v.startup_upscaler == UpscalerTaa));
+}
+
+bool DebugViewsAllowed() {
+    static const bool allowed = [] {
+        const char* env = std::getenv("BB_DEBUG_VIEWS");
+        return env && env[0] == '1' && !env[1];
+    }();
+    return allowed;
 }
 
 void Save() {

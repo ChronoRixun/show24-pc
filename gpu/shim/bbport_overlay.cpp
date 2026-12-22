@@ -362,9 +362,11 @@ void Menu() {
     Slider("Scale", s.reactive_scale, 0.0f, 4.0f);
     Slider("Threshold", s.reactive_threshold, 0.0f, 1.0f);
     Slider("Maximum", s.reactive_max, 0.0f, 1.0f);
-    bool show_mask = s.debug_view == BbSettings::DebugReactive;
-    if (ImGui::Checkbox("Show mask (debug)", &show_mask)) {
-        s.debug_view = show_mask ? BbSettings::DebugReactive : BbSettings::DebugNone;
+    if (BbSettings::DebugViewsAllowed()) {
+        bool show_mask = s.debug_view == BbSettings::DebugReactive;
+        if (ImGui::Checkbox("Show mask (debug)", &show_mask)) {
+            s.debug_view = show_mask ? BbSettings::DebugReactive : BbSettings::DebugNone;
+        }
     }
     ImGui::EndDisabled();
     ImGui::EndDisabled();
@@ -372,14 +374,16 @@ void Menu() {
     Hint("Exact vectors for animated objects: clothing and weapons break up less in motion. "
          "A static scene gets no extra pass. "
          "The change applies after restarting the game.");
-    bool show_motion = s.debug_view == BbSettings::DebugMotion;
-    if (ImGui::Checkbox("Show motion vectors (debug)", &show_motion)) {
-        s.debug_view = show_motion ? BbSettings::DebugMotion : BbSettings::DebugNone;
+    if (BbSettings::DebugViewsAllowed()) {
+        bool show_motion = s.debug_view == BbSettings::DebugMotion;
+        if (ImGui::Checkbox("Show motion vectors (debug)", &show_motion)) {
+            s.debug_view = show_motion ? BbSettings::DebugMotion : BbSettings::DebugNone;
+        }
+        Hint("Red/green: horizontal/vertical motion (8 pixels = full brightness). "
+             "Blue: the pixel got an exact object vector, not just camera motion. "
+             "A moving object with neither blue nor red/green is treated by the upscaler "
+             "as still, which causes trails.");
     }
-    Hint("Red/green: horizontal/vertical motion (8 pixels = full brightness). "
-         "Blue: the pixel got an exact object vector, not just camera motion. "
-         "A moving object with neither blue nor red/green is treated by the upscaler "
-         "as still, which causes trails.");
     ImGui::EndDisabled(); // upscaler off
 
     ImGui::SeparatorText("Frame generation");

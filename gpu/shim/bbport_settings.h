@@ -150,6 +150,8 @@ void ConfigureDlssSupport(bool available, const char* problem);
 void ConfigureXessSupport(bool available, const char* problem);
 /// Startup-patched scene dimensions cannot change until run.sh prepares a new image.
 bool FixedRenderSession();
+/// The two debug pictures (reactive mask, motion vectors): only with BB_DEBUG_VIEWS=1.
+bool DebugViewsAllowed();
 int RenderPreset();
 bool ResolutionNeedsRestart();
 /// Writes the file (menu changes).

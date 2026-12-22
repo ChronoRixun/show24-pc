@@ -315,6 +315,11 @@ add_executable(accumulate-settings-test EXCLUDE_FROM_ALL ../tests/test_accumulat
 target_include_directories(accumulate-settings-test PRIVATE shim)
 target_compile_options(accumulate-settings-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 
+add_executable(debug-views-test EXCLUDE_FROM_ALL ../tests/test_debug_views.cpp
+    shim/bbport_settings.cpp)
+target_include_directories(debug-views-test PRIVATE shim)
+target_compile_options(debug-views-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+
 add_executable(present-mode-test EXCLUDE_FROM_ALL ../tests/test_present_mode.cpp
     shim/bbport_settings.cpp)
 target_include_directories(present-mode-test PRIVATE shim)
