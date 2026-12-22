@@ -49,7 +49,16 @@ static int entered_game;
 static int gpu_enabled;
 int vulkan_smoke(void);
 
-static void fail(const char *message) { fprintf(stderr, "ERROR: %s\n", message); exit(1); }
+/* Ends at once: exit() would shut the video driver down under its running threads, which can
+ * fault after the message is out (exit code 3 and a crash file instead of 1). */
+static _Noreturn void fail(const char *message) {
+    fprintf(stderr, "ERROR: %s\n", message);
+    fflush(NULL);
+#ifdef _WIN32
+    TerminateProcess(GetCurrentProcess(),1);
+#endif
+    _Exit(1);
+}
 static uint64_t read64(FILE *f) {
     unsigned char b[8];
     if (fread(b, 1, 8, f) != 8) fail("truncated boot file");
