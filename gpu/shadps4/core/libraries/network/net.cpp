@@ -1430,9 +1430,9 @@ int PS4_SYSV_ABI sceNetResolverCreate(const char* name, int poolid, int flags) {
     auto fd = FDTable::Instance()->CreateHandle();
     auto* resolver = FDTable::Instance()->GetFile(fd);
     resolver->is_opened = true;
-    resolver->type = Core::FileSys::FileType::Resolver;
     resolver->resolver = std::make_shared<Resolver>(safe_name, poolid, flags);
     resolver->m_guest_name = safe_name;
+    resolver->type = Core::FileSys::FileType::Resolver; // last: a lookup that sees the type also sees the resolver
     return fd;
 }
 

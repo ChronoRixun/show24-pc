@@ -74,8 +74,8 @@ int PS4_SYSV_ABI sys_accept(OrbisNetId s, OrbisNetSockaddr* addr, u32* paddrlen)
     auto fd = FDTable::Instance()->CreateHandle();
     auto* new_file = FDTable::Instance()->GetFile(fd);
     new_file->is_opened = true;
-    new_file->type = Core::FileSys::FileType::Socket;
     new_file->socket = new_sock;
+    new_file->type = Core::FileSys::FileType::Socket; // last: a lookup that sees the type also sees the socket
     return fd;
 }
 
@@ -225,9 +225,9 @@ int PS4_SYSV_ABI sys_socketex(const char* name, int family, int type, int protoc
     auto fd = FDTable::Instance()->CreateHandle();
     auto* sock = FDTable::Instance()->GetFile(fd);
     sock->is_opened = true;
-    sock->type = Core::FileSys::FileType::Socket;
     sock->socket = socket;
     sock->m_guest_name = sname;
+    sock->type = Core::FileSys::FileType::Socket; // last: a lookup that sees the type also sees the socket
     return fd;
 }
 
@@ -315,14 +315,14 @@ int PS4_SYSV_ABI sys_socketpair(int family, int type, int protocol, int sv[2]) {
     auto fd2 = FDTable::Instance()->CreateHandle();
     auto* sock = FDTable::Instance()->GetFile(fd1);
     sock->is_opened = true;
-    sock->type = Core::FileSys::FileType::Socket;
     sock->socket = std::make_shared<UnixSocket>(fd[0]);
     sock->m_guest_name = "anon_sock0";
+    sock->type = Core::FileSys::FileType::Socket;
     sock = FDTable::Instance()->GetFile(fd2);
     sock->is_opened = true;
-    sock->type = Core::FileSys::FileType::Socket;
     sock->socket = std::make_shared<UnixSocket>(fd[1]);
     sock->m_guest_name = "anon_sock1";
+    sock->type = Core::FileSys::FileType::Socket;
     sv[0] = fd1;
     sv[1] = fd2;
     return 0;
@@ -341,11 +341,18 @@ int PS4_SYSV_ABI sys_socketclose(OrbisNetId s) {
         return -1;
     }
     LOG_DEBUG(Lib_Net, "s = {} ({})", s, file->m_guest_name);
+    // Set before Close(): a waiting receive may return before Close() does. Another thread closing
+    // the same socket stops here; the OS may already have given its handle to a new socket.
+    if (file->socket->closed.exchange(true)) {
+        *Libraries::Kernel::__Error() = ORBIS_NET_EBADF;
+        return -1;
+    }
     int returncode = file->socket->Close();
     if (returncode >= 0) {
-        FDTable::Instance()->DeleteHandle(s);
+        FDTable::Instance()->DeleteHandle(s, file.get()); // not a socket that reused the id meanwhile
         return returncode;
     }
+    file->socket->closed = false;
     LOG_ERROR(Lib_Net, "error code returned: {}", (u32)*Libraries::Kernel::__Error());
     return -1;
 }
@@ -387,6 +394,15 @@ int PS4_SYSV_ABI sys_sendmsg(OrbisNetId s, const OrbisNetMsghdr* msg, int flags)
     return -1;
 }
 
+// Closing a socket ends a waiting receive on it with EINTR. NetErrorHandler retries EINTR with the
+// id, which may already belong to a new socket, so a closed socket reports EBADF instead.
+static void EndReceiveIfClosed(const Socket& socket) {
+    int& error = *Libraries::Kernel::__Error();
+    if (error == ORBIS_NET_EINTR && socket.closed) {
+        error = ORBIS_NET_EBADF;
+    }
+}
+
 s64 PS4_SYSV_ABI sys_recv(OrbisNetId s, void* buf, u64 len, int flags) {
     return sys_recvfrom(s, buf, len, flags, nullptr, nullptr);
 }
@@ -404,6 +420,7 @@ s64 PS4_SYSV_ABI sys_recvfrom(OrbisNetId s, void* buf, u64 len, int flags, Orbis
     if (returncode >= 0) {
         return returncode;
     }
+    EndReceiveIfClosed(*file->socket);
     // Don't log EWOULDBLOCK, this is normal to see from non-blocking communication.
     u32 error = *Libraries::Kernel::__Error();
     if (error != ORBIS_NET_EWOULDBLOCK) {
@@ -424,6 +441,7 @@ s64 PS4_SYSV_ABI sys_recvmsg(OrbisNetId s, OrbisNetMsghdr* msg, int flags) {
     if (returncode >= 0) {
         return returncode;
     }
+    EndReceiveIfClosed(*file->socket);
     LOG_ERROR(Lib_Net, "s = {} ({}) returned error code: {}", s, file->m_guest_name,
               (u32)*Libraries::Kernel::__Error());
     return -1;

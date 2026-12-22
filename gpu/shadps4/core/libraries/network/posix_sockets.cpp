@@ -452,19 +452,21 @@ int PosixSocket::SendMessage(const OrbisNetMsghdr* msg, int flags) {
                              &wsasendmsg, sizeof(wsasendmsg), &bytes, nullptr, nullptr) != 0) {
                     // fallback to send()
                     sent = ::send(sock, buf, remaining, 0);
+                    if (sent == SOCKET_ERROR)
+                        return ConvertReturnErrorCode(sent);
                 } else {
                     DWORD bytesSent = 0;
                     int res = wsasendmsg(
                         sock, reinterpret_cast<LPWSAMSG>(const_cast<OrbisNetMsghdr*>(msg)), 0,
                         &bytesSent, nullptr, nullptr);
                     if (res == SOCKET_ERROR)
-                        return ConvertReturnErrorCode(WSAGetLastError());
+                        return ConvertReturnErrorCode(res);
                     sent = bytesSent;
                 }
             } else {
                 sent = ::send(sock, buf, remaining, 0);
                 if (sent == SOCKET_ERROR)
-                    return ConvertReturnErrorCode(WSAGetLastError());
+                    return ConvertReturnErrorCode(sent);
             }
 
             totalSent += sent;
@@ -612,20 +614,20 @@ int PosixSocket::ReceiveMessage(OrbisNetMsghdr* msg, int flags) {
                     // fallback to recv()
                     received = ::recv(sock, buf, remaining, 0);
                     if (received == SOCKET_ERROR)
-                        return ConvertReturnErrorCode(WSAGetLastError());
+                        return ConvertReturnErrorCode(received);
                 } else {
                     DWORD bytesReceived = 0;
                     int res = wsarecvmsg(sock, reinterpret_cast<LPWSAMSG>(msg), &bytesReceived,
                                          nullptr, nullptr);
                     if (res == SOCKET_ERROR)
-                        return ConvertReturnErrorCode(WSAGetLastError());
+                        return ConvertReturnErrorCode(res);
                     received = bytesReceived;
                 }
             } else {
                 // fallback to recv() for UDP or single-buffer
                 received = ::recv(sock, buf, remaining, 0);
                 if (received == SOCKET_ERROR)
-                    return ConvertReturnErrorCode(WSAGetLastError());
+                    return ConvertReturnErrorCode(received);
             }
 
             totalReceived += received;

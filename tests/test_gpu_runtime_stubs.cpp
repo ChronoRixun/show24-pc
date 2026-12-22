@@ -32,7 +32,7 @@ void runtime_memory_gpu_protect(uintptr_t, uint64_t, int, int) { std::abort(); }
 void runtime_restart() { std::abort(); }
 int runtime_savedata_wait_idle(unsigned) { std::abort(); }
 uint64_t runtime_process_time_counter() { return runtime_process_time_us() * 1000; }
-int32_t* runtime_errno() { std::abort(); }
+int32_t* runtime_errno() { static thread_local int32_t error; return &error; }
 int runtime_memory_write_backing(uintptr_t, const void*, uint64_t) { std::abort(); }
 }
 

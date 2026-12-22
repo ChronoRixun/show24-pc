@@ -35,12 +35,17 @@ MINGW*|MSYS*)
     if [[ ${1:-} == --test ]]; then
         # The CMake test targets are the Windows form of the section below; they need no
         # GPU device. ajm-test's no-argument run uses its synthetic ATRAC9 fixture.
-        ninja -C out/gpu file-mods-test commentary-sinc-test rtts-guard-test ajm-test >/dev/null
+        ninja -C out/gpu file-mods-test commentary-sinc-test rtts-guard-test ajm-test net-socket-test >/dev/null
         (mod_fixture=$(mktemp -d); trap 'rm -rf -- "$mod_fixture"' EXIT
          out/gpu/file-mods-test.exe "$(cygpath -w "$mod_fixture")")
         out/gpu/commentary-sinc-test.exe tests/data
         out/gpu/rtts-guard-test.exe
         out/gpu/ajm-test.exe
+        for case in recv send connect getsockopt reused_before_close closed_twice \
+                    close_ends_receive reused_during_recv reused_during_recvmsg \
+                    tcp_recvmsg_error tcp_sendmsg_error; do
+            out/gpu/net-socket-test.exe "$case" || { rc=$?; echo "net-socket-test $case exit=$rc" >&2; exit $rc; }
+        done
     fi
     exit 0
     ;;

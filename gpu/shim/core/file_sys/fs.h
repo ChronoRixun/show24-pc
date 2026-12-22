@@ -61,12 +61,13 @@ public:
         std::scoped_lock lock{m_mutex};
         return d >= 0 && size_t(d) < m_files.size() ? m_files[d] : nullptr;
     }
-    File* GetSocket(int d) { return Typed(d, FileType::Socket); }
-    File* GetResolver(int d) { return Typed(d, FileType::Resolver); }
+    // Pinned: a socket or resolver call keeps its file while another thread closes the id.
+    std::shared_ptr<File> GetSocket(int d) { return Typed(d, FileType::Socket); }
+    std::shared_ptr<File> GetResolver(int d) { return Typed(d, FileType::Resolver); }
 
 private:
-    File* Typed(int d, FileType type) {
-        File* file = GetFile(d);
+    std::shared_ptr<File> Typed(int d, FileType type) {
+        auto file = PinFile(d);
         return file && file->type == type ? file : nullptr;
     }
 
