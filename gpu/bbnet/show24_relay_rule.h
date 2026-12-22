@@ -394,6 +394,7 @@ struct Client {
     bool closed = false;
     bool rejected_hint = false;
     bool handshaking = false; // a HELLO is out and its CHALLENGE may come
+    uint64_t genuine = 0;     // session datagrams from the relay that passed their checks
 
     // Handles one datagram from the relay. For DATA, `payload_at`/`payload_size` point into it.
     Received Handle(const uint8_t* data, size_t size, size_t& payload_at, size_t& payload_size) {
@@ -428,6 +429,7 @@ struct Client {
         } else if (!session.has_value() || !session->Accept(data, size)) {
             return Received::Ignored;
         }
+        ++genuine;
         if (kind == Received::Data) {
             payload_at = 1 + SeqBytes;
             payload_size = size - SessionOverhead;
@@ -458,5 +460,118 @@ struct Client {
 inline bool ReadyToForward(const Client& client) {
     return client.session.has_value() && client.registered && client.peer_present && !client.closed;
 }
+
+// What the tunnel sends to the relay besides the game's datagrams, and when: HELLO and PROVE until
+// it is registered, then keepalives, and a new registration when the relay stops answering (the
+// router gave this player another address, or the connection was away for longer than the relay
+// waits). Times are milliseconds of one steady clock.
+struct Registration {
+    // An answer can take a second on a slow connection, so one HELLO stays good for several tries.
+    static constexpr int64_t FirstRetry = 250, MaxRetry = 1000, MaxRetryLost = 2000;
+    static constexpr int64_t OfferLife = 5000;
+    // The relay's cookies hold for at least five seconds.
+    static constexpr int64_t ProofLife = 3500;
+    static constexpr int64_t WaitingEvery = 500; // the relay announces the peer only once
+    static constexpr int64_t QuietEvery = 5000;  // the relay forgets a side after 60 quiet seconds
+    static constexpr int64_t ProbeAfter = 2000, ProbeEvery = 1000, LostAfter = 8000;
+
+    Client client;
+    bool lost = false; // registered before, and the relay stopped answering
+    uint64_t hellos = 0, proves = 0, keepalives = 0;
+
+    // The next datagram to send now, or nothing. `random` returns NonceBytes random bytes.
+    template <typename Random>
+    Bytes Next(int64_t now, Random&& random) {
+        if (client.closed) {
+            return {};
+        }
+        if (client.session.has_value() && !lost) {
+            if (now - heard < LostAfter) {
+                return Keepalive(now);
+            }
+            lost = true;
+            Restart(now);
+        }
+        if (client.cookie.has_value() && !client.pending.has_value()) {
+            Session opened;
+            prove = Prove(client.credential, *client.cookie, random(), opened);
+            client.pending = opened;
+            prove_until = now + ProofLife;
+            next = now;
+            wait = FirstRetry;
+        }
+        if (client.pending.has_value()) {
+            if (now < prove_until) {
+                return Retry(now, prove, proves);
+            }
+            Restart(now);
+            if (lost && now - heard < LostAfter) {
+                lost = false; // the earlier registration works again
+                return {};
+            }
+        }
+        if (hello.empty() || now >= hello_until) {
+            hello = Hello(client.credential, random(), client.offer);
+            hello_until = now + OfferLife;
+            client.handshaking = true;
+        }
+        return Retry(now, hello, hellos);
+    }
+
+    // Handles one datagram from the relay (Client::Handle).
+    Received Receive(const uint8_t* data, size_t size, size_t& payload_at, size_t& payload_size,
+                     int64_t now) {
+        const uint64_t before = client.genuine;
+        const Received received = client.Handle(data, size, payload_at, payload_size);
+        if (client.genuine != before) {
+            heard = now;
+            if (!client.pending.has_value()) {
+                lost = false;
+                Restart(now);
+            }
+        }
+        return received;
+    }
+
+    void Sent(int64_t now) { // a game datagram went to the relay
+        last_sent = now;
+    }
+
+private:
+    int64_t next = 0, wait = FirstRetry, hello_until = 0, prove_until = 0;
+    int64_t heard = 0, last_sent = 0, last_probe = 0;
+    Bytes hello, prove;
+
+    void Restart(int64_t now) {
+        client.cookie.reset();
+        client.pending.reset();
+        client.handshaking = false;
+        hello.clear();
+        next = now;
+        wait = FirstRetry;
+    }
+
+    Bytes Retry(int64_t now, const Bytes& datagram, uint64_t& count) {
+        if (now < next) {
+            return {};
+        }
+        next = now + wait;
+        wait = std::min(wait * 2, lost ? MaxRetryLost : MaxRetry);
+        ++count;
+        return datagram;
+    }
+
+    Bytes Keepalive(int64_t now) {
+        const bool due = now - last_sent >= (client.peer_present ? QuietEvery : WaitingEvery);
+        const bool probe = now - heard >= ProbeAfter && now - last_probe >= ProbeEvery;
+        if (!due && !probe) {
+            return {};
+        }
+        last_sent = last_probe = now;
+        Bytes keepalive = client.session->Seal(MsgKeepalive);
+        keepalives += keepalive.empty() ? 0 : 1;
+        return keepalive;
+    }
+};
 
 } // namespace Show24Relay

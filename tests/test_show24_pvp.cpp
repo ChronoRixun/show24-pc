@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <optional>
+#include <utility>
+#include <vector>
 
 #include "show24_profile.h"
 #include "show24_pvp_rule.h"
@@ -23,6 +27,144 @@ static Show24Relay::Bytes Hex(const char* text) {
         out.push_back(static_cast<uint8_t>(nib(text[i]) << 4 | nib(text[i + 1])));
     }
     return out;
+}
+
+// A relay on a virtual clock (milliseconds): it checks what the tunnel sends and answers after `delay`.
+struct SlowRelay {
+    Show24Relay::Registration tunnel;
+    int64_t now = 0, delay = 0;
+    bool silent = false; // the connection is away, or the relay no longer knows this address
+    int challenges = 0, sessions = 0, answered = 0;
+    uint8_t nonce = 0;
+    std::optional<Show24Relay::Session> session; // the relay's end: keys the other way round
+    Show24Relay::Bytes proven;
+    std::vector<std::pair<int64_t, Show24Relay::Bytes>> on_the_way;
+
+    SlowRelay(int64_t delay_ms) : delay(delay_ms) {
+        std::string why;
+        CHECK(Show24Relay::ParseCredential(
+            "AwIAAQIDBAUGBwgJCgsMDQ4PZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1-f4CB",
+            tunnel.client.credential, why));
+    }
+
+    void Answer(const Show24Relay::Bytes& data) {
+        using namespace Show24Relay;
+        const Credential& c = tunnel.client.credential;
+        Bytes out;
+        if (data[0] == MsgHello) {
+            CHECK(data.size() == HelloSize);
+            ++challenges;
+            std::array<uint8_t, CookieBytes> cookie{};
+            cookie[0] = static_cast<uint8_t>(challenges);
+            const Bytes offer(data.begin() + 1, data.end() - HandshakeTagBytes);
+            const auto tag = Hmac(c.key.data(), c.key.size(),
+                                  {{Label(ChallengeLabel), ChallengeLabel.size()},
+                                   {offer.data(), offer.size()}, {cookie.data(), cookie.size()}});
+            out = {MsgChallenge, ProtocolVersion};
+            out.insert(out.end(), cookie.begin(), cookie.end());
+            out.insert(out.end(), tag.begin(), tag.begin() + HandshakeTagBytes);
+        } else if (data[0] == MsgProve) {
+            CHECK(data.size() == ProveSize);
+            if (data != proven) {
+                std::array<uint8_t, CookieBytes> cookie{};
+                std::array<uint8_t, NonceBytes> n{};
+                std::copy_n(data.begin() + 1 + ClaimBytes, CookieBytes, cookie.begin());
+                std::copy_n(data.begin() + 1 + ClaimBytes + CookieBytes, NonceBytes, n.begin());
+                Session client_end;
+                CHECK(Prove(c, cookie, n, client_end) == data);
+                session = Session{};
+                session->send_key = client_end.recv_key;
+                session->recv_key = client_end.send_key;
+                proven = data;
+                ++sessions;
+            }
+            out = session->Seal(StatusReady);
+        } else if (session.has_value() && session->Accept(data.data(), data.size())) {
+            ++answered;
+            out = session->Seal(StatusReady);
+        }
+        if (!out.empty()) {
+            on_the_way.emplace_back(now + delay, out);
+        }
+    }
+
+    void Run(int64_t milliseconds) {
+        const auto random = [&] {
+            std::array<uint8_t, Show24Relay::NonceBytes> out{};
+            out[0] = ++nonce;
+            return out;
+        };
+        for (const int64_t end = now + milliseconds; now < end; now += 10) {
+            const auto sent = tunnel.Next(now, random);
+            if (!sent.empty() && !silent) {
+                Answer(sent);
+            }
+            for (size_t i = 0; i < on_the_way.size();) {
+                if (on_the_way[i].first > now) {
+                    ++i;
+                    continue;
+                }
+                const auto data = on_the_way[i].second;
+                on_the_way.erase(on_the_way.begin() + static_cast<std::ptrdiff_t>(i));
+                size_t at = 0, size = 0;
+                if (!silent) {
+                    tunnel.Receive(data.data(), data.size(), at, size, now);
+                }
+            }
+        }
+    }
+
+    bool Ready() const {
+        return Show24Relay::ReadyToForward(tunnel.client) && !tunnel.lost;
+    }
+};
+
+static void RelayRegistration() {
+    // However slow the relay's answers are (two of them are needed), the tunnel registers.
+    for (const int64_t delay : {0, 20, 200, 260, 350, 600, 1000, 2000}) {
+        SlowRelay relay(delay);
+        relay.Run(2 * delay + 600);
+        CHECK(relay.Ready());
+        CHECK(relay.sessions == 1);
+        CHECK(relay.tunnel.hellos <= 5 && relay.tunnel.proves <= 5);
+        relay.Run(60000); // stays registered, with a keepalive now and then
+        CHECK(relay.Ready());
+        CHECK(relay.sessions == 1);
+        CHECK(relay.tunnel.keepalives >= 11 && relay.tunnel.keepalives <= 60);
+    }
+    // No answer at all: a few tries a second at most, for as long as it takes.
+    SlowRelay away(20);
+    away.silent = true;
+    away.Run(60000);
+    CHECK(!away.Ready());
+    CHECK(away.tunnel.hellos >= 50 && away.tunnel.hellos <= 70);
+    away.silent = false;
+    away.Run(1500);
+    CHECK(away.Ready());
+    // The relay stops answering a registered tunnel: not ready any more, then registered again.
+    SlowRelay moved(50);
+    moved.Run(1000);
+    CHECK(moved.Ready());
+    moved.silent = true;
+    moved.Run(7000);
+    CHECK(moved.Ready()); // a short pause changes nothing
+    moved.Run(4000);
+    CHECK(!moved.Ready());
+    const auto tries = moved.tunnel.hellos;
+    moved.Run(30000);
+    CHECK(moved.tunnel.hellos - tries <= 16);
+    moved.session.reset(); // the relay forgot this side
+    moved.silent = false;
+    moved.Run(3000);
+    CHECK(moved.Ready());
+    CHECK(moved.sessions == 2);
+    // A closed match is over: nothing more is sent.
+    const auto closed = moved.session->Seal(Show24Relay::StatusClosed);
+    size_t at = 0, size = 0;
+    moved.tunnel.Receive(closed.data(), closed.size(), at, size, moved.now);
+    const auto before = moved.challenges + moved.answered;
+    moved.Run(60000);
+    CHECK(!moved.Ready() && moved.challenges + moved.answered == before);
 }
 
 static void RelayWire() {
@@ -304,6 +446,7 @@ static void PairedAdmission() {
 
 int main() {
     RelayWire();
+    RelayRegistration();
     FixturesAndEndpoints();
     StockLifecycle();
     VerifiedProfile();

@@ -10,7 +10,8 @@
 //     PROVE; repeated until an authenticated answer comes, as any datagram may be lost);
 //   - wraps each datagram from the game into an authenticated DATA datagram to the relay, and
 //     unwraps the relay's DATA datagrams into plain datagrams to the game;
-//   - sends KEEPALIVE while there is nothing else to send, BYE when the match is over.
+//   - sends KEEPALIVE while there is nothing else to send, BYE when the match is over;
+//   - registers again when the relay stops answering (Registration has the times).
 // Datagrams from anything but the relay and the game's socket are dropped. The relay key never
 // leaves this process and is never logged.
 //
@@ -46,7 +47,7 @@ using Clock = std::chrono::steady_clock;
 
 struct Counts {
     u64 game_in = 0, data_out = 0, data_in = 0, game_out = 0, dropped_unregistered = 0,
-        dropped_foreign = 0, keepalives = 0, hellos = 0, proves = 0;
+        dropped_foreign = 0;
 };
 
 #ifdef _WIN32
@@ -74,12 +75,12 @@ std::array<uint8_t, N> RandomBytes() {
     return out;
 }
 
-std::string CountsText(const Counts& c) {
+std::string CountsText(const Counts& c, u64 keepalives) {
     return "game->relay " + std::to_string(c.data_out) + " of " + std::to_string(c.game_in) +
            ", relay->game " + std::to_string(c.game_out) + " of " + std::to_string(c.data_in) +
            ", dropped before registration " + std::to_string(c.dropped_unregistered) +
            ", from elsewhere " + std::to_string(c.dropped_foreign) + ", keepalives " +
-           std::to_string(c.keepalives);
+           std::to_string(keepalives);
 }
 
 void NoConnReset(SOCKET s) {
@@ -89,75 +90,97 @@ void NoConnReset(SOCKET s) {
              0, &returned, nullptr, nullptr);
 }
 
+// The local address that routes to the relay.
+bool RouteTo(const sockaddr_in& relay, sockaddr_in& route) {
+    route = {};
+    const SOCKET probe = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    int length = sizeof(route);
+    const bool routed =
+        probe != INVALID_SOCKET &&
+        ::connect(probe, reinterpret_cast<const sockaddr*>(&relay), sizeof(relay)) == 0 &&
+        ::getsockname(probe, reinterpret_cast<sockaddr*>(&route), &length) == 0 &&
+        route.sin_addr.s_addr != htonl(INADDR_ANY);
+    if (probe != INVALID_SOCKET) {
+        closesocket(probe);
+    }
+    route.sin_port = 0;
+    return routed;
+}
+
+// The relay leg: bound to `route`, which gets its port, and connected to the relay.
+SOCKET OpenLeg(const sockaddr_in& relay, sockaddr_in& route) {
+    const SOCKET leg = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (leg == INVALID_SOCKET) {
+        return INVALID_SOCKET;
+    }
+    if (::bind(leg, reinterpret_cast<const sockaddr*>(&route), sizeof(route)) != 0 ||
+        ::connect(leg, reinterpret_cast<const sockaddr*>(&relay), sizeof(relay)) != 0) {
+        closesocket(leg);
+        return INVALID_SOCKET;
+    }
+    int length = sizeof(route);
+    ::getsockname(leg, reinterpret_cast<sockaddr*>(&route), &length);
+    NoConnReset(leg);
+    return leg;
+}
+
+// This PC can get another address during a match (another network). The old leg is bound to the
+// address that is gone, so open a new one.
+void MoveLeg(SOCKET& leg, const sockaddr_in& relay, const std::string& match) {
+    sockaddr_in bound{};
+    int length = sizeof(bound);
+    sockaddr_in route{};
+    if (::getsockname(leg, reinterpret_cast<sockaddr*>(&bound), &length) != 0 ||
+        !RouteTo(relay, route) || route.sin_addr.s_addr == bound.sin_addr.s_addr) {
+        return;
+    }
+    const SOCKET moved = OpenLeg(relay, route);
+    if (moved == INVALID_SOCKET) {
+        return;
+    }
+    closesocket(leg);
+    leg = moved;
+    Say("match " + match + ": this PC has another network address; the relay leg was opened again");
+}
+
 // `s`: the game's side (and, for a loopback relay, the relay's too); `leg`: the relay leg for a
 // relay elsewhere, or INVALID_SOCKET.
-void Run(SOCKET s, SOCKET leg, Client client, sockaddr_in relay, sockaddr_in game,
+void Run(SOCKET s, SOCKET leg, Client start, sockaddr_in relay, sockaddr_in game,
          std::string match) {
     Counts counts;
-    const SOCKET to_relay = leg != INVALID_SOCKET ? leg : s;
+    Registration registration;
+    registration.client = std::move(start);
+    Client& client = registration.client;
+    const auto milliseconds = [] {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(
+                   Clock::now().time_since_epoch()).count();
+    };
     const auto send_to = [&](const sockaddr_in& to, const uint8_t* data, size_t size) {
-        const SOCKET via = (&to == &relay) ? to_relay : s;
+        const SOCKET via = (&to == &relay && leg != INVALID_SOCKET) ? leg : s;
         ::sendto(via, reinterpret_cast<const char*>(data), static_cast<int>(size), 0,
                  reinterpret_cast<const sockaddr*>(&to), sizeof(to));
     };
-    auto next_hello = Clock::now();
-    auto last_session_send = Clock::now();
     auto next_report = Clock::now() + std::chrono::seconds(30);
-    Clock::time_point prove_at{};
-    int prove_tries = 0;
-    Bytes prove;
-    bool said_registered = false, said_peer = false, said_closed = false;
+    int64_t next_route = 0;
+    bool said_registered = false, said_peer = false, said_closed = false, said_lost = false;
     std::string said_counts;
     uint8_t buffer[2048];
     while (!stop_flag.load()) {
         const auto now = Clock::now();
-        // Registration: HELLO until a CHALLENGE, then PROVE (three times per cookie) until the
-        // first genuine session datagram.
-        if (!client.session.has_value() && !client.closed) {
-            if (client.cookie.has_value() && !client.pending.has_value()) {
-                const auto nonce = RandomBytes<NonceBytes>();
-                Session pending;
-                prove = Prove(client.credential, *client.cookie, nonce, pending);
-                client.pending = pending;
-                prove_tries = 0;
-                prove_at = now;
-            }
-            if (client.pending.has_value()) {
-                if (now >= prove_at) {
-                    if (prove_tries >= 3) {
-                        client.pending.reset();
-                        client.cookie.reset();
-                        client.handshaking = false;
-                        next_hello = now;
-                    } else {
-                        send_to(relay, prove.data(), prove.size());
-                        ++counts.proves;
-                        ++prove_tries;
-                        prove_at = now + std::chrono::milliseconds(250);
-                    }
-                }
-            } else if (now >= next_hello) {
-                const auto attempt = RandomBytes<NonceBytes>();
-                const Bytes hello = Hello(client.credential, attempt, client.offer);
-                client.cookie.reset();
-                client.handshaking = true;
-                send_to(relay, hello.data(), hello.size());
-                ++counts.hellos;
-                next_hello = now + std::chrono::milliseconds(250);
-            }
-        } else if (client.session.has_value()) {
-            // The relay announces the peer once; until it has, probe every half second, later
-            // keep the registration alive every five seconds of silence.
-            const auto every = client.peer_present ? std::chrono::milliseconds(5000)
-                                                   : std::chrono::milliseconds(500);
-            if (now - last_session_send >= every) {
-                const Bytes keepalive = client.session->Seal(MsgKeepalive);
-                if (!keepalive.empty()) {
-                    send_to(relay, keepalive.data(), keepalive.size());
-                    ++counts.keepalives;
-                }
-                last_session_send = now;
-            }
+        const int64_t ms = milliseconds();
+        const Bytes next = registration.Next(ms, RandomBytes<NonceBytes>);
+        if (registration.lost != said_lost) {
+            said_lost = registration.lost;
+            relay_ready = ReadyToForward(client) && !registration.lost;
+            Say("match " + match + (said_lost ? ": the relay stopped answering; registering again"
+                                              : ": the relay answers again"));
+        }
+        if (registration.lost && leg != INVALID_SOCKET && ms >= next_route) {
+            next_route = ms + Registration::MaxRetryLost;
+            MoveLeg(leg, relay, match);
+        }
+        if (!next.empty()) {
+            send_to(relay, next.data(), next.size());
         }
         if (!client.closed &&
             (client.registered != said_registered || client.peer_present != said_peer)) {
@@ -167,7 +190,8 @@ void Run(SOCKET s, SOCKET leg, Client client, sockaddr_in relay, sockaddr_in gam
                 (client.registered ? std::string{"registered with the relay"}
                                    : std::string{"not registered"}) +
                 (client.peer_present ? ", the peer is there" : ", waiting for the peer") + " (" +
-                std::to_string(counts.hellos) + " HELLO, " + std::to_string(counts.proves) +
+                std::to_string(registration.hellos) + " HELLO, " +
+                std::to_string(registration.proves) +
                 " PROVE)");
         }
         if (client.closed && !said_closed) {
@@ -176,7 +200,7 @@ void Run(SOCKET s, SOCKET leg, Client client, sockaddr_in relay, sockaddr_in gam
         }
         if (now >= next_report) {
             next_report = now + std::chrono::seconds(30);
-            const std::string text = CountsText(counts);
+            const std::string text = CountsText(counts, registration.keepalives);
             if (text != said_counts) {
                 said_counts = text;
                 Say("match " + match + ": " + text);
@@ -212,9 +236,9 @@ void Run(SOCKET s, SOCKET leg, Client client, sockaddr_in relay, sockaddr_in gam
                                from.sin_port == game.sin_port;
         if (from_relay) {
             size_t at = 0, length = 0;
-            const auto received = client.Handle(buffer, size, at, length);
-            relay_ready = ReadyToForward(client);
-            if (received == Received::Data && relay_ready) {
+            const auto received = registration.Receive(buffer, size, at, length, milliseconds());
+            relay_ready = ReadyToForward(client) && !registration.lost;
+            if (received == Received::Data && ReadyToForward(client)) {
                 ++counts.data_in;
                 if (length != 0) {
                     send_to(game, buffer + at, length);
@@ -231,7 +255,7 @@ void Run(SOCKET s, SOCKET leg, Client client, sockaddr_in relay, sockaddr_in gam
             if (!data.empty()) {
                 send_to(relay, data.data(), data.size());
                 ++counts.data_out;
-                last_session_send = Clock::now();
+                registration.Sent(milliseconds());
             }
         } else {
             ++counts.dropped_foreign;
@@ -247,7 +271,7 @@ void Run(SOCKET s, SOCKET leg, Client client, sockaddr_in relay, sockaddr_in gam
     if (leg != INVALID_SOCKET) {
         closesocket(leg);
     }
-    Say("match " + match + ": tunnel closed (" + CountsText(counts) + ")");
+    Say("match " + match + ": tunnel closed (" + CountsText(counts, registration.keepalives) + ")");
 }
 #endif
 } // namespace
@@ -319,37 +343,18 @@ bool RelayTunnelStart(const std::string& match, const std::string& credential, u
     std::string leg_text;
     if (!Show24Versus::IsLoopback(relay_addr)) {
         sockaddr_in route{};
-        const SOCKET probe = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-        int route_len = sizeof(route);
-        const bool routed =
-            probe != INVALID_SOCKET &&
-            ::connect(probe, reinterpret_cast<const sockaddr*>(&relay), sizeof(relay)) == 0 &&
-            ::getsockname(probe, reinterpret_cast<sockaddr*>(&route), &route_len) == 0 &&
-            route.sin_addr.s_addr != htonl(INADDR_ANY);
-        if (probe != INVALID_SOCKET) {
-            closesocket(probe);
-        }
-        if (!routed) {
+        if (!RouteTo(relay, route)) {
             closesocket(s);
             why = "no local address routes to the relay";
             return false;
         }
-        route.sin_port = 0;
-        leg = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-        if (leg == INVALID_SOCKET ||
-            ::bind(leg, reinterpret_cast<const sockaddr*>(&route), sizeof(route)) != 0 ||
-            ::connect(leg, reinterpret_cast<const sockaddr*>(&relay), sizeof(relay)) != 0) {
-            if (leg != INVALID_SOCKET) {
-                closesocket(leg);
-            }
+        leg = OpenLeg(relay, route);
+        if (leg == INVALID_SOCKET) {
             closesocket(s);
             why = "the relay leg could not be bound to " +
                   Show24Versus::AddressText(ntohl(route.sin_addr.s_addr));
             return false;
         }
-        route_len = sizeof(route);
-        ::getsockname(leg, reinterpret_cast<sockaddr*>(&route), &route_len);
-        NoConnReset(leg);
         leg_text = "; relay leg from " + Show24Versus::AddressText(ntohl(route.sin_addr.s_addr)) +
                    ":" + std::to_string(ntohs(route.sin_port));
     }
