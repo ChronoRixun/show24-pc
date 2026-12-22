@@ -56,7 +56,18 @@ struct ImageInfo {
     s32 SliceOf(const ImageInfo& info, s32 mip) const;
 
     bool IsCompatible(const ImageInfo& info) const;
-    void UpdateSize();
+    /// No real texture takes more than this. Sizes beyond 4 GiB don't fit guest_size.
+    static constexpr u64 MaxBytes = 1ull << 30;
+
+    /// Fills in the mip layout and the guest size. Returns the size before it is cut to 32 bits.
+    u64 UpdateSize();
+    /// UpdateSize for a T#: keeps the image within what the host takes and 32 bits can describe.
+    void UpdateSizeWithinLimits(bool is_cube);
+    /// Whether a T# can be a real texture. One that can't leaves its binding empty.
+    bool Plausible() const {
+        return !oversized && size.width <= 16384 && size.height <= 16384 && guest_size != 0 &&
+               guest_size <= (256u << 20);
+    }
 
     struct {
         VAddr cmask_addr;
@@ -86,6 +97,8 @@ struct ImageInfo {
     u32 guest_size{};
     u8 bank_swizzle{};
     bool alt_tile{};
+    /// The T# described more than can be real; what is left is a small part of it.
+    bool oversized{};
 
     VAddr stencil_addr{};
     u32 stencil_size{};

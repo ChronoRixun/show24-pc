@@ -4039,9 +4039,7 @@ Rasterizer::ImageDescCacheEntry& Rasterizer::CachedImageDescEntry(const AmdGpu::
     if (entry.flags != flags || entry.sharp != key ||
         BbToggle::Disabled(BbToggle::ImageDescCache)) {
         entry.desc = VideoCore::TextureCache::ImageDesc{sharp, res};
-        const auto& info = entry.desc.info;
-        entry.implausible = info.size.width > 16384 || info.size.height > 16384 ||
-                            info.guest_size == 0 || info.guest_size > (256u << 20);
+        entry.implausible = !entry.desc.info.Plausible();
         entry.sharp = key;
         entry.flags = flags;
         entry.found_generation = ~0ULL;
@@ -4196,11 +4194,14 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
             const u32 count = image_desc.table_count;
             // show23-gfx (e6129e40): only the entries the table's buffer holds (983 to 1,042 in
             // Show 23, by match-up); the rest bind null instead of reading what follows it.
-            u32 held = count;
-            if (Show23Gfx::LargeTables() && stride != 0) {
+            u32 held = count, described = count;
+            if (stride != 0) {
                 const u64 bytes = vsharp.GetSize();
                 const u64 base = image_desc.table_base_dw * 4ull;
-                held = bytes > base ? u32(std::min<u64>(count, (bytes - base) / stride)) : 0;
+                described = bytes > base ? u32(std::min<u64>(count, (bytes - base) / stride)) : 0;
+            }
+            if (Show23Gfx::LargeTables()) {
+                held = described;
             }
             const bool table_ok =
                 vsharp.base_address != 0 && memory->IsValidGpuMapping(table, stride * held);
@@ -4231,8 +4232,7 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
                 // The whole texture must be mapped and of a plausible size: a stale entry can
                 // look valid and span unmapped memory (an upload from it lost the device).
                 auto& desc = image_desc_storage.emplace_back(entry_sharp, image_desc);
-                if (desc.info.size.width > 16384 || desc.info.size.height > 16384 ||
-                    desc.info.guest_size == 0 || desc.info.guest_size > (256u << 20) ||
+                if (!desc.info.Plausible() ||
                     !memory->IsValidGpuMapping(desc.info.guest_address, desc.info.guest_size)) {
                     image_bindings.emplace_back(VideoCore::ImageId{}, &desc);
                     image_binding_entries.push_back(nullptr);
@@ -4259,8 +4259,10 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
                                 "Table image: {} of {} entries bound (table {:#x}, {} held)",
                                 bound, count, table, held);
                 } else {
-                    LOG_WARNING(Render_Vulkan, "Table image: {} of {} entries bound (table {:#x})",
-                                bound, count, table);
+                    LOG_WARNING(Render_Vulkan,
+                                "Table image: {} of {} entries bound (table {:#x}), its buffer of "
+                                "{} bytes holds {}",
+                                bound, count, table, vsharp.GetSize(), described);
                 }
             }
             image_descriptor_array_sizes.push_back(count);

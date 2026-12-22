@@ -190,7 +190,7 @@ ImageInfo::ImageInfo(const AmdGpu::Image& image, const Shader::ImageResource& de
             }
         }
     }
-    UpdateSize();
+    UpdateSizeWithinLimits(image.IsCube());
 }
 
 bool ImageInfo::IsCompatible(const ImageInfo& info) const {
@@ -199,8 +199,43 @@ bool ImageInfo::IsCompatible(const ImageInfo& info) const {
            num_samples == info.num_samples && num_bits == info.num_bits;
 }
 
-void ImageInfo::UpdateSize() {
-    guest_size = 0;
+void ImageInfo::UpdateSizeWithinLimits(bool is_cube) {
+    // A stale T# (unused entries of MLB The Show 24's crowd texture table) can describe terabytes.
+    // Its size wrapped at 32 bits, so 9 GiB of layers passed for 232 MiB, the image had more layers
+    // than any card allows, and the upload read far past its staging buffer (device lost).
+    const u32 declared = resources.layers;
+    u64 bytes = UpdateSize();
+    if (bytes != 0 && bytes <= MaxBytes && declared <= AmdGpu::host_max_array_layers) {
+        return;
+    }
+    // Too many bytes: nothing of it can be trusted, one layer stays. Only too many layers (small
+    // ones): as many as the card takes.
+    oversized = bytes == 0 || bytes > MaxBytes;
+    u32 layers = oversized ? 1u : std::min(declared, AmdGpu::host_max_array_layers);
+    if (is_cube) {
+        layers = std::max(layers / 6 * 6, 6u);
+    }
+    resources.layers = layers;
+    const u64 limited = UpdateSize();
+    if (limited == 0 || limited > MaxBytes) {
+        // One layer alone is absurd: a small stand-in, there is nothing real to show.
+        size = {8, 8, 1};
+        pitch = 8;
+        resources.levels = 1;
+        UpdateSize();
+    }
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1, std::memory_order_relaxed) < 32) {
+        std::printf("Texture cache: texture at 0x%llx declares %llu MiB in %u layers, more than can "
+                    "be real: kept %ux%u with %u layers, %u MiB\n",
+                    static_cast<unsigned long long>(guest_address),
+                    static_cast<unsigned long long>(bytes >> 20), declared, size.width, size.height,
+                    resources.layers, guest_size >> 20);
+    }
+}
+
+u64 ImageInfo::UpdateSize() {
+    u64 total = 0;
     for (s32 mip = 0; mip < resources.levels; ++mip) {
         u32 mip_w = pitch >> mip;
         u32 mip_h = size.height >> mip;
@@ -219,8 +254,9 @@ void ImageInfo::UpdateSize() {
         }
 
         auto& mip_info = mips_layout[mip];
+        size_t slice_bytes = 0;
         if (array_mode == AmdGpu::ArrayMode::ArrayLinearAligned) {
-            std::tie(mip_info.pitch, mip_info.height, mip_info.size) =
+            std::tie(mip_info.pitch, mip_info.height, slice_bytes) =
                 ImageSizeLinearAligned(mip_w, mip_h, num_bits, num_samples);
         } else if (array_mode == AmdGpu::ArrayMode::ArrayLinearGeneral) {
             UNREACHABLE_MSG("Unhandled array mode: ArrayLinearGeneral");
@@ -232,10 +268,10 @@ void ImageInfo::UpdateSize() {
             mip_d += (-mip_d) & (thickness - 1);
             if (AmdGpu::IsMacroTiled(array_mode)) {
                 ASSERT(!props.is_block);
-                std::tie(mip_info.pitch, mip_info.height, mip_info.size) = ImageSizeMacroTiled(
+                std::tie(mip_info.pitch, mip_info.height, slice_bytes) = ImageSizeMacroTiled(
                     mip_w, mip_h, thickness, num_bits, num_samples, tile_mode, mip, alt_tile);
             } else {
-                std::tie(mip_info.pitch, mip_info.height, mip_info.size) =
+                std::tie(mip_info.pitch, mip_info.height, slice_bytes) =
                     ImageSizeMicroTiled(mip_w, mip_h, thickness, num_bits, num_samples);
             }
         }
@@ -243,10 +279,13 @@ void ImageInfo::UpdateSize() {
             mip_info.pitch = std::max(mip_info.pitch * 4, 32u);
             mip_info.height = std::max(mip_info.height * 4, 32u);
         }
-        mip_info.size *= mip_d * resources.layers;
-        mip_info.offset = guest_size;
-        guest_size += mip_info.size;
+        const u64 mip_bytes = u64(slice_bytes) * mip_d * resources.layers;
+        mip_info.size = static_cast<u32>(mip_bytes);
+        mip_info.offset = static_cast<u32>(total);
+        total += mip_bytes;
     }
+    guest_size = static_cast<u32>(total);
+    return total;
 }
 
 s32 ImageInfo::MipOf(const ImageInfo& info) const {
