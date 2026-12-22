@@ -793,40 +793,46 @@ STATE_READ_TRIES = 5
 STATE_READ_PAUSE = 0.05
 
 
-class StateUnreadable(Exception):
-    """The progress file exists but could not be read; it has been left untouched."""
+# Reloaded reply code uses the running server's module, because that one may hold an unsaved change.
+progress_file = globals().get('_INHERITED_PROGRESS') or load_adjacent('progress_file')
+StateUnreadable = progress_file.StateUnreadable
+UNSAVED_RETRY = 5.0         # seconds between tries to write a change that could not be saved
+UNSAVED_LAST_WAIT = 3.0     # the same when the server ends; stop_service has this much time left
 
 
 def load_state(*, migrate_team=True):
-    failure = None
-    for attempt in range(STATE_READ_TRIES):
-        try:
-            with open(STATE_FILE, encoding='utf-8') as f:
-                state = json.load(f)
-        except FileNotFoundError:
-            return {}                   # a first run
-        except (OSError, ValueError, RecursionError) as error:
-            failure = error
-            if attempt + 1 < STATE_READ_TRIES:
-                time.sleep(STATE_READ_PAUSE)
-            continue
-        if isinstance(state, dict):
-            break
-        failure = ValueError('it does not hold a progress record')
-    else:
-        raise StateUnreadable(
-            'The progress file %s exists but cannot be read (%s). It was left untouched. Close other '
-            'programs that may be using it, or restore a backup, then start again.' % (STATE_FILE, failure))
+    state = progress_file.progress(STATE_FILE).read(STATE_READ_TRIES, STATE_READ_PAUSE)
     if migrate_team and migrate_local_team(state):
         save_state(state)
     return state
 
 
 def save_state(state):
-    os.makedirs(os.path.dirname(os.path.abspath(STATE_FILE)), exist_ok=True)
-    with open(STATE_FILE + '.part', 'w', encoding='utf-8') as f:
-        json.dump(state, f, indent=1)
-    os.replace(STATE_FILE + '.part', STATE_FILE)
+    """Never raises for a file problem: a change that cannot be written yet is kept and tried again.
+
+    False while the change is only in memory, for example on a full disk, or if another program changed the
+    file while an earlier save was waiting: then that file is used, and load_state() returns it."""
+    return progress_file.progress(STATE_FILE).write(state)
+
+
+def confirm_saved():
+    """Raises OSError while the newest change is only in memory and would be lost if the server ended."""
+    progress = progress_file.progress(STATE_FILE)
+    if not progress.kept():
+        progress.flush()
+    if not progress.kept():
+        raise OSError('the progress is only in memory')
+
+
+def refuse_start(log, error):
+    log(f'progress: the server does not start. {error}')    # Players send this file, not the console text.
+    sys.exit(str(error))
+
+
+async def retry_unsaved():
+    while True:
+        await asyncio.sleep(UNSAVED_RETRY)
+        progress_file.flush_all()
 
 
 # ---------------------------------------------------------------- profile XP and rewards
@@ -7091,9 +7097,8 @@ def equipment_face_coverage():
     """Slot counts over owned identities and all catalogue faces; no persistent writes."""
     inv = inventory_data()
     try:
-        with open(STATE_FILE, encoding='utf-8') as f:
-            state = json.load(f)
-    except (OSError, ValueError):
+        state = load_state(migrate_team=False)
+    except StateUnreadable:
         state = {}
     owned = {r['uuid'] for r in equip_owned_rows('Equipment',state if isinstance(state,dict) else {})
              if r['quantity'] > 0}
@@ -7404,9 +7409,8 @@ def equip_coverage():
     inv = inventory_data()
     counts = {slot:dict(resolved=0, neutral=0, hidden=0) for slot in sorted(set(inv['slots'].values()))}
     try:
-        with open(STATE_FILE, encoding='utf-8') as f:
-            state = json.load(f)
-    except (OSError, ValueError):
+        state = load_state(migrate_team=False)
+    except StateUnreadable:
         state = {}
     for row in equip_owned_rows('Equipment', state if isinstance(state, dict) else {}):
         if row['quantity'] <= 0:
@@ -10402,6 +10406,7 @@ def live_module():
             module = importlib.util.module_from_spec(spec)
             module._IS_RELOAD = True
             module._INHERITED_LAYOUT = LAYOUT
+            module._INHERITED_PROGRESS = progress_file
             spec.loader.exec_module(module)
             module.read_unlock_setting = read_unlock_setting
             module.GAME_STAT_DIAGNOSTICS = GAME_STAT_DIAGNOSTICS
@@ -11492,17 +11497,31 @@ def exchange_protected_cards(state):
     return protected
 
 
-def exchange_spare(card):
+def event_squad_cards(state):
+    """Cards in the saved Events squads. Matchmaking checks them against the inventory."""
+    ids = set()
+    for saved in state.get('h2h', {}).get('events', {}).values():
+        squad = saved.get('squad') if isinstance(saved, dict) else None
+        if isinstance(squad, dict):
+            ids.update(slot[0] for slot in squad.get('lineup', ()))
+            for group in ('bench', 'starters', 'relief'):
+                ids.update(squad.get(group, ()))
+    return ids
+
+
+def exchange_spare(card, reserved=()):
     # The research collection keeps one copy of every card; with cards from the game folder a
-    # player can trade any card that is not in a squad, as in the original game.
-    return card['quantity'] - (0 if CARD_SOURCE == 'disc' else 1)
+    # player can trade any card that is not in a squad, as in the original game. A card in a saved
+    # Events squad (reserved) keeps one copy too.
+    return card['quantity'] - (0 if CARD_SOURCE == 'disc' and card['item_id'] not in reserved else 1)
 
 
 def exchange_eligible(state, rule):
     protected = exchange_protected_cards(state)
+    reserved = event_squad_cards(state)
     return {card['item_id']: card for card in cards(state)
             if (card['rarity'] == rule.rarity if rule.rarity else card.get('team_id') in rule.clubs)
-            and exchange_spare(card) > 0
+            and exchange_spare(card, reserved) > 0
             and card['item_id'] not in protected and card['display_position'] in FIELD_NUMBER}
 
 
@@ -11519,8 +11538,9 @@ def exchange_feed(state, mission_id, page):
     # A finished one-time Team Affinity exchange shows as full when reopened from its program row.
     progress = target if rule and rule.ta and exchange_once_done(state, rule, mission_id) else 0
     items = []
+    reserved = event_squad_cards(state)
     for card in visible:
-        row = ET.fromstring(shop_revealed_card(card, exchange_spare(card), is_new=False))
+        row = ET.fromstring(shop_revealed_card(card, exchange_spare(card, reserved), is_new=False))
         row.set('feed_value', str(exchange_card_value(rule, card)))
         row.set(EXCHANGE_SHOW_POINTS, '1')
         row.set('is_feed', '0')
@@ -11571,7 +11591,8 @@ def exchange_advance(state, mission_id, query):
     if not exchange_reward_available(rule) or exchange_once_done(state, rule, mission_id):
         return False
     eligible = exchange_eligible(state, rule)
-    if any(i not in eligible or qty > exchange_spare(eligible[i]) for i, qty in selection):
+    reserved = event_squad_cards(state)
+    if any(i not in eligible or qty > exchange_spare(eligible[i], reserved) for i, qty in selection):
         return False
     values = [exchange_card_value(rule, eligible[i]) for i, _ in selection]
     points = sum(value * qty for value, (_, qty) in zip(values, selection))
@@ -14490,9 +14511,10 @@ EVENT_SQUAD_REQUESTS = ('arena_squad.view_lineup', 'arena_squad.get_filter', 'ar
                         'arena_squad.assign_player', 'arena_squad.swap_player', 'arena_squad.swap_position')
 
 
-def events_reply(name, q, player_name, waiting=(), friend_rows=(), *, profile_rows=None):
+def events_reply(name, q, player_name, waiting=(), friend_rows=(), *, profile_rows=None, pending=()):
     """The Events hub and the event squad (squad_type 2), or None for other requests. ``waiting``:
-    the players waiting in the event's queue (pvp_match.events_waiting_rows), for the leaderboard."""
+    the players waiting in the event's queue (pvp_match.events_waiting_rows), for the leaderboard.
+    ``pending``: the (event id, run) of results still settling."""
     event = active_event()
     if name == 'program.view' and event_program_id(event) and str(q.get('program_id')) == str(MOONSHOT_PROGRAM_ID):
         return envelope(moonshot_program_view(load_state(migrate_team=False), event)), 'DD Events: Moonshot Rewards'
@@ -14518,6 +14540,9 @@ def events_reply(name, q, player_name, waiting=(), friend_rows=(), *, profile_ro
         return event_standings(data, player_name, q, waiting, friend_rows, profile_rows=profile_rows,
                                friends_only=name == 'arena_events.view_stats_friends' or q.get('friends_only') is True)
     if name == 'arena_squad.delete_event':
+        if (event.id, data.get('active_run')) in pending:
+            # Like Battle Royale: a closed entry would not count the win that is still being confirmed.
+            return event_refuse('Wait for the previous Event result before ending this entry.')
         if data.get('active_run') is not None:
             forfeit_event_run(data)
             save_state(state)
@@ -15616,6 +15641,11 @@ H2H_COUNTS = {'win': 'wins', 'loss': 'losses', 'tie': 'ties', 'no_contest': 'no_
               'disputed': 'disputed', 'unconfirmed': 'unconfirmed'}
 
 
+def h2h_result_kept(match_id):
+    h2h = load_state(migrate_team=False).get('h2h', {})
+    return match_id in h2h.get('matches', {}) or match_id in h2h.get('receipts', [])
+
+
 def h2h_record_result(view):
     """Record one PvP match from this copy's own final ScoreInfo, once per match id.
 
@@ -15643,7 +15673,10 @@ def h2h_record_result(view):
     matches = h2h.setdefault('matches', {})
     receipts = h2h.setdefault('receipts', [])
     if match_id in matches or match_id in receipts:
-        return False
+        confirm_saved()
+        if h2h_result_kept(match_id):
+            return False
+        return h2h_record_result(view)      # The file was changed by another program. Record it there.
     counts = h2h.setdefault(bucket, {})
     counts[H2H_COUNTS[outcome]] = counts.get(H2H_COUNTS[outcome], 0) + 1
     if (mode in PVP_PAID_MODES and local in ('win', 'loss') and finished
@@ -15688,7 +15721,10 @@ def h2h_record_result(view):
     for old in list(matches)[:-H2H_HISTORY]:
         del matches[old]
     del receipts[:-H2H_RECEIPTS]
-    save_state(state)
+    if not save_state(state):
+        confirm_saved()
+        if not h2h_result_kept(match_id):
+            return h2h_record_result(view)  # The file was changed by another program. Record it there.
     return True
 
 
@@ -15867,7 +15903,7 @@ def pvp_service_reply(req, matcher, control):
         friend_rows = desk.rows.values() if desk is not None else ()
         profile_rows = {} if control is None and name in EVENT_STANDINGS_REQUESTS else None
         if reply := events_reply(name, q, matcher.name, matcher.events_waiting, friend_rows,
-                                 profile_rows=profile_rows):
+                                 profile_rows=profile_rows, pending=matcher.cfg.events_pending):
             if profile_rows is not None:
                 matcher.event_profile_rows = profile_rows
             return reply
@@ -16295,6 +16331,8 @@ async def stop_service(listeners, log, opts):
                 await listener.wait_closed()
         except TimeoutError:
             log('stop: a listener did not close in time')
+    # Here and not only in main(): leftover threads can keep asyncio.run() going after this.
+    progress_file.flush_all(wait=UNSAVED_LAST_WAIT, last=True)
 
 
 async def serve_until_stopped(log, opts, stop, *, address=None, port=None, web_port=None, ready=None):
@@ -16793,6 +16831,7 @@ def main():
             opts['log'] = os.path.join(LOGDIR, opts['log'])
             os.makedirs(os.path.dirname(os.path.abspath(opts['log'])), exist_ok=True)
         log = Log(opts['log'])
+        progress_file.log_to(log)
         rules = load_roster_overlay(os.environ.get('BB_MODS_MANIFEST'), LAYOUT.base, log)
         content_hashes = build_content(log, rules=rules)
         try:
@@ -16805,6 +16844,7 @@ def main():
             if not LAYOUT.install:
                 STATE_FILE = derived_roster_path('state.json')
             try:
+                progress_file.hold(STATE_FILE)
                 prepare_disc_roster(log)
                 state = load_state()
                 if CARD_SOURCE == 'disc' and 'disc_starter' not in state:
@@ -16816,19 +16856,20 @@ def main():
                 elif not os.path.exists(STATE_FILE):
                     save_state(state)
             except StateUnreadable as error:
-                sys.exit(str(error))
+                refuse_start(log, error)
             except (OSError, ValueError, KeyError, struct.error) as error:
                 sys.exit(f'cannot prepare disc roster: {error}')
         try:
+            progress_file.hold(STATE_FILE)
             load_state()                # before any listener: an unreadable progress file stops the start
         except StateUnreadable as error:
-            sys.exit(str(error))
+            refuse_start(log, error)
         try:
             log(f'cards: collection "{COLLECTION}", {len(cards())} cards with a roster player')
             if unlock_all_cards_enabled():
                 log(f'cards: unlock mode active, {len(playable_cards())} playable editions')
         except StateUnreadable as error:
-            sys.exit(str(error))
+            refuse_start(log, error)
         except Exception as e:  # the snapshot or the roster may be absent; the server still runs
             log(f'cards: none ({type(e).__name__}: {e})')
 
@@ -16840,15 +16881,20 @@ def main():
             stop = asyncio.Event()
             install_stop_signals(stop, log)
             watcher = asyncio.create_task(watch_stop_file(stop_file, stop, log)) if stop_file else None
+            retry = asyncio.create_task(retry_unsaved())
             try:
                 await serve_until_stopped(log, opts, stop)
             finally:
+                retry.cancel()
                 if watcher is not None:
                     watcher.cancel()
         try:
             asyncio.run(go())
         except KeyboardInterrupt:
             pass
+        finally:
+            progress_file.flush_all(wait=UNSAVED_LAST_WAIT, last=True)
+            progress_file.let_go()
     else:
         sys.exit(__doc__ or 'usage: setup | play | gen-certs | selftest | run')
 

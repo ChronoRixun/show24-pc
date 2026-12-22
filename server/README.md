@@ -28,6 +28,7 @@ With `--install` the server reads and writes only the launcher's install layout:
 |---|---|
 | The game folders | read from `data/games/CUSA43942/game.json`, the record the launcher writes at setup |
 | Diamond Dynasty progress, certificates and keys | `data/profiles/default/server/` |
+| Copies the server makes of the progress | files in the same folder whose names start with `state.`; to start over, close the game and the launcher, then move every file whose name starts with `state.` to another folder |
 | Logs | `data/logs/` |
 | Reply files, message tables and content | `replies/`, `tables/` and `content/` beside `olserver.py` |
 

@@ -478,9 +478,15 @@ def decode_score_info(body, session_id, decode, *, build='0100', include_stats=F
         raise ValueError('invalid or foreign ScoreInfo')
     payload, version = body[16:], RECORD_VERSIONS[build]
     record = decode(payload, record_version=version, require_complete=True)
-    if include_stats and record['outcome'] == 'FINISHED':
+    ended_by = record['outcome']
+    # The other player can leave while the last play of a decided game is still shown. That game was
+    # played to its end, so it is recorded and paid like any finished game.
+    decided = END_REASONS.get(ended_by) in PEER_DEPARTURE_REASONS and completed_score(record)
+    if include_stats and (decided or ended_by == 'FINISHED'):
         # Keep the structurally valid result when card attribution fails, as for CPU uploads.
         record = decode(payload, record_version=version, include_stats=True)
+    if decided:
+        record.update(outcome='FINISHED', ended_by=ended_by)
     return record
 
 
@@ -2304,6 +2310,7 @@ class Matcher:
                                     tls=config.tls)
         self.task = self.game = self.session = None
         self.stop_search = asyncio.Event()
+        self.search_key = None          # the challenge of a DD Friend search; None for other searches
         self.delivered = False
         self.menu_seen = False
         self.arena_menu = ArenaMenuContext() if config.dd_data_hash is not None else None
@@ -2443,7 +2450,7 @@ class Matcher:
         if self.cfg.search_owner not in (None, self):
             await self.refuse('Online Rated already has an active search')
             return
-        self.cfg.search_owner = self
+        self.cfg.search_owner, self.search_key = self, None
         self.stop_search.clear()
         await self.send('olChallengeMatchingStatus', bytes(12), f'{MODE_LABEL[mode]} searching')
         self.task = asyncio.create_task(self.search(req))
@@ -3000,8 +3007,14 @@ class Matcher:
             await self.friend_note(engaged, CHAT_WITHDRAW, 'DD Friend: challenge withdrawn')
         else:
             await self.friend_note(engaged, CHAT_REFUSE, f'DD Friend: {engaged["peer_name"]} declined')
-            if self.task is not None and self.cfg.search_owner is self and not self.delivered:
-                self.stop_search.set()          # the challenger's game was already waiting for the match
+            self.friend_stop_search(engaged)    # the challenger's game was already waiting for the match
+
+    def friend_stop_search(self, engaged):
+        """End the search of this challenge. The player may meanwhile search in another mode or play a
+        match with the challenge still open; those go on."""
+        if (self.cfg.search_owner is self and not self.delivered
+                and self.search_key is not None and self.search_key == engaged['uuid']):
+            self.stop_search.set()
 
     async def friend_release(self, *, snub=False):
         """End the challenge and release the pairing game carrying it. ``snub`` (a knock whose
@@ -3300,7 +3313,7 @@ class Matcher:
             await self.friend_release(snub=not gone)
             if not engaged['accepted']:
                 if engaged['role'] == 'challenger':
-                    self.stop_search.set()
+                    self.friend_stop_search(engaged)
                     # No answer from the other player (its knock was never taken, its server ended the
                     # signalling game, or the time ran out): "unavailable", never "rejected", which only
                     # the other player's own refusal sends (owner decision 2026-12-06; was case 3 once
@@ -3381,8 +3394,7 @@ class Matcher:
                 self.friend_strike(desk, engaged, 'withdrawn')
                 if engaged['uuid'] is not None:
                     await self.friend_note(engaged, case, 'DD Friend: withdrawn via note', reply)
-                if self.cfg.search_owner is self and not self.delivered:
-                    self.stop_search.set()
+                self.friend_stop_search(engaged)
                 await self.friend_release()
             return
         if (case == CHAT_REFUSE and len(payload) == 5 and payload[:4] == u32(CHAT_REFUSE)
@@ -3405,8 +3417,7 @@ class Matcher:
             engaged['accepted'] = True
             desk.remember_met(engaged.get('listed_name'), engaged.get('friend_id'))
         elif case in CHAT_INVITEE_END:
-            if self.cfg.search_owner is self and not self.delivered:
-                self.stop_search.set()
+            self.friend_stop_search(engaged)
         await self.friend_note(engaged, case, f'DD Friend: reply {case} via note', reply)
         if case in CHAT_INVITEE_END:
             await self.friend_release()
@@ -3556,6 +3567,14 @@ class Matcher:
         if (self.cfg.search_owner not in (None, self)
                 or self.session and self.session.opened and not self.session.closed):
             await self.refuse('a search or match is already active')
+            # The game sent its challenge just before this search. Without the search nobody can play
+            # it, so take the challenge back instead of leaving it open beside a later match.
+            desk = self.friend_desk()
+            if desk is not None:
+                async with desk.lock:
+                    engaged = desk.engaged
+                    if engaged is not None and engaged['role'] == 'challenger' and not engaged['accepted']:
+                        await self.friend_release()
             return
         await self.stop(replace=True)
         try:
@@ -3588,7 +3607,7 @@ class Matcher:
             if desk.use_notes:
                 desk.remember_met(engaged.get('listed_name'), engaged.get('friend_id'))
                 await self.friend_post_note(engaged, CHAT_ACCEPT, u32(CHAT_ACCEPT))
-        self.cfg.search_owner = self
+        self.cfg.search_owner, self.search_key = self, req['friend_key']
         self.stop_search.clear()
         await self.send('olChallengeMatchingStatus', bytes(12), f'{MODE_LABEL[DD_FRIEND]} joining')
         self.task = asyncio.create_task(self.search(req))
@@ -3678,12 +3697,14 @@ class Matcher:
             self.log(f'{label} result {match_id[:8]}: no local final result, nothing recorded')
             return
         settlement = {}
+        unreported = True       # no answer yet: the service may not know this result
         for attempt in range(3):
             status, answer = await self.call('report_result', match_id, token, report)
+            unreported = retryable(status)
             if status == 200:
                 settlement = clean_settlement(answer.get('settlement'))
                 break
-            if not retryable(status):
+            if not unreported:
                 break
             if attempt < 2:
                 await asyncio.sleep(SETTLE_POLL)
@@ -3700,8 +3721,16 @@ class Matcher:
                     or (state[0] == 'single' and single_result_ready(settlement)))
 
         async def poll():
-            nonlocal settlement
-            code, answer = await self.call('settlement_status', match_id, token)
+            nonlocal settlement, unreported
+            if unreported:
+                # Both copies wait for this report, so send it until the service answers. It keeps the
+                # first one: 409 means that an earlier try arrived and only its answer was lost.
+                code, answer = await self.call('report_result', match_id, token, report)
+                unreported = retryable(code)
+                if code in (200, 409):
+                    self.log(f'{label} result {match_id[:8]}: reported after the connection came back')
+            else:
+                code, answer = await self.call('settlement_status', match_id, token)
             update = clean_settlement(answer.get('settlement'))
             if code == 200 and update:
                 settlement = update
