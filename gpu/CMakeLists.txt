@@ -396,6 +396,10 @@ target_compile_options(camera-motion-test PRIVATE -UNDEBUG -fPIC)
 target_link_libraries(camera-motion-test PRIVATE bbgpu)
 add_dependencies(camera-motion-test host_shaders)
 
+add_executable(show23-skinning-test EXCLUDE_FROM_ALL ../tests/test_show23_skinning.cpp ../tests/test_gpu_runtime_stubs.cpp)
+target_include_directories(show23-skinning-test PRIVATE shim shadps4 third_party/gcn/include)
+target_link_libraries(show23-skinning-test PRIVATE bbgpu)
+
 add_executable(image-limits-test EXCLUDE_FROM_ALL ../tests/test_image_limits.cpp ../tests/test_gpu_runtime_stubs.cpp)
 target_include_directories(image-limits-test PRIVATE shim shadps4 third_party/gcn/include)
 target_link_libraries(image-limits-test PRIVATE bbgpu)
@@ -406,7 +410,7 @@ target_include_directories(pascal-interp-test PRIVATE shim shadps4 third_party/g
 target_link_libraries(pascal-interp-test PRIVATE bbgpu)
 
 if (WIN32)
-    foreach(renderer_test motion-shader-test scene-resolution-test taa-shader-test camera-motion-test pascal-interp-test image-limits-test)
+    foreach(renderer_test motion-shader-test scene-resolution-test taa-shader-test camera-motion-test pascal-interp-test image-limits-test show23-skinning-test)
         target_link_libraries(${renderer_test} PRIVATE onecore)
     endforeach()
 endif()
