@@ -16,6 +16,7 @@
 #endif
 #include "cpu_patch.h"
 #include "runtime_rtts_guard.h"
+#include "runtime_light_spread.h"
 #if !defined(__x86_64__) || !defined(__GNUC__)
 #error This prototype requires x86-64 GCC or Clang (including MinGW).
 #endif
@@ -1775,6 +1776,7 @@ int main(int argc, char **argv) {
     if (patch_file) apply_patches(patch_file, segments, ns, relocs, nr);
     /* Before any other code patch: it checks the original bytes. */
     runtime_rtts_guard(image, size, app_serial, app_version, app0);
+    runtime_light_spread(image, size, app_serial, app_version);
     install_guest_hooks(segments, ns);
     {
         uint64_t image_end=0;

@@ -143,4 +143,6 @@ if [[ ${1:-} == --test ]]; then
     out/cpu-patch-test
     "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -Isrc tests/test_rtts_guard.c src/runtime_rtts_guard.c -o out/rtts-guard-test
     out/rtts-guard-test
+    "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -Isrc tests/test_light_spread.c src/runtime_light_spread.c -lm -o out/light-spread-test
+    out/light-spread-test
 fi
