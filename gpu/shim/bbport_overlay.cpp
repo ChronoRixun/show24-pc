@@ -197,6 +197,20 @@ void Quit() {
     }).detach();
 }
 
+// Only run.py sets BB_RESTART_COMMAND. Without it (the launcher) Windows has nothing to start
+// the game again with, and runtime_restart would only end the game.
+bool CanRestart() {
+#ifdef _WIN32
+    static const bool available = [] {
+        const char* command = std::getenv("BB_RESTART_COMMAND");
+        return command && *command;
+    }();
+    return available;
+#else
+    return true;
+#endif
+}
+
 void Hint(const char* text) {
     ImGui::SameLine();
     ImGui::TextDisabled("(?)");
@@ -492,7 +506,15 @@ void Menu() {
     if (restart) {
         ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f),
                            "Changes apply after restarting the game");
-        if (ImGui::Button("Apply and restart the game")) {
+        if (!CanRestart()) {
+            // The normal quit: it asks first and lets a save in progress finish.
+            ImGui::BeginDisabled(quitting);
+            if (ImGui::Button("Save settings and quit the game")) {
+                BbSettings::Save();
+                ImGui::OpenPopup("##quit");
+            }
+            ImGui::EndDisabled();
+        } else if (ImGui::Button("Apply and restart the game")) {
             BbSettings::Save();
             runtime_restart();
         }
