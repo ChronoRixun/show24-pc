@@ -1,13 +1,17 @@
 // SPDX-FileCopyrightText: Copyright 2025 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <string>
+#include <vector>
 
 #include <boost/container/small_vector.hpp>
 #include "bbport_toggles.h"
 #include "video_core/buffer_cache/buffer.h"
 #include "video_core/renderer_vulkan/liverpool_to_vk.h"
+#include "video_core/renderer_vulkan/vk_copy_bounds.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_runtime.h"
 #include "video_core/renderer_vulkan/vk_gpu_profiler.h"
@@ -85,27 +89,48 @@ static std::pair<u32, u32> SanitizeCopyLayers(const VideoCore::ImageInfo& src_in
 }
 
 static u64 BufferImageCopySize(const vk::BufferImageCopy& copy, const vk::Format pixel_format) {
-    const u32 row_length = copy.bufferRowLength ? copy.bufferRowLength : copy.imageExtent.width;
-    const u32 height = copy.bufferImageHeight ? copy.bufferImageHeight : copy.imageExtent.height;
+    return CopyBounds::ImageCopySize(copy, pixel_format);
+}
 
-    const auto block = vk::blockExtent(pixel_format);
-    // Buffer transfers of a combined depth/stencil format select a single plane.
-    u32 block_size = vk::blockSize(pixel_format);
-    if (copy.imageSubresource.aspectMask == vk::ImageAspectFlagBits::eStencil) {
-        block_size = 1;
-    } else if (copy.imageSubresource.aspectMask == vk::ImageAspectFlagBits::eDepth) {
-        block_size = pixel_format == vk::Format::eD16Unorm ||
-                     pixel_format == vk::Format::eD16UnormS8Uint ? 2u : 4u;
+/// bbport: a copy that would end past its buffer is left out and reported (vk_copy_bounds.h): the
+/// picture may be wrong for a moment, but the graphics device isn't lost.
+static bool ReportOverrun() {
+    static std::atomic<u32> reports{};
+    return reports.fetch_add(1, std::memory_order_relaxed) < 40;
+}
+
+static void PrintBuffer(const char* role, const VideoCore::Buffer& buffer) {
+    const u64 address = buffer.BufferDeviceAddress();
+    std::printf(" %s GPU 0x%llx-0x%llx (%llu bytes)", role, static_cast<unsigned long long>(address),
+                static_cast<unsigned long long>(address + buffer.SizeBytes()),
+                static_cast<unsigned long long>(buffer.SizeBytes()));
+}
+
+static void PrintImageOverrun(const VideoCore::Image& image, const VideoCore::Buffer& buffer,
+                              const vk::BufferImageCopy& copy, vk::Format format, bool upload) {
+    if (!ReportOverrun()) {
+        return;
     }
-    const u64 row_pitch = ((u64(row_length) + block[0] - 1) / block[0]) * block_size;
-    const u64 slice_pitch = ((u64(height) + block[1] - 1) / block[1]) * row_pitch;
-
-    const u32 width_in_blocks = (copy.imageExtent.width + block[0] - 1) / block[0];
-    const u32 height_in_blocks = (copy.imageExtent.height + block[1] - 1) / block[1];
-    const u64 num_slices = u64(copy.imageExtent.depth) * copy.imageSubresource.layerCount;
-
-    return (num_slices - 1) * slice_pitch + (height_in_blocks - 1) * row_pitch +
-           width_in_blocks * block_size;
+    const auto& info = image.info;
+    std::printf("Copy check: left out image %s past its buffer: guest %#llx (%llu bytes) %ux%ux%u, "
+                "%u mips, %u layers, %u samples, %u bits, tile %s, guest %s, host %s; mip %u layers "
+                "%u+%u aspect %x row %u height %u extent %ux%ux%u offset %llu needs %llu;",
+                upload ? "upload" : "download", static_cast<unsigned long long>(info.guest_address),
+                static_cast<unsigned long long>(info.guest_size), info.size.width, info.size.height,
+                info.size.depth, u32(info.resources.levels), u32(info.resources.layers),
+                u32(info.num_samples), u32(info.num_bits),
+                std::string{AmdGpu::NameOf(info.tile_mode)}.c_str(),
+                vk::to_string(info.pixel_format).c_str(), vk::to_string(format).c_str(),
+                copy.imageSubresource.mipLevel, copy.imageSubresource.baseArrayLayer,
+                copy.imageSubresource.layerCount,
+                static_cast<u32>(static_cast<VkImageAspectFlags>(copy.imageSubresource.aspectMask)),
+                copy.bufferRowLength, copy.bufferImageHeight, copy.imageExtent.width,
+                copy.imageExtent.height, copy.imageExtent.depth,
+                static_cast<unsigned long long>(copy.bufferOffset),
+                static_cast<unsigned long long>(CopyBounds::ImageCopySize(copy, format)));
+    PrintBuffer("buffer", buffer);
+    std::printf("\n");
+    std::fflush(stdout);
 }
 
 bool Runtime::GuestCopyFits(const VideoCore::Image& image, const vk::BufferImageCopy& copy,
@@ -142,6 +167,30 @@ void Runtime::TickFrame() {
 
 void Runtime::CopyBuffer(const VideoCore::Buffer* src, const VideoCore::Buffer* dst,
                          std::span<const vk::BufferCopy> copies) {
+    const auto inside = [&](const vk::BufferCopy& copy) {
+        return CopyBounds::Inside(copy, src->SizeBytes(), dst->SizeBytes());
+    };
+    if (!std::ranges::all_of(copies, inside)) [[unlikely]] {
+        std::vector<vk::BufferCopy> kept;
+        for (const auto& copy : copies) {
+            if (inside(copy)) {
+                kept.push_back(copy);
+            } else if (ReportOverrun()) {
+                std::printf("Copy check: left out buffer copy past its buffer: from %llu to %llu, %llu "
+                            "bytes;", static_cast<unsigned long long>(copy.srcOffset),
+                            static_cast<unsigned long long>(copy.dstOffset),
+                            static_cast<unsigned long long>(copy.size));
+                PrintBuffer("source", *src);
+                PrintBuffer("target", *dst);
+                std::printf("\n");
+                std::fflush(stdout);
+            }
+        }
+        if (!kept.empty()) {
+            CopyBuffer(src, dst, kept);
+        }
+        return;
+    }
     scheduler.EndRendering();
 
     // bbport: many regions (HLE copy shaders) are tracked as one bounding range per buffer:
@@ -192,6 +241,16 @@ void Runtime::CopyBuffer(const VideoCore::Buffer* src, const VideoCore::Buffer* 
 }
 
 void Runtime::FillBuffer(const VideoCore::Buffer* dst, u64 offset, u64 size, u32 value) {
+    if (!CopyBounds::Inside(offset, size, dst->SizeBytes())) [[unlikely]] {
+        if (ReportOverrun()) {
+            std::printf("Copy check: left out buffer fill past its buffer: at %llu, %llu bytes;",
+                        static_cast<unsigned long long>(offset), static_cast<unsigned long long>(size));
+            PrintBuffer("target", *dst);
+            std::printf("\n");
+            std::fflush(stdout);
+        }
+        return;
+    }
     scheduler.EndRendering();
 
     if (IsBufferAccessed(dst, offset, size, true)) {
@@ -304,6 +363,23 @@ bool Runtime::TransferImage(VideoCore::Image& image, const VideoCore::Buffer& bu
 void Runtime::TransferNativeImage(VideoCore::Image& image, const VideoCore::Buffer& buffer,
                                   std::span<const vk::BufferImageCopy> copies, bool upload) {
     const auto format = image.backing->image.image_ci.format;
+    const auto inside = [&](const vk::BufferImageCopy& copy) {
+        return CopyBounds::Inside(copy, format, buffer.SizeBytes());
+    };
+    if (!std::ranges::all_of(copies, inside)) [[unlikely]] {
+        std::vector<vk::BufferImageCopy> kept;
+        for (const auto& copy : copies) {
+            if (inside(copy)) {
+                kept.push_back(copy);
+            } else {
+                PrintImageOverrun(image, buffer, copy, format, upload);
+            }
+        }
+        if (!kept.empty()) {
+            TransferNativeImage(image, buffer, kept, upload);
+        }
+        return;
+    }
     const auto layout = upload ? vk::ImageLayout::eTransferDstOptimal : vk::ImageLayout::eTransferSrcOptimal;
     const auto image_access = upload ? vk::AccessFlagBits2::eTransferWrite : vk::AccessFlagBits2::eTransferRead;
     const auto buffer_access = upload ? vk::AccessFlagBits2::eTransferRead : vk::AccessFlagBits2::eTransferWrite;
@@ -451,6 +527,15 @@ void Runtime::CopyImageWithBuffer(VideoCore::Image* src, VideoCore::Image* dst,
         .imageExtent = {src->info.size.width, src->info.size.height, src->info.size.depth},
     };
     const auto copy_size = BufferImageCopySize(buffer_copy, src->backing->image.image_ci.format);
+    for (const auto* image : {src, dst}) {
+        const auto format = image->backing->image.image_ci.format;
+        auto checked = buffer_copy;
+        checked.imageSubresource.aspectMask = image->aspect_mask & ~vk::ImageAspectFlagBits::eStencil;
+        if (!CopyBounds::Inside(checked, format, buffer->SizeBytes())) [[unlikely]] {
+            PrintImageOverrun(*image, *buffer, checked, format, image == dst);
+            return;
+        }
+    }
 
     scheduler.EndRendering();
 
