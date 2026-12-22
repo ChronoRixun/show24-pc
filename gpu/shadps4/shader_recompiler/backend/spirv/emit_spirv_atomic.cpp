@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include "core/show23_gfx.h"
+#include "core/surface_fixes.h"
 #include "shader_recompiler/backend/spirv/emit_spirv_instructions.h"
 #include "shader_recompiler/backend/spirv/spirv_emit_context.h"
+#include "shader_recompiler/ir/microinstruction.h"
 
 namespace Shader::Backend::SPIRV {
 
@@ -253,14 +254,22 @@ Id EmitSharedAtomicDec64(EmitContext& ctx, Id offset) {
 // lost their triangles and some counted slots were never written (reports/bbport/distortion/
 // rootcause/REPORT.md: the formula reproduces 18 of 18 counters, 465 of 465 holes). A
 // compare-exchange loop gives every invocation its own exclusive range whatever the driver
-// assumes about the addend. On for that shader in Show 23 (BB_SHOW23_ATOMIC_CAS=0 turns it
-// off).
-static bool AtomicAddAsCas(u64 pgm_hash) {
-    return Show23Gfx::AtomicCas() && u32(pgm_hash) == Show23Gfx::SurfaceShader;
+// assumes about the addend. On in every title, see core/surface_fixes.h.
+static bool AtomicAddAsCas(const EmitContext& ctx, const IR::Inst* inst) {
+    if (SurfaceFixes::ReservesSurfaceSlots(ctx.info.pgm_hash)) {
+        return true;
+    }
+    if (ctx.info.sw_stage != SwStage::Compute || ctx.info.hw_stage != HwStage::Compute) {
+        return false;
+    }
+    const auto& size = ctx.runtime_info.hw.cs.workgroup_size;
+    return SurfaceFixes::LooksLikeSurface(ctx.info.pgm_hash,
+                                          size[0] == 4 && size[1] == 4 && size[2] == 4,
+                                          inst->HasUses(), inst->Arg(2).IsPhi());
 }
 
 Id EmitBufferAtomicIAdd32(EmitContext& ctx, IR::Inst* inst, u32 handle, Id address, Id value) {
-    if (!AtomicAddAsCas(ctx.info.pgm_hash)) {
+    if (!AtomicAddAsCas(ctx, inst)) {
         return BufferAtomicU32(ctx, inst, handle, address, value, &Sirit::Module::OpAtomicIAdd);
     }
     const auto& buffer = ctx.buffers[handle];

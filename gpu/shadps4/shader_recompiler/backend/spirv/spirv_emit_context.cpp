@@ -3,6 +3,7 @@
 
 #include "common/assert.h"
 #include "common/div_ceil.h"
+#include "core/surface_fixes.h"
 #include "shader_recompiler/backend/spirv/spirv_emit_context.h"
 #include "shader_recompiler/frontend/fetch_shader.h"
 #include "shader_recompiler/ir/attribute.h"
@@ -839,6 +840,11 @@ EmitContext::BufferSpv EmitContext::DefineBuffer(bool is_written, bool is_cohere
     Decorate(id, spv::Decoration::DescriptorSet, 0U);
     if (!is_written) {
         Decorate(id, spv::Decoration::NonWritable);
+        // Skinning in place: another binding overwrites this one's morph Z in the same invocation.
+        if (binding.unified == 1 && info.hw_stage == HwStage::Compute &&
+            info.sw_stage == SwStage::Compute && SurfaceFixes::HasInPlaceSkinning(info.pgm_hash)) {
+            Decorate(id, spv::Decoration::Coherent);
+        }
     } else if (is_coherent) {
         // The guest V# MTYPE marks this buffer as shared between invocations;
         // Coherent forbids caching its accesses in registers across barriers.

@@ -16,6 +16,7 @@
 #include "common/thread.h"
 #include "core/emulator_settings.h"
 #include "core/show23_gfx.h"
+#include "core/surface_fixes.h"
 #include "shader_recompiler/frontend/fetch_shader.h"
 #include "shader_recompiler/info.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
@@ -34,14 +35,23 @@ static constexpr u32 BinaryVersionFor(u64 hash) {
     return hash == Shader::CubeProbeReductionHash ? (ShaderBinaryVersion | 0x80000000u)
                                                   : ShaderBinaryVersion;
 }
+/// The geometry fixes in core/surface_fixes.h, for every title. Same values as before in Show 23.
+static constexpr u32 SurfaceCasFlag = 0x08000000u;
+static constexpr u32 SkinningCoherentFlag = 0x04000000u;
 /// show23-gfx: Show 23 shaders whose SPIR-V a graphics fix changes carry a flag in their binary
 /// version, so the ones cached before the fix (or with it switched off since) are compiled again
-/// and every other cached shader is still used. 0 for other titles.
+/// and every other cached shader is still used. Other titles only get the geometry flags.
 static u32 Show23GfxFlags(const Shader::Info& info) {
-    if (!Show23Gfx::Active()) {
-        return 0;
-    }
     u32 flags = 0;
+    if (SurfaceFixes::ReservesSurfaceSlots(info.pgm_hash)) {
+        flags |= SurfaceCasFlag;
+    }
+    if (SurfaceFixes::HasInPlaceSkinning(info.pgm_hash)) {
+        flags |= SkinningCoherentFlag;
+    }
+    if (!Show23Gfx::Active()) {
+        return flags;
+    }
     if (Show23Gfx::LargeTables() &&
         std::ranges::any_of(info.images, [](const auto& image) { return image.is_table; })) {
         flags |= Show23Gfx::CacheTableFlag; // e6129e40: 1088-entry tables
@@ -49,9 +59,6 @@ static u32 Show23GfxFlags(const Shader::Info& info) {
     if (Show23Gfx::XfbPosition() && info.sw_stage == Shader::SwStage::Vertex &&
         info.hw_stage == Shader::HwStage::Vertex) {
         flags |= Show23Gfx::CacheXfbFlag; // e0ba17a9: position output declaration
-    }
-    if (Show23Gfx::AtomicCas() && u32(info.pgm_hash) == Show23Gfx::SurfaceShader) {
-        flags |= Show23Gfx::CacheAtomicCasFlag; // cd1d7dec: slot reservation by compare-exchange
     }
     return flags;
 }
@@ -62,6 +69,10 @@ static u32 BinaryVersionFor(const Shader::Info& info) {
 /// LDS barriers get a new name, so their binaries cached before the fix are not found and only
 /// those shaders recompile.
 static std::string ShaderBinaryName(u64 pgm_hash, size_t perm_idx) {
+    if (SurfaceFixes::HasInPlaceSkinning(pgm_hash)) {
+        // Metadata and SPIR-V are separate cache writes. Keep the old binary usable on rollback.
+        return fmt::format("{:#018x}_{}_coherent_morph", pgm_hash, perm_idx);
+    }
     return fmt::format("{:#018x}_{}{}", pgm_hash, perm_idx,
                        Shader::Optimization::MultiwaveLdsBarriers(pgm_hash) ? "_lds4" : "");
 }

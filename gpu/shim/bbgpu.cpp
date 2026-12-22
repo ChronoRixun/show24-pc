@@ -25,6 +25,7 @@
 #include <SDL3/SDL.h>
 #include "../bbgpu.h"
 #include "core/show23_gfx.h"
+#include "core/surface_fixes.h"
 #include "common/elf_info.h"
 #include "common/logging/log.h"
 #include "common/rdtsc.h"
@@ -217,6 +218,7 @@ extern "C" int bbgpu_init(const BbGpuConfig* config) {
     BbSettings::Load();
     // show23-gfx: the Show 23 graphics fixes follow the title id (before the device exists).
     Show23Gfx::Configure(config->serial);
+    SurfaceFixes::Report(config->serial);
 #ifdef BB_PGO_GENERATE
     StartProfileWriter();
 #endif
