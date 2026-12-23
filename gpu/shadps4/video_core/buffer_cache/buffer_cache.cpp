@@ -961,6 +961,25 @@ namespace {
 /// line; GPU buffers are at least that aligned) makes the whole block the guest's.
 /// fn(begin, end, guest_owned) gets the runs of shadow.bytes, as offsets.
 constexpr u64 ShadowBlockBytes = 64;
+/// The stadium light constants of MLB The Show 24 (two copies of 224 bytes, 16-byte slots, placed
+/// at any multiple of 16) are written slot by slot, by the GPU and by the game at the same time.
+/// With 64-byte blocks a game write to slot 6 also took slot 4, just written by the GPU: the
+/// factor of the sky light on players stayed 0 for the whole game, whenever that copy was shown.
+/// In these ranges each slot has its own owner (NoteLightConstants; BB_LIGHT_MERGE=0 turns it
+/// off).
+constexpr u64 LightSlotBytes = 16;
+constexpr u32 LightConstantsBytes = 224;
+std::array<std::atomic<VAddr>, 4> light_constants{};
+
+u64 ShadowBlockAt(VAddr address) {
+    for (const auto& known : light_constants) {
+        const VAddr start = known.load(std::memory_order_relaxed);
+        if (start && address >= start && address < start + LightConstantsBytes) {
+            return LightSlotBytes;
+        }
+    }
+    return ShadowBlockBytes;
+}
 std::atomic<u64> shadow_equal_bytes_claimed{0};
 std::atomic<u32> shadow_claim_reports{0};
 
@@ -973,7 +992,8 @@ void ForEachShadowRun(const Shadow& shadow, Fn&& fn) {
     u64 equal_claimed = 0;
     for (size_t i = 0; i < count;) {
         const size_t end = std::min<size_t>(
-            count, Common::AlignUp(shadow.start + i + 1, ShadowBlockBytes) - shadow.start);
+            count,
+            Common::AlignUp(shadow.start + i + 1, ShadowBlockAt(shadow.start + i)) - shadow.start);
         const bool owned = std::memcmp(guest + i, shadow.bytes.data() + i, end - i) != 0;
         if (owned) {
             for (size_t k = i; k < end; ++k) {
@@ -1003,6 +1023,33 @@ void ForEachShadowRun(const Shadow& shadow, Fn&& fn) {
     }
 }
 } // namespace
+
+void BufferCache::NoteLightConstants(u64 shader_hash, VAddr address, u64 size) {
+    static const bool enabled = [] {
+        const char* env = std::getenv("BB_LIGHT_MERGE");
+        const bool on = !(env && env[0] == '0');
+        std::printf("Light constants: %s\n", on ? "merged slot by slot" : "slot merge is off");
+        return on;
+    }();
+    // The compute shader that fills slots 4, 5, 7, 9 and 10 (its number names exact code).
+    constexpr u32 LightShader = 0xd1bf18f5;
+    if (!enabled || u32(shader_hash) != LightShader || size != LightConstantsBytes) {
+        return;
+    }
+    for (auto& known : light_constants) {
+        VAddr expected = known.load(std::memory_order_relaxed);
+        if (expected == address) {
+            return;
+        }
+        if (expected == 0 && known.compare_exchange_strong(expected, address)) {
+            std::printf("Light constants: at 0x%llx\n", static_cast<unsigned long long>(address));
+            return;
+        }
+    }
+    // More places than expected: the oldest goes.
+    static std::atomic<u32> next{0};
+    light_constants[next.fetch_add(1) % light_constants.size()].store(address);
+}
 
 void BufferCache::ShadowGpuData(VAddr page, u64 length) {
     std::scoped_lock lk{shadow_mutex};

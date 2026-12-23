@@ -157,6 +157,9 @@ public:
     /// Processes the fault buffer.
     void ProcessFaultBuffer();
 
+    /// bbport: a shader writes a buffer; the stadium light's constants get a finer merge.
+    static void NoteLightConstants(u64 shader_hash, VAddr address, u64 size);
+
     /// Synchronizes all buffers needed for DMA.
     void SynchronizeDmaBuffers();
 

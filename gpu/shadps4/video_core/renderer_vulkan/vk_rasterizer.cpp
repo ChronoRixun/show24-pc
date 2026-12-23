@@ -3958,6 +3958,11 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
                     buffer_cache.ForceUpload(vsharp.base_address, size);
                 }
                 if (op_t) op_t = __rdtsc();
+                if (desc.is_written) {
+                    // Before the buffer is obtained: that can already merge the page.
+                    VideoCore::BufferCache::NoteLightConstants(stage.pgm_hash, vsharp.base_address,
+                                                               size);
+                }
                 const auto [buffer, offset] = buffer_cache.ObtainBuffer(
                     vsharp.base_address, size, desc.is_written, desc.is_formatted);
                 op_lap(DrawPhases::CObtain);
