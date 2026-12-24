@@ -98,6 +98,8 @@ struct Values {
     /// Skip barriers between accumulating dispatches: -1 auto, 1 on, 0 off (ini only).
     std::atomic<int> accumulate_runs{-1};
     std::atomic<bool> nvidia_gpu{false};
+    /// Show 24: prepare the stadium light step by step (src/runtime_light_spread.c). On restart.
+    std::atomic<bool> light_spread{false};
     /// Why FSR 4 cannot run (assets, device features), or null. Set by the renderer.
     std::atomic<const char*> fsr4_problem{nullptr};
     std::atomic<bool> fsr4_supported{false}, fsr411_supported{false};
@@ -124,6 +126,7 @@ struct Values {
     PresentMode startup_present_mode = PresentAuto;
     int startup_live_resolution = 0;
     int startup_accumulate_runs = -1;
+    bool startup_light_spread = false;
 };
 
 Values& Get();

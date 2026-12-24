@@ -336,6 +336,10 @@ extern "C" int bbgpu_handle_fault(void* ucontext, void* address) {
     return handled ? 1 : 0;
 }
 
+extern "C" int bbgpu_light_spread(void) {
+    return BbSettings::Get().startup_light_spread;
+}
+
 extern "C" unsigned bbgpu_symbol_count(void) {
     return unsigned(g_symbols.size());
 }

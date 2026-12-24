@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "core/show24_pvp.h"
 
+#include <atomic>
+
+// Read by the game thread (show24_match_running).
+static std::atomic<bool> match_running{false};
+
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
 
-#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -212,6 +216,7 @@ u64 PS4_SYSV_ABI Open(void* netmgr, void* desc, void* c, void* d, void* e, void*
             const bool ready = tunnel_port && Show24::RelayTunnelReady();
             if (OnOpen(state, true, id, own_endpoint, ready, Now())) {
                 owner = netmgr;
+                match_running = true;
                 std::printf("Show 24 PvP: %.8s native game-control open\n",
                             state.fixture.match_id.c_str());
             } else if (state.phase == Phase::Armed) {
@@ -476,6 +481,7 @@ void RetireMatch() {
     Show24::VersusDisarm();
     std::printf("Show 24 PvP: %.8s retired (end reason %u)\n",
                 state.fixture.match_id.c_str(), end_reason);
+    match_running = false;
     Retire(state);
     owner = nullptr;
     listener = nullptr;
@@ -583,6 +589,10 @@ void WriteTeardownTrampoline(u8* to, const u8* prologue) {
 
 } // namespace
 #endif
+
+extern "C" int show24_match_running(void) {
+    return match_running.load(std::memory_order_relaxed);
+}
 
 extern "C" int show24_pvp_install(unsigned char* image, uint64_t size) {
 #ifdef _WIN32

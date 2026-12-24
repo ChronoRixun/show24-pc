@@ -23,11 +23,13 @@ static void clock_hour(float h) { h*=3600; memcpy(image+0x3290440,&h,4); }
 static void lights(float shown, float spare) { memcpy(m+0x101010,&shown,4); memcpy(m+0x101014,&spare,4); put(0xb58,0); put(0xb5c,0); put(0x10,0); }
 typedef void (__attribute__((sysv_abi)) *Batter)(unsigned char *, uint32_t);
 typedef void (__attribute__((sysv_abi)) *Play)(unsigned char *);
+static int match;
+static int in_match(void) { return match; }
 int main(int argc, char **argv) {
-    setenv("BB_LIGHT_SPREAD","1",1); setenv("BB_LIGHT_LOG","1",1);
+    setenv("BB_LIGHT_LOG","1",1);
     static unsigned char small[4096];
-    CHECK(!runtime_light_spread(small,sizeof(small),"CUSA43942","01.00"));
-    CHECK(!runtime_light_spread(NULL,0,"CUSA35521","01.00"));
+    CHECK(!runtime_light_spread(small,sizeof(small),"CUSA43942","01.00",1,in_match));
+    CHECK(!runtime_light_spread(NULL,0,"CUSA35521","01.00",1,in_match));
     for (size_t i=0;i<sizeof(small);++i) CHECK(!small[i]);
     if (argc<2) { printf("Light spread: %u checks passed (no program given)\n",checks); return 0; }
     FILE *f=fopen(argv[1],"rb"); CHECK(f);
@@ -40,12 +42,17 @@ int main(int argc, char **argv) {
     const uint32_t places[]={0x135eeb0,0x1367850,0x1366d60,0x1366df0,0x1367480,0x104292d,0x1053631,0x12843d5,0x1284405};
     for (size_t i=0;i<sizeof(places)/sizeof(*places);++i) {
         image[places[i]]^=1; before[places[i]]^=1;
-        CHECK(!runtime_light_spread(image,size,"CUSA43942","01.00") && !memcmp(image,before,size));
+        CHECK(!runtime_light_spread(image,size,"CUSA43942","01.00",1,in_match) && !memcmp(image,before,size));
         image[places[i]]^=1; before[places[i]]^=1;
     }
-    CHECK(!runtime_light_spread(image,size,"CUSA43942","01.21") && !memcmp(image,before,size));
-    setenv("BB_LIGHT_SPREAD","0",1); CHECK(!runtime_light_spread(image,size,"CUSA43942","01.00") && !memcmp(image,before,size));
-    setenv("BB_LIGHT_SPREAD","1",1); CHECK(runtime_light_spread(image,size,"CUSA43942","01.00"));
+    CHECK(!runtime_light_spread(image,size,"CUSA43942","01.21",1,in_match) && !memcmp(image,before,size));
+    /* Off by default; the environment goes before the saved setting, and only 0 and 1 count. */
+    CHECK(!runtime_light_spread(image,size,"CUSA43942","01.00",0,in_match) && !memcmp(image,before,size));
+    setenv("BB_LIGHT_SPREAD","0",1); CHECK(!runtime_light_spread(image,size,"CUSA43942","01.00",1,in_match) && !memcmp(image,before,size));
+    setenv("BB_LIGHT_SPREAD","yes",1); CHECK(!runtime_light_spread(image,size,"CUSA43942","01.00",0,in_match) && !memcmp(image,before,size));
+    CHECK(runtime_light_spread(image,size,"CUSA43942","01.00",1,in_match));
+    memcpy(image,before,size);
+    setenv("BB_LIGHT_SPREAD","1",1); CHECK(runtime_light_spread(image,size,"CUSA43942","01.00",0,in_match));
     size_t changed=0;
     for (size_t i=0;i<size;++i) changed+=image[i]!=before[i];
     CHECK(changed>0 && changed<=2*(12+4));
@@ -77,6 +84,12 @@ int main(int argc, char **argv) {
     /* Midnight and nonsense go the old way. */
     lights(23.99f,13); clock_hour(0.01f); batter(m,1); CHECK((get(0xb5c)&0x201)==0x201);
     lights(0,0); memset(m+0x101010,0xff,8); clock_hour(13); batter(m,1); CHECK((get(0xb5c)&0x201)==0x201);
+    /* A match against another player: both calls do what they always did, also with a pass under way or ready. */
+    match=1;
+    lights(13,12.9f); clock_hour(13.005f); batter(m,1); CHECK((get(0xb5c)&0x201)==0x201 && hour(1)>13.004f);
+    lights(13,12.9f); put(0xb5c,2); put(0x10,16); clock_hour(13.02f); play(m); CHECK(get(0xb5c)==0xec01 && get(0x10)==0 && hour(1)>13.019f);
+    match=0;
+    lights(13,13); clock_hour(13.005f); batter(m,1); CHECK(get(0xb5c)==0xec01);
     /* A fixed hour: the game's own request decides. */
     lights(13,13); m[0xa62]=1; { float h=18; memcpy(m+0x101018,&h,4); } batter(m,1); CHECK((get(0xb5c)&0x201)==0x201); m[0xa62]=0;
     printf("Light spread: %u checks passed\n",checks);

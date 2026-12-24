@@ -499,6 +499,9 @@ void Menu() {
     ImGui::TextWrapped("%s", nvidia ? "Already on for NVIDIA cards."
                                    : "Off by default on AMD and Intel graphics cards, which haven't "
                                      "been checked yet. Already on for NVIDIA.");
+    Checkbox("Fix the short freeze before a pitch (restart needed)", s.light_spread);
+    ImGui::TextWrapped("The game prepares the stadium light bit by bit instead of all at once. At a new "
+                       "batter, shadows can move a little after the first pitch. Not used in online games.");
 
     // No game-effect, cheat or model-detail toggles here: those were Bloodborne patches
     // (scripts/patches.py, patches/Bloodborne.xml), which the Uncharted launch never applies.
@@ -506,6 +509,7 @@ void Menu() {
                    s.live_resolution != s.startup_live_resolution ||
                    s.present_mode != s.startup_present_mode ||
                    s.accumulate_runs != s.startup_accumulate_runs ||
+                   s.light_spread != s.startup_light_spread ||
                    BbSettings::ResolutionNeedsRestart();
     if (restart) {
         ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f),

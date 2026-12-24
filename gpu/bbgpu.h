@@ -60,6 +60,10 @@ void local_service_login_seen(void);
 void local_service_verify(const char *app0, const char *boot_file, const char *serial, const char *app_ver);
 void local_service_install_trust(unsigned char *image, uint64_t bytes_from_record);
 int show24_pvp_install(unsigned char *image, uint64_t size);
+/* 1 while a match against another player is connected. */
+int show24_match_running(void);
+/* light_spread in bbport.ini, read by bbgpu_init (src/runtime_light_spread.c). */
+int bbgpu_light_spread(void);
 /* Number of symbols registered by the vendored libraries (diagnostics). */
 unsigned bbgpu_symbol_count(void);
 #ifdef __cplusplus

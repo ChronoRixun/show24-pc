@@ -1776,7 +1776,7 @@ int main(int argc, char **argv) {
     if (patch_file) apply_patches(patch_file, segments, ns, relocs, nr);
     /* Before any other code patch: it checks the original bytes. */
     runtime_rtts_guard(image, size, app_serial, app_version, app0);
-    runtime_light_spread(image, size, app_serial, app_version);
+    runtime_light_spread(image, size, app_serial, app_version, gpu_enabled && bbgpu_light_spread(), show24_match_running);
     install_guest_hooks(segments, ns);
     {
         uint64_t image_end=0;

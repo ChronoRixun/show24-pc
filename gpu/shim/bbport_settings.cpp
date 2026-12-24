@@ -148,6 +148,8 @@ void Set(Values& v, const std::string& key, const std::string& value) {
         }
     } else if (key == "accumulate_runs") {
         v.accumulate_runs = value == "1" ? 1 : value == "0" ? 0 : -1;
+    } else if (key == "light_spread") {
+        v.light_spread = value == "1";
     } else if (key == "output_res") {
         for (int r = 0; r < OutputCount; ++r) {
             if (value == std::to_string(OutputWidths[r]) + "x" + std::to_string(OutputHeights[r])) {
@@ -175,6 +177,7 @@ void Load() {
     v.upscaler = UpscalerFsr3;
     v.present_mode = PresentAuto;
     v.accumulate_runs = -1;
+    v.light_spread = false;
     saved_upscaler.reset();
     upscaler_override = false;
     fsr4_guard_applied = false;
@@ -228,6 +231,7 @@ void Load() {
     v.startup_present_mode = v.present_mode;
     v.startup_live_resolution = v.live_resolution;
     v.startup_accumulate_runs = v.accumulate_runs;
+    v.startup_light_spread = v.light_spread;
 }
 
 PresentDecision ResolvePresentMode(std::string_view env, PresentMode ini, unsigned supported) {
@@ -429,6 +433,7 @@ void Save() {
     std::fprintf(file, "present_mode=%s\n", present_key);
     const int runs = v.accumulate_runs;
     std::fprintf(file, "accumulate_runs=%s\n", runs == 1 ? "1" : runs == 0 ? "0" : "auto");
+    std::fprintf(file, "light_spread=%d\n", int(v.light_spread.load()));
     std::fclose(file);
 }
 

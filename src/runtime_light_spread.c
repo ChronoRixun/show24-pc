@@ -5,11 +5,12 @@
  * starts a pass for the new time of day that does one step a frame (flags 0xec01). When the next
  * batter is up, GameStateBatterUp::Enter asks for the light of that moment at once: the pass is
  * finished or started over in one frame, with a submit and a wait for every step (bit 0x200).
- * On an 8 GB laptop that frame took 0.3 to 0.56 seconds.
+ * On an 8 GB card that frame took 0.3 to 0.56 seconds.
  *
- * With BB_LIGHT_SPREAD=1 the batter gets the light that is ready, at the camera cut, and the next
+ * With light_spread=1 in bbport.ini the batter gets the light that is ready, at the camera cut, and the next
  * pass starts step by step. A pass that is still running goes on unseen. The light on screen is then
  * about one pitch old. If it would be more than a quarter of an hour behind, everything is as before.
+ * The same in a match against another player: not tried there yet.
  *
  * That the request need not be forced was found by 987G and sam110411 for the Switch version. */
 #include <math.h>
@@ -36,6 +37,7 @@ typedef int (SYSV *Park)(uint32_t);
 static const float BEHIND = 0.25f;                      /* hours */
 static unsigned char *base;
 static int verbose;
+static int (*online)(void);
 
 static uint32_t u32(const unsigned char *p) { uint32_t v; memcpy(&v,p,4); return v; }
 static float f32(const unsigned char *p) { float v; memcpy(&v,p,4); return v; }
@@ -55,7 +57,7 @@ static int fixed_light(const unsigned char *m) {
 
 void SYSV light_spread_batter_up(unsigned char *m, uint32_t force) {
     const Ask ask=(Ask)(base+ASK);
-    if (!m || fixed_light(m)) { ask(m,force); return; }
+    if (!m || (online && online()) || fixed_light(m)) { ask(m,force); return; }
     ((Clock)(base+UPDATE_CLOCK))(1);
     const float now=f32(base+CLOCK)/3600.f;
     if (u32(m+FLAGS)&WAITING) ((Ask)(base+SHOW))(m,0);
@@ -69,7 +71,7 @@ void SYSV light_spread_batter_up(unsigned char *m, uint32_t force) {
 
 /* A new pass would throw away the one that is ready or being made, after every play. */
 void SYSV light_spread_end_of_play(unsigned char *m) {
-    if (m && (u32(m+FLAGS)&(RUNNING|WAITING))) { say("kept after the play",m,0); return; }
+    if (m && !(online && online()) && (u32(m+FLAGS)&(RUNNING|WAITING))) { say("kept after the play",m,0); return; }
     ((Manager)(base+SLOW_PASS))(m);
 }
 
@@ -84,9 +86,10 @@ static const struct { uint32_t at, size; uint64_t hash; const char *name; } know
     {0x1366de0,0x6c,0x83f6470f3fc979c2ull,"end of a pass"}, {0x1367470,0x2f8,0xdbc21341bede9eb3ull,"start of a pass"},
 };
 
-int runtime_light_spread(unsigned char *image, uint64_t image_size, const char *serial, const char *version) {
+int runtime_light_spread(unsigned char *image, uint64_t image_size, const char *serial, const char *version,
+                         int saved, int (*in_match)(void)) {
     const char *env=getenv("BB_LIGHT_SPREAD");
-    if (!env || strcmp(env,"1")) return 0;
+    if (!(env && (!strcmp(env,"1") || !strcmp(env,"0")) ? *env=='1' : saved==1)) return 0;
     const char *why=NULL;
     const struct { uint32_t call, target, pad; void *to; } jumps[]={
         {BATTER_CALL,ASK,BATTER_PAD,(void *)light_spread_batter_up}, {PLAY_CALL,SLOW_PASS,PLAY_PAD,(void *)light_spread_end_of_play}};
@@ -110,6 +113,7 @@ int runtime_light_spread(unsigned char *image, uint64_t image_size, const char *
         memcpy(image+jumps[i].call+1,&rel,4);
     }
     base=image;
+    online=in_match;
     const char *log=getenv("BB_LIGHT_LOG");
     verbose=log && *log=='1';
     puts("Light spread: on");
