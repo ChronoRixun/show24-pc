@@ -10,6 +10,7 @@
 #include <arpa/inet.h>
 #endif
 
+#include <atomic>
 #include <core/libraries/kernel/kernel.h>
 #include <magic_enum/magic_enum.hpp>
 #include "common/assert.h"
@@ -1063,12 +1064,19 @@ int PS4_SYSV_ABI sceNetGetRouteInfo() {
 }
 
 int PS4_SYSV_ABI sceNetGetSockInfo() {
-    LOG_ERROR(Lib_Net, "(STUBBED) called");
+    // bbport: MLB The Show 24 asks about 60 times a second in an online game (9 MB of log a match).
+    static std::atomic_flag told;
+    if (!told.test_and_set(std::memory_order_relaxed)) {
+        LOG_ERROR(Lib_Net, "(STUBBED) called, further calls are not logged");
+    }
     return ORBIS_OK;
 }
 
 int PS4_SYSV_ABI sceNetGetSockInfo6() {
-    LOG_ERROR(Lib_Net, "(STUBBED) called");
+    static std::atomic_flag told;
+    if (!told.test_and_set(std::memory_order_relaxed)) {
+        LOG_ERROR(Lib_Net, "(STUBBED) called, further calls are not logged");
+    }
     return ORBIS_OK;
 }
 
