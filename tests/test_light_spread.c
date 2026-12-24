@@ -84,12 +84,23 @@ int main(int argc, char **argv) {
     /* Midnight and nonsense go the old way. */
     lights(23.99f,13); clock_hour(0.01f); batter(m,1); CHECK((get(0xb5c)&0x201)==0x201);
     lights(0,0); memset(m+0x101010,0xff,8); clock_hour(13); batter(m,1); CHECK((get(0xb5c)&0x201)==0x201);
-    /* A match against another player: both calls do what they always did, also with a pass under way or ready. */
-    match=1;
-    lights(13,12.9f); clock_hour(13.005f); batter(m,1); CHECK((get(0xb5c)&0x201)==0x201 && hour(1)>13.004f);
-    lights(13,12.9f); put(0xb5c,2); put(0x10,16); clock_hour(13.02f); play(m); CHECK(get(0xb5c)==0xec01 && get(0x10)==0 && hour(1)>13.019f);
-    match=0;
-    lights(13,13); clock_hour(13.005f); batter(m,1); CHECK(get(0xb5c)==0xec01);
+    /* A match against another player: every byte as with the game's own two functions, whatever the light was doing. */
+    static const float hours[]={13.005f,13.05f,13.2f,14,0.01f};
+    static const uint32_t doing[]={0,1,2,0xec01};       /* nothing, a pass running, one ready, the slow pass */
+    const Batter own_request=(Batter)(image+0x135eea0); const Play own_pass=(Play)(image+0x1367840);
+    unsigned char *own=malloc(0x102000), *start=malloc(0x102000); CHECK(own && start);
+    size_t differs=0;
+    for (size_t h=0;h<sizeof(hours)/sizeof(*hours);++h) for (size_t d=0;d<sizeof(doing)/sizeof(*doing);++d) for (int play_end=0;play_end<2;++play_end) {
+        lights(13,12.9f); put(0xb5c,doing[d]); put(0x10,doing[d] ? 16 : 0); clock_hour(hours[h]); memcpy(start,m,0x102000);
+        if (play_end) own_pass(m); else own_request(m,1);
+        memcpy(own,m,0x102000); memcpy(m,start,0x102000);
+        match=1; if (play_end) play(m); else batter(m,1);
+        CHECK(!memcmp(own,m,0x102000));
+        memcpy(m,start,0x102000);
+        match=0; if (play_end) play(m); else batter(m,1);
+        differs+=!!memcmp(own,m,0x102000);
+    }
+    CHECK(differs>=10);                                 /* without a match the fix does something else */
     /* A fixed hour: the game's own request decides. */
     lights(13,13); m[0xa62]=1; { float h=18; memcpy(m+0x101018,&h,4); } batter(m,1); CHECK((get(0xb5c)&0x201)==0x201); m[0xa62]=0;
     printf("Light spread: %u checks passed\n",checks);
