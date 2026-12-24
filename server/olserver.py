@@ -2726,6 +2726,7 @@ def affinity_chapter_goals(program, state, division, chapter):
     units = affinity_chapter_progress(state, chapter).get('units', {})
     stage = mini_node(ET.SubElement(program, 'stages'), 'stage', stage=0, is_unlocked=1)
     program_name = f'{entry["name"]} S{chapter["season"]}: Chapter {chapter["chapter"]}'
+    rules = affinity_exchange_rules(chapter)
     for number, key in enumerate(AFFINITY_TASK_GROUPS, 1):
         rows = [row for row in entry['tasks'] if row['group'] == key]
         if not rows or (key == 'moments' and not PROGRAM_MOMENT_ROWS):
@@ -2741,6 +2742,8 @@ def affinity_chapter_goals(program, state, division, chapter):
             scale = per // row['target']
             complete = int(not row['repeatable'] and affinity_row_cycles(units, row) == 1)
             current = count % per if row['repeatable'] else min(count, per)
+            if row['evaluator'] == 'exchange' and not complete and row['id'] in rules:
+                current = exchange_progress(state, row['id'], rules[row['id']]) * scale
             # The game takes a Moment row's id as the Moment to load (singles_mission.view_missions_by_ids);
             # a task id there left it without a definition and it crashed (0xa7d248, live 2026-11-29).
             row_id = row['moment_id'] if row['evaluator'] == 'moment' else row['id']
@@ -10863,6 +10866,10 @@ def owned_shop_pack(product_id):
     # An r14 Conquest save can own this pack even without the old Awards cards.
     if product_id == 513003 and active_title_content().schema_version >= 14:
         product_id = 510003
+    # Cards read from the disc come without an equipment list, so an Equipment Pack a player already owns
+    # could never be opened. It opens as the pack its Ranked stop pays now.
+    if product_id == 510042 and shop_reward_pools(SHOP_PACKS[product_id]) is None:
+        product_id = 510006
     return SHOP_PACKS[product_id]
 
 
@@ -11421,6 +11428,12 @@ def exchange_card_value(rule, card):
     return exchange_value(card['ovr']) if rule.by_ovr else rule.points
 
 
+def exchange_progress(state, mission_id, rule):
+    """The value already traded in towards the goal. At least one more card always finishes it, also when
+    a later revision lowers the goal."""
+    return min(mission_count(state.get('exchanges', {}).get('progress'), str(mission_id)), rule.target - 1)
+
+
 def exchange_reward_available(rule):
     if not rule.pack_id:
         return bool(rule.ta)
@@ -11536,7 +11549,10 @@ def exchange_feed(state, mission_id, page):
     description = rule.description if rule else 'Exchange unavailable'
     target = rule.target if rule else 1
     # A finished one-time Team Affinity exchange shows as full when reopened from its program row.
-    progress = target if rule and rule.ta and exchange_once_done(state, rule, mission_id) else 0
+    if rule and rule.ta and exchange_once_done(state, rule, mission_id):
+        progress = target
+    else:
+        progress = exchange_progress(state, mission_id, rule) if rule else 0
     items = []
     reserved = event_squad_cards(state)
     for card in visible:
@@ -11560,6 +11576,9 @@ def exchange_feed(state, mission_id, page):
         exchange.setdefault('completion_counts', {}).setdefault(key, 1)
         del completed[key]
         save_state(state)
+    if key in exchange.get('partial', {}):
+        del exchange['partial'][key]
+        save_state(state)
     return reply
 
 
@@ -11579,6 +11598,9 @@ def exchange_selection(query):
 
 
 def exchange_advance(state, mission_id, query):
+    """Trade in the selected cards. True once the goal is reached: the game then says that the exchange is
+    complete. As in the original game, a smaller trade keeps its value for the next one. It returns False,
+    and the game shows the new progress without a message, as its script reloads the feed after every trade."""
     selection = exchange_selection(query)
     if selection is None:
         return False
@@ -11587,6 +11609,9 @@ def exchange_advance(state, mission_id, query):
     key = str(mission_id)
     if key in completed:
         return selection == completed[key]
+    partial = exchange.setdefault('partial', {})
+    if partial.get(key) == selection:
+        return False   # The same request again, before the feed was reloaded: its cards are already traded.
     rule = exchange_rules()[mission_id]
     if not exchange_reward_available(rule) or exchange_once_done(state, rule, mission_id):
         return False
@@ -11596,13 +11621,22 @@ def exchange_advance(state, mission_id, query):
         return False
     values = [exchange_card_value(rule, eligible[i]) for i, _ in selection]
     points = sum(value * qty for value, (_, qty) in zip(values, selection))
-    # Reach the goal without a spare card: removing any one copy must fall short of it.
-    if not rule.target <= points < rule.target + min(values):
+    progress = exchange_progress(state, mission_id, rule)
+    # A trade may go over the goal with its last card, whichever that was. More than that is a mistake:
+    # the goal would be reached even without the most valuable copy.
+    if progress + points - max(values) >= rule.target:
         return False
     spent = exchange.setdefault('spent_cards', {})
     for i, qty in selection:
         card_id = eligible[i]['uuid']
         spent[card_id] = spent.get(card_id, 0) + qty
+    if progress + points < rule.target:
+        exchange.setdefault('progress', {})[key] = progress + points
+        partial[key] = selection
+        save_state(state)
+        return False
+    exchange.get('progress', {}).pop(key, None)
+    partial.pop(key, None)
     completed[key] = selection
     counts = exchange.setdefault('completion_counts', {})
     counts[key] = counts.get(key, 0) + 1
@@ -12951,7 +12985,7 @@ RANKED_LADDER = (
      'Contains 1 The Show Pack and All-Star Unlockable Banner + Icon.'),
     ('Pennant Race', 500, 1000, ((510003, 1),), True,
      'Contains 1 Random Headliners Pack and Pennant Race Unlockable Banner + Icon.'),
-    ('Wild Card', 600, 1500, ((510042, 1), (510005, 1)), True,
+    ('Wild Card', 600, 1500, ((510006, 1), (510005, 1)), True,
      "Contains Wild Card Series Choice Pack, 1 Ballin' is a Habit Pack, and Wild Card Series Unlockable "
      'Banner + Icon.'),
     ('Division Series', 700, 2000, ((514004, 4),), True,
@@ -12973,7 +13007,7 @@ RANKED_STAND_INS = {
     'Spring Training Reward Pack (not opened on the PS5)': '510001 Standard Player Pack (The Show pack)',
     '1 Silver Live Series Player': '510061 Silver Exchange Player Pack (one Silver Live Series player)',
     'Random Headliners Pack': '510003 Diamond Headliner Pack (the Headliners art and odds)',
-    'Wild Card Series Choice Pack (choose 1 bat skin)': '510042 Equipment Pack (no bat skins on this server)',
+    'Wild Card Series Choice Pack (choose 1 bat skin)': '510006 Gold Player Pack (no bat skins on this server)',
     "Ballin' is a Habit Pack": "510005 Silver Player Pack (PACK_BALLINHABIT, the Ballin' is a Habit art)",
     'Season 4 Vault Pack (choose 4 players)': '4 x 514004 Live Series Diamond Choice Pack',
     'The Chase Pack': '511001 Chase Pack 1 (a Diamond or better guaranteed)',
