@@ -60,6 +60,11 @@ void runtime_file_activate_commentary(const char *serial, const char *version);
 void runtime_uniform_repair(const char *serial);
 int runtime_file_mount(const char *guest, const char *host);
 void runtime_file_unmount(const char *guest);
+/* The save data library is asked before a file in a mounted save is opened, written or deleted (1 refuses), and hears
+ * when one could not be read. */
+enum { SAVE_FILE_ASK, SAVE_FILE_NOT_READ };
+typedef int (*RuntimeSaveWatch)(const char *guest, int what); /* 0: go on */
+void runtime_file_watch_saves(RuntimeSaveWatch watch);
 int runtime_file_translate(const char *guest, char *out, size_t size);
 int64_t runtime_file_open(const char *path, int flags, int mode);
 int64_t runtime_file_close(int fd);

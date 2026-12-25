@@ -14,11 +14,13 @@
 #include <windows.h>
 #else
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 #endif
 
 /* A virus scanner, a backup or a cloud folder holds a file for a moment, most likely right after it was written.
- * That passes: up to HOST_TRIES times with a pause, about a second in all. */
+ * That passes: up to HOST_TRIES times with a pause, and never longer than a second of real time. On a failing drive or
+ * in a cloud folder without a connection a single try can take seconds; the game waits meanwhile. */
 #define HOST_TRIES 21
 static inline void host_pause(void) {
 #ifdef _WIN32
@@ -27,19 +29,35 @@ static inline void host_pause(void) {
     usleep(50000);
 #endif
 }
+static inline long long host_clock_ms(void) {
+#ifdef _WIN32
+    return (long long)GetTickCount64();
+#else
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return now.tv_sec * 1000LL + now.tv_nsec / 1000000;
+#endif
+}
+/* After a failed try: 1 to give up, 0 to try again, the pause is over. */
+static inline int host_give_up(long long began, int tries, int most) {
+    if (tries >= most || host_clock_ms() - began >= 1000) return 1;
+    host_pause();
+    return 0;
+}
 /* Renames a file over another one, or a folder to a free name. 0, or -1 with everything left as it was. */
-static inline int host_rename(const char *from, const char *to) {
+static inline int host_rename(const char *from, const char *to, int most) {
 #ifdef _WIN32
     DWORD attributes = GetFileAttributesA(from), flags = MOVEFILE_WRITE_THROUGH;
     if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY)) flags |= MOVEFILE_REPLACE_EXISTING;
+    const long long began = host_clock_ms();
     for (int tries = 1; !MoveFileExA(from, to, flags); ++tries) {
         DWORD error = GetLastError();
-        if (tries >= HOST_TRIES || (error != ERROR_ACCESS_DENIED && error != ERROR_SHARING_VIOLATION && error != ERROR_LOCK_VIOLATION))
-            return -1;
-        host_pause();
+        if (error != ERROR_ACCESS_DENIED && error != ERROR_SHARING_VIOLATION && error != ERROR_LOCK_VIOLATION) return -1;
+        if (host_give_up(began, tries, most)) return -1;
     }
     return 0;
 #else
+    (void)most;
     return rename(from, to);
 #endif
 }

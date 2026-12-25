@@ -59,7 +59,7 @@ typedef struct {
     int has_redirect_stat;
     GuestStat redirect_stat;
 } Listing;
-typedef struct { int used, host; Listing *dir; size_t position; char path[512]; int commentary, trace_shard; } File;
+typedef struct { int used, host; Listing *dir; size_t position; char path[512]; int commentary, trace_shard; int in_save; } File; /* in_save: a file of a save, decided once, when it is opened */
 typedef struct { char guest[64]; char host[512]; } Mount;
 static File files[MAX_FILES];
 static Mount mounts[MAX_MOUNTS];
@@ -936,7 +936,15 @@ static void merge_mod_listing(Listing *listing,const ModView *view) {
 }
 
 /* All operations return >=0 or -(host errno); wrappers adapt the convention. */
-static int64_t do_open(const char *guest,int flags,int mode) {
+static _Atomic(RuntimeSaveWatch) save_watch;
+void runtime_file_watch_saves(RuntimeSaveWatch watch) { atomic_store(&save_watch,watch); }
+static int save_event(const char *guest,int what) {
+    if (strncmp(guest,"/savedata",9)) return 0;
+    RuntimeSaveWatch watch=atomic_load(&save_watch);
+    return watch ? watch(guest,what) : 0;
+}
+
+static int64_t open_file(const char *guest,int flags,int mode) {
     if (game_path(guest) && (flags & (3|0x8|0x400|0x800))) return -EROFS;
     char path[1024];
     ModView view;
@@ -1016,7 +1024,7 @@ static int64_t do_open(const char *guest,int flags,int mode) {
     int fd=-1;
     for (int i=3;i<MAX_FILES;++i) if (!files[i].used) { fd=i; break; }
     if (fd<0) { pthread_mutex_unlock(&lock); if (host>=0) close(host); free_listing(dir); return -EMFILE; }
-    files[fd]=(File){.used=1,.host=host,.dir=dir,.commentary=view.commentary,.trace_shard=trace_shard};
+    files[fd]=(File){.used=1,.in_save=!strncmp(guest,"/savedata",9),.host=host,.dir=dir,.commentary=view.commentary,.trace_shard=trace_shard};
     snprintf(files[fd].path,sizeof(files[fd].path),"%s",guest);
     ++opens;
     pthread_mutex_unlock(&lock);
@@ -1116,6 +1124,37 @@ static ssize_t read_full(int h,void *buffer,uint64_t size,int64_t offset) {
     return (ssize_t)done;
 }
 #endif
+/* A read that fails, or that breaks off although the file goes on, leaves the game without the content. */
+static void save_check(const File *f, int h, ssize_t n, uint64_t size, int64_t offset) {
+    const int error = errno;
+    int failed = n < 0;
+    if (!failed && (uint64_t)n < size) {
+        HostStat s;
+        const int64_t end = offset >= 0 ? offset + n : host_lseek(h, 0, SEEK_CUR);
+        failed = end >= 0 && !host_fstat(h, &s) && end < s.st_size;
+    }
+    if (failed) save_event(f->path, SAVE_FILE_NOT_READ);
+    errno = error;
+}
+static int64_t do_open(const char *guest,int flags,int mode) {
+    if (strncmp(guest,"/savedata",9)) return open_file(guest,flags,mode);
+    if (save_event(guest,SAVE_FILE_ASK)) return -EACCES;
+    int64_t fd=open_file(guest,flags,mode);
+    /* Not there is an answer, too. Anything else means that the game does not get to see the content, unless it only
+     * wants to write. Another program often holds a file for a moment only. */
+    const long long began=host_clock_ms();
+    for (int tries=1;fd<0 && fd!=-ENOENT && (flags&3)!=1;++tries) {
+        int64_t readable=flags&(3|0x200|0x400) ? open_file(guest,0,0) : fd;
+        if (readable>=0) { do_close((int)readable); break; } /* it can be read, only not written */
+        if (host_give_up(began,tries,HOST_TRIES)) { save_event(guest,SAVE_FILE_NOT_READ); break; }
+        fd=open_file(guest,flags,mode);
+    }
+    return fd;
+}
+/* A file that was open for writing before a read of its save failed. */
+static int save_closed(int fd) {
+    return fd>=3 && fd<MAX_FILES && files[fd].in_save && files[fd].used && save_event(files[fd].path,SAVE_FILE_ASK);
+}
 static int64_t do_read(int fd,void *buffer,uint64_t size) {
     int h=host_fd(fd);
     if (h<0) return -EBADF;
@@ -1123,6 +1162,7 @@ static int64_t do_read(int fd,void *buffer,uint64_t size) {
     const int trace_shard=file ? file->trace_shard : 0;
     const int64_t offset=trace_shard ? host_lseek(h,0,SEEK_CUR) : -1;
     ssize_t n=read_full(h,buffer,size,-1);
+    if (files[fd].in_save) save_check(&files[fd],h,n,size,-1);
     if (n<0) { if (audio_trace()) printf("Audio trace: read(fd %d, %llu) failed, errno %d\n",fd,(unsigned long long)size,errno); return -errno; }
     trace_bank_read(fd,size,-1,n);
     if (trace_shard && offset>=0 && n>0) commentary_trace_read((unsigned)trace_shard-1,(uint64_t)offset,(uint64_t)n);
@@ -1133,6 +1173,7 @@ static int64_t do_pread(int fd,void *buffer,uint64_t size,int64_t offset) {
     int h=host_fd(fd);
     if (h<0) return -EBADF;
     ssize_t n=read_full(h,buffer,size,offset);
+    if (files[fd].in_save) save_check(&files[fd],h,n,size,offset);
     if (n<0) { if (audio_trace()) printf("Audio trace: pread(fd %d, %llu @%lld) failed, errno %d\n",fd,(unsigned long long)size,(long long)offset,errno); return -errno; }
     trace_bank_read(fd,size,offset,n);
     File *file=get(fd);
@@ -1144,6 +1185,7 @@ static int64_t do_pread(int fd,void *buffer,uint64_t size,int64_t offset) {
 static int64_t do_write(int fd,const void *buffer,uint64_t size) {
     int h=host_fd(fd);
     if (h<0) return -EBADF;
+    if (save_closed(fd)) return -EACCES;
     ssize_t n=host_write(h,buffer,size);
     if (n<0) return -errno;
     __atomic_add_fetch(&writes,1,__ATOMIC_RELAXED);
@@ -1152,6 +1194,7 @@ static int64_t do_write(int fd,const void *buffer,uint64_t size) {
 static int64_t do_pwrite(int fd,const void *buffer,uint64_t size,int64_t offset) {
     int h=host_fd(fd);
     if (h<0) return -EBADF;
+    if (save_closed(fd)) return -EACCES;
     ssize_t n=pwrite(h,buffer,size,offset);
     return n<0 ? -errno : n;
 }
@@ -1245,6 +1288,7 @@ static int64_t path_op(const char *guest,int op,int mode) {
     char path[1024];
     int e=translate(guest,path,sizeof(path));
     if (e) return -e;
+    if (op && save_event(guest,SAVE_FILE_ASK)) return -EACCES;
     int r= op==0 ? mkdir(path,mode ? mode : 0755) : op==1 ? rmdir(path) : unlink(path);
     int error=r ? errno : 0;
     if (op && !strncmp(guest,"/savedata",9)) {
@@ -1256,6 +1300,7 @@ static int64_t path_op(const char *guest,int op,int mode) {
 }
 static int64_t do_rename(const char *from,const char *to) {
     if (game_path(from) || game_path(to)) return -EROFS;
+    if (save_event(from,SAVE_FILE_ASK) || save_event(to,SAVE_FILE_ASK)) return -EACCES;
     char a[1024],b[1024];
     int e=translate(from,a,sizeof(a));
     if (!e) e=translate(to,b,sizeof(b));
@@ -1270,6 +1315,7 @@ static int64_t do_rename(const char *from,const char *to) {
 static int64_t do_ftruncate(int fd,int64_t length) {
     int h=host_fd(fd);
     if (h<0) return -EBADF;
+    if (save_closed(fd)) return -EACCES;
 #ifdef _WIN32
     return _chsize_s(h,length) ? -errno : 0;
 #else
@@ -1278,6 +1324,7 @@ static int64_t do_ftruncate(int fd,int64_t length) {
 }
 static int64_t do_truncate(const char *guest,int64_t length) {
     if (game_path(guest)) return -EROFS;
+    if (save_event(guest,SAVE_FILE_ASK)) return -EACCES;
     char path[1024];
     int e=translate(guest,path,sizeof(path));
     if (e) return -e;
