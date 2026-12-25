@@ -6,6 +6,7 @@
  * Metadata lives beside the directory so the guest's own files are untouched. */
 #define _GNU_SOURCE
 #include "runtime.h"
+#include "dir_list.h"
 #include "host_path.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -156,19 +157,21 @@ static int read_param(const char *meta, Param *p) {
     char path[700]; snprintf(path,sizeof(path),"%s/param.bin",meta);
     memset(p,0,sizeof(*p));
     FILE *f=fopen(path,"rb");
-    if (!f) return -1;
-    size_t n=fread(p,sizeof(*p),1,f); fclose(f);
-    struct stat st;
+    size_t n=0;
+    if (f) { n=fread(p,sizeof(*p),1,f); fclose(f); }
+    struct stat st; /* also for one that can't be opened: without a date the save would sort as the oldest */
     if (!stat(path,&st)) p->mtime=st.st_mtime;
     return n==1 ? 0 : -1;
 }
 #ifdef _WIN32
-static void remove_tree(const char *path) { compat_remove_tree(path); }
+static int remove_tree(const char *path) { return compat_remove_tree(path); }
 #else
 static int remove_entry(const char *path, const struct stat *st, int flag, struct FTW *ftw) {
     (void)st; (void)flag; (void)ftw; return remove(path);
 }
-static void remove_tree(const char *path) { nftw(path,remove_entry,16,FTW_DEPTH|FTW_PHYS); }
+static int remove_tree(const char *path) {
+    return nftw(path,remove_entry,16,FTW_DEPTH|FTW_PHYS) && errno!=ENOENT ? -1 : 0;
+}
 #endif
 
 static ABI int32_t save_initialize(const void *param) { (void)param; initialized=1; return 0; }
@@ -295,9 +298,22 @@ static ABI int32_t save_delete(const Delete *d) {
     snprintf(meta,sizeof(meta),"%s/%s.sce_sys",base,d->dir->data);
     struct stat st;
     if (stat(host,&st)) return ERR_NOT_FOUND;
-    remove_tree(host);
-    remove_tree(meta);
-    printf("Runtime: save data '%s' deleted\n",d->dir->data);
+    printf("Runtime: the game deletes save data '%s'\n",d->dir->data);
+    /* Renamed first: that fails as a whole if a file in it is in use, instead of leaving half a save. The search
+     * passes over names with a dot at the front; what could not be removed goes with a later deletion. */
+    char gone[700];
+    for (int n=0;n<100;++n) {
+        snprintf(gone,sizeof(gone),"%s/.deleted%d-%s",base,n,d->dir->data);
+        remove_tree(gone);
+        if (!host_presence(gone)) break;
+    }
+    int failed=host_rename(host,gone)!=0;
+    if (!failed) { remove_tree(gone); remove_tree(meta); }
+    if (!failed) printf("Runtime: save data '%s' deleted%s\n",d->dir->data,
+                        host_presence(gone) ? "; some of its files are in use and go later" : "");
+    /* The game is still told that it worked, as before: how it takes a failure here has not been tried. */
+    else printf("Runtime: save data '%s' could NOT be deleted, a file is in use or protected: it is left as it was\n",
+                d->dir->data);
     return 0;
 }
 /* An existing slot of a save list (slots that do not exist are not listed, as on the console):
@@ -344,24 +360,64 @@ static int compare(const void *a, const void *b) {
           : strcmp(x->name,y->name);
     return sort_order ? -c : c;
 }
+typedef struct { const SearchCond *cond; const char *base; Entry *entries; size_t count, capacity; } Search;
+static int search_entry(void *context, const char *name, unsigned char type) {
+    (void)type;
+    Search *s=context;
+    size_t n=strlen(name);
+    if (name[0]=='.' || n>=32 || (n>8 && !strcmp(name+n-8,".sce_sys"))) return 0;
+    if (s->cond->dir && s->cond->dir->data[0] && !like(name,s->cond->dir->data)) return 0;
+    if (s->count==s->capacity) {
+        size_t capacity=s->capacity ? s->capacity*2 : 16;
+        Entry *grown=realloc(s->entries,capacity*sizeof(*grown));
+        if (!grown) return ENOMEM;
+        s->entries=grown; s->capacity=capacity;
+    }
+    Entry *entry=&s->entries[s->count++];
+    snprintf(entry->name,sizeof(entry->name),"%s",name);
+    char meta[680]; snprintf(meta,sizeof(meta),"%s/%s.sce_sys",s->base,name);
+    /* A save whose title can't be read stays in the list, without the title. */
+    read_param(meta,&entry->param);
+    return 0;
+}
+/* One line when the answer changes, so a player's log shows whether the saves were found. */
+static void note_search(const char *serial, const char *pattern, int error, size_t count) {
+    static char last_pattern[40];
+    static size_t last_count;
+    static int last_error=-1;
+    static unsigned lines, error_lines; /* counted apart: many searches must not silence a later error */
+    if (error==last_error && count==last_count && !strcmp(pattern,last_pattern)) return;
+    last_error=error; last_count=count;
+    snprintf(last_pattern,sizeof(last_pattern),"%s",pattern);
+    if (error) {
+        if (error_lines++<100)
+            printf("Runtime: the save folder of %s could NOT be read (%s): the game gets an error, not an empty list\n",
+                   serial,strerror(error));
+    } else if (lines++<100)
+        printf("Runtime: save search of %s for '%s': %zu found\n",serial,pattern,count);
+}
 static ABI int32_t save_search(const SearchCond *cond, SearchResult *result) {
     if (!initialized) return ERR_NOT_INITIALIZED;
     if (!cond || !result) return ERR_PARAMETER;
     char base[600];
-    root(cond->user,cond->title ? cond->title->data : NULL,base,sizeof(base));
-    Entry *entries=NULL; size_t count=0, capacity=0;
-    DIR *d=opendir(base);
-    for (struct dirent *e; d && (e=readdir(d));) {
-        size_t n=strlen(e->d_name);
-        if (e->d_name[0]=='.' || n>=32 || (n>8 && !strcmp(e->d_name+n-8,".sce_sys"))) continue;
-        if (cond->dir && cond->dir->data[0] && !like(e->d_name,cond->dir->data)) continue;
-        if (count==capacity) { capacity=capacity ? capacity*2 : 16; entries=realloc(entries,capacity*sizeof(*entries)); }
-        snprintf(entries[count].name,32,"%s",e->d_name);
-        char meta[680]; snprintf(meta,sizeof(meta),"%s/%s.sce_sys",base,e->d_name);
-        read_param(meta,&entries[count].param);
-        ++count;
+    const char *serial=cond->title && cond->title->data[0] ? cond->title->data : NULL;
+    root(cond->user,serial,base,sizeof(base));
+    Search found={.cond=cond,.base=base};
+    int error=dir_list(base,search_entry,&found);
+    /* No save folder yet is a new player. One behind a link whose drive is gone is not, nor is a user folder that
+     * vanished: the engine made it at the start. */
+    if (error==ENOENT) error=host_presence(base) || host_presence(runtime_file_user_dir())!=1 ? EIO : 0;
+    char pattern[33]="%";
+    if (cond->dir && cond->dir->data[0]) snprintf(pattern,sizeof(pattern),"%.32s",cond->dir->data);
+    pthread_mutex_lock(&lock);
+    note_search(serial ? serial : title_id,pattern,error,found.count);
+    pthread_mutex_unlock(&lock);
+    if (error) {
+        free(found.entries);
+        result->hits=result->set_count=0;
+        return ERR_INTERNAL;
     }
-    if (d) closedir(d);
+    Entry *entries=found.entries; size_t count=found.count;
     sort_key=cond->key; sort_order=cond->order;
     if (count) qsort(entries,count,sizeof(*entries),compare);
     result->hits=(uint32_t)count;
