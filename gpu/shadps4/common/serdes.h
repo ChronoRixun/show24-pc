@@ -56,11 +56,36 @@ struct Archive {
         return offset >= container.size();
     }
 
+    /// bbport: bytes a reader has not seen yet.
+    [[nodiscard]] size_t Left() const {
+        return offset < container.size() ? container.size() - offset : 0;
+    }
+
+    /// bbport: a reader asked for more than there is, or found a value that cannot be. Everything read since is zero.
+    /// A damaged cache file is the caller's to leave out; it used to end the game, at every start.
+    [[nodiscard]] bool Failed() const {
+        return failed;
+    }
+    void Fail() {
+        failed = true;
+    }
+
+    /// bbport: only the padding some writers leave is behind the last value read.
+    [[nodiscard]] bool RestIsZero() const {
+        for (size_t i = offset; i < container.size(); ++i) {
+            if (container[i] != 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     Archive() = default;
     explicit Archive(std::vector<u8>&& v) : container{v} {}
 
 private:
     u32 offset{};
+    bool failed{};
     std::vector<u8> container{};
 
     friend struct Writer;
@@ -105,8 +130,11 @@ struct Writer {
 struct Reader {
     template <typename T>
     void Read(T* ptr, size_t size) {
-        ASSERT_MSG(ar.offset + size <= ar.container.size(),
-                   "Invalid or corrupted deserialization container/shader cache");
+        if (ar.failed || size > ar.Left()) {
+            ar.failed = true;
+            std::memset(reinterpret_cast<void*>(ptr), 0, size);
+            return;
+        }
         std::memcpy(reinterpret_cast<void*>(ptr), ar.CurrPtr(), size);
         ar.Advance(size);
     }
@@ -121,7 +149,11 @@ struct Reader {
     void Read(auto& v) {
         size_t num_elements{};
         Read(num_elements);
-        for (int i = 0; i < num_elements; ++i) {
+        if (num_elements > ar.Left()) { // every element takes at least one byte
+            ar.Fail();
+            return;
+        }
+        for (size_t i = 0; i < num_elements && !ar.Failed(); ++i) {
             v.emplace_back();
             Read(v.back());
         }
@@ -130,6 +162,10 @@ struct Reader {
     void Read(std::string& s) {
         size_t length{};
         Read(length);
+        if (length > ar.Left()) {
+            ar.Fail();
+            return;
+        }
         s.resize(length);
         Read(s.data(), length);
     }

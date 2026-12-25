@@ -3,15 +3,19 @@
 
 #include "shader_recompiler/ir/passes/ir_passes.h"
 #include <algorithm>
+#include <bit>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <shared_mutex>
 #include <thread>
+#include <mutex>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include "bbport_threads.h"
+#include "common/hash.h"
 #include "common/serdes.h"
 #include "common/thread.h"
 #include "core/emulator_settings.h"
@@ -20,9 +24,11 @@
 #include "shader_recompiler/frontend/fetch_shader.h"
 #include "shader_recompiler/info.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
+#include "video_core/cache_check.h"
 #include "video_core/cache_storage.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
+#include "video_core/renderer_vulkan/vk_pipeline_serialization.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
 #include "bbport_focus_fix.h"
 
@@ -80,6 +86,18 @@ static std::string ShaderBinaryName(u64 pgm_hash, size_t perm_idx) {
 
 namespace Vulkan {
 
+namespace {
+/// The sums of the SPIR-V written in this session, for the metadata that is written after it.
+std::mutex binary_sums_mutex;
+std::unordered_map<std::string, CacheCheck::Sum> binary_sums;
+
+std::vector<u8> Sealed(Serialization::Archive& ar, const CacheCheck::Sum& binary = {}) {
+    std::vector<u8> blob = ar.TakeOff();
+    CacheCheck::AddSeal(blob, binary);
+    return blob;
+}
+} // namespace
+
 void RegisterPipelineData(const ComputePipelineKey& key,
                           ComputePipeline::SerializationSupport& sdata) {
     if (!Storage::DataBase::Instance().IsOpened()) {
@@ -96,7 +114,7 @@ void RegisterPipelineData(const ComputePipelineKey& key,
     sdata.Serialize(ar);
 
     Storage::DataBase::Instance().Save(Storage::BlobType::PipelineKey,
-                                       fmt::format("c_{:#018x}", key.value), ar.TakeOff());
+                                       fmt::format("c_{:#018x}", key.value), Sealed(ar));
 }
 
 void RegisterPipelineData(const GraphicsPipelineKey& key, u64 hash,
@@ -115,7 +133,7 @@ void RegisterPipelineData(const GraphicsPipelineKey& key, u64 hash,
     sdata.Serialize(ar);
 
     Storage::DataBase::Instance().Save(Storage::BlobType::PipelineKey,
-                                       fmt::format("g_{:#018x}", hash), ar.TakeOff());
+                                       fmt::format("g_{:#018x}", hash), Sealed(ar));
 }
 
 void RegisterShaderMeta(const Shader::Info& info,
@@ -134,14 +152,22 @@ void RegisterShaderMeta(const Shader::Info& info,
     // binary together, leaving all other warmed pipelines usable.
     meta.Write(Serialization::BinaryVersionFor(info));
 
-    meta.Write(perm_hash);
+    meta.Write(u64(perm_hash) ^ CacheCheck::SealedMark);
     meta.Write(perm_idx);
 
     spec.Serialize(ar);
     info.Serialize(ar);
 
+    CacheCheck::Sum binary{};
+    {
+        std::scoped_lock lock{binary_sums_mutex};
+        const auto it = binary_sums.find(Serialization::ShaderBinaryName(info.pgm_hash, perm_idx));
+        if (it != binary_sums.end()) {
+            binary = it->second;
+        }
+    }
     Storage::DataBase::Instance().Save(Storage::BlobType::ShaderMeta,
-                                       fmt::format("{:#018x}", perm_hash), ar.TakeOff());
+                                       fmt::format("{:#018x}", perm_hash), Sealed(ar, binary));
 }
 
 void RegisterShaderBinary(std::vector<u32>&& spv, u64 pgm_hash, size_t perm_idx) {
@@ -149,41 +175,85 @@ void RegisterShaderBinary(std::vector<u32>&& spv, u64 pgm_hash, size_t perm_idx)
         return;
     }
 
-    Storage::DataBase::Instance().Save(Storage::BlobType::ShaderBinary,
-                                       Serialization::ShaderBinaryName(pgm_hash, perm_idx),
-                                       std::move(spv));
+    auto name = Serialization::ShaderBinaryName(pgm_hash, perm_idx);
+    {
+        std::scoped_lock lock{binary_sums_mutex};
+        binary_sums[name] = CacheCheck::SumOf(spv.data(), spv.size() * sizeof(u32));
+    }
+    Storage::DataBase::Instance().Save(Storage::BlobType::ShaderBinary, name, std::move(spv));
 }
 
-bool LoadShaderMeta(Serialization::Archive& ar, Shader::Info& info,
-                    std::optional<Shader::Gcn::FetchShaderData>& fetch_shader_data,
-                    Shader::StageSpecialization& spec, size_t& perm_idx) {
+MetaState LoadShaderMeta(std::vector<u8>&& blob, u64 perm_hash, Shader::Info& info,
+                         std::optional<Shader::Gcn::FetchShaderData>& fetch_shader_data,
+                         Shader::StageSpecialization& spec, size_t& perm_idx, CacheCheck::Sum& binary) {
+    // The seal comes first: the metadata holds native code, which reading it already registers.
+    CacheCheck::Seal seal{};
+    const auto found = CacheCheck::TakeSeal(blob, seal);
+    if (found == CacheCheck::Found::Damaged) {
+        return MetaState::Damaged;
+    }
+    if (found == CacheCheck::Found::Newer) {
+        return MetaState::Other;
+    }
+    binary = seal.binary;
+    const size_t stored_size = blob.size();
+    Serialization::Archive ar{std::move(blob)};
     Serialization::Reader meta{ar};
 
     u32 meta_version{};
     meta.Read(meta_version);
     if (meta_version != Serialization::ShaderMetaVersion) {
-        return false;
+        // All zero is what a power cut leaves; no version was ever 0.
+        return meta_version == 0 ? MetaState::Damaged : MetaState::Other;
     }
 
     u32 binary_version{};
     meta.Read(binary_version);
     // The high bits are flags (the folded probe, show23-gfx); the shader decides them below.
     if ((binary_version & ~Show23Gfx::CacheFlagMask) != Serialization::ShaderBinaryVersion) {
-        return false;
+        return MetaState::Other;
     }
 
     u64 perm_hash_ar{};
     meta.Read(perm_hash_ar);
     meta.Read(perm_idx);
+    const u64 expected =
+        found == CacheCheck::Found::Sealed ? perm_hash ^ CacheCheck::SealedMark : perm_hash;
+    constexpr size_t MaxPermutations = 65536;
+    if (perm_hash_ar != expected || perm_idx >= MaxPermutations) {
+        return MetaState::Damaged;
+    }
 
-    spec.Deserialize(ar);
-    info.Deserialize(ar);
+    if (!spec.Deserialize(ar) || !info.Deserialize(ar) || !ar.RestIsZero() ||
+        HashCombine(info.pgm_hash, u64(perm_idx)) != perm_hash) {
+        return MetaState::Damaged;
+    }
+    if (found == CacheCheck::Found::Unsealed) {
+        // A file of the right size with zeros at its end is what a power cut leaves. Counts read as 0 then, and the
+        // rest looks like padding; written again, such values give a shorter file.
+        Serialization::Archive again;
+        Serialization::Writer front{again};
+        front.Write(meta_version);
+        front.Write(binary_version);
+        front.Write(perm_hash_ar);
+        front.Write(perm_idx);
+        spec.Serialize(again);
+        info.Serialize(again);
+        if (again.SizeBytes() != stored_size) {
+            return MetaState::Damaged;
+        }
+    }
+    // RefreshFlatBuf makes the buffer this large and copies up to 16 user data registers into it, unchecked.
+    const size_t flat_size = info.srt_info.flattened_bufsize_dw;
+    if (flat_size < 16 || flat_size > 65536 || info.flattened_ud_buf.size() > flat_size) {
+        return MetaState::Damaged;
+    }
     if (binary_version != Serialization::BinaryVersionFor(info)) {
-        return false;
+        return MetaState::Other;
     }
 
     fetch_shader_data = spec.fetch_shader_data;
-    return true;
+    return MetaState::Usable;
 }
 
 void ComputePipelineKey::Serialize(Serialization::Archive& ar) const {
@@ -194,7 +264,7 @@ void ComputePipelineKey::Serialize(Serialization::Archive& ar) const {
 bool ComputePipelineKey::Deserialize(Serialization::Archive& ar) {
     Serialization::Reader key{ar};
     key.Read(value);
-    return true;
+    return !ar.Failed();
 }
 
 void ComputePipeline::SerializationSupport::Serialize(Serialization::Archive& ar) const {
@@ -217,7 +287,7 @@ bool GraphicsPipelineKey::Deserialize(Serialization::Archive& ar) {
     Serialization::Reader key{ar};
 
     key.Read(this, sizeof(*this));
-    return true;
+    return !ar.Failed();
 }
 
 void GraphicsPipeline::SerializationSupport::Serialize(Serialization::Archive& ar) const {
@@ -240,7 +310,17 @@ bool GraphicsPipeline::SerializationSupport::Deserialize(Serialization::Archive&
     sdata.Read(multisampling);
     sdata.Read(tcs);
     sdata.Read(tes);
-    return true;
+    if (ar.Failed()) {
+        return false;
+    }
+    // The name of the file covers the key only. This is what every whole file has here: the lists fit, the fixed
+    // settings are there and point nowhere, the shaders are complete.
+    const auto samples = static_cast<u32>(multisampling.rasterizationSamples);
+    return vertex_attributes.size() <= vertex_attributes.capacity() &&
+           vertex_bindings.size() <= vertex_bindings.capacity() && divisors.size() <= divisors.capacity() &&
+           multisampling.sType == vk::StructureType::ePipelineMultisampleStateCreateInfo && !multisampling.pNext &&
+           !multisampling.pSampleMask && std::has_single_bit(samples) && samples <= 64 &&
+           (tcs.empty() || CacheCheck::SpirvComplete(tcs)) && (tes.empty() || CacheCheck::SpirvComplete(tes));
 }
 
 namespace {
@@ -278,6 +358,7 @@ struct LoadedStage {
     size_t perm_idx{};
     vk::ShaderModule module{};
     bool parsed = false; ///< metadata read: its permutation slot is known
+    bool damaged = false; ///< a file of it was left out: the pipelines that use it are stored again
     // Filled by the serial insertion:
     Program* owner{};
     std::optional<Shader::Gcn::FetchShaderData> fetch_shader{};
@@ -296,7 +377,41 @@ struct StoredPipeline {
     std::unique_ptr<ComputePipeline> cpipeline;
 };
 
+/// One stored pipeline key. version stays 0 for a file of a newer engine.
+MetaState ReadKey(std::vector<u8> data, const std::string& name, StoredPipeline& entry, u32& version) {
+    CacheCheck::Seal seal{};
+    const auto found = CacheCheck::TakeSeal(data, seal);
+    if (found == CacheCheck::Found::Damaged) {
+        return MetaState::Damaged;
+    }
+    if (found == CacheCheck::Found::Newer) {
+        return MetaState::Other;
+    }
+    Serialization::Archive ar{std::move(data)};
+    Serialization::Reader pldata{ar};
+    pldata.Read(version);
+    if (version != Serialization::PipelineKeyVersion) {
+        // Zeros from the start are no version at all.
+        return version ? MetaState::Other : MetaState::Damaged;
+    }
+    u32 is_compute{};
+    pldata.Read(is_compute);
+    entry.compute = is_compute != 0;
+    const bool whole = entry.compute ? entry.ckey.Deserialize(ar) && entry.csdata.Deserialize(ar)
+                                     : entry.gkey.Deserialize(ar) && entry.gsdata.Deserialize(ar);
+    // A key ends exactly with its last value; bytes behind it are a seal that was lost. Its file is named after it.
+    const auto expected_name = entry.compute
+                                   ? fmt::format("c_{:#018x}", entry.ckey.value)
+                                   : fmt::format("g_{:#018x}", std::hash<GraphicsPipelineKey>{}(entry.gkey));
+    return whole && is_compute <= 1 && ar.IsEoS() && name == expected_name ? MetaState::Usable : MetaState::Damaged;
+}
 } // namespace
+
+MetaState CheckPipelineKey(std::vector<u8> data, const std::string& name) {
+    StoredPipeline entry;
+    u32 version{};
+    return ReadKey(std::move(data), name, entry, version);
+}
 
 void PipelineCache::StartWarmUp() {
     if (!EmulatorSettings.IsPipelineCacheEnabled()) {
@@ -342,7 +457,14 @@ void PipelineCache::WarmUpThread() {
                 std::vector<u8>(device_tag.begin(), device_tag.end()));
     };
     bool compatible = true;
-    if (profile_data.empty()) {
+    if ((profile_data.empty() && db.CannotRead(Storage::BlobType::ShaderProfile, "profile")) ||
+        (device_data.empty() && db.CannotRead(Storage::BlobType::ShaderProfile, "device"))) {
+        // Another program holds the file: that says nothing about the cache. It used to be emptied here.
+        std::printf("Pipeline cache: it cannot be read right now and is left alone; shaders are compiled as the game "
+                    "needs them\n");
+        db.FinishPreload();
+        compatible = false;
+    } else if (profile_data.empty()) {
         db.FinishPreload();
         write_profile();
         compatible = false;
@@ -388,6 +510,18 @@ void PipelineCache::WarmUpThread() {
     }
     const auto device = instance.GetDevice();
 
+    // bbport: files a power cut or a frozen PC damaged are left out and removed; the game compiles
+    // what they held when it needs it. They used to end the game, at every start.
+    std::mutex damaged_mutex;
+    std::vector<std::string> damaged_files;
+    u32 not_removed = 0;
+    const auto drop = [&](Storage::BlobType type, const std::string& name, const char* extension) {
+        const bool removed = db.Remove(type, name);
+        std::scoped_lock lock{damaged_mutex};
+        not_removed += !removed;
+        damaged_files.push_back(name + extension);
+    };
+
     // 1. The stored pipeline keys.
     const auto names = db.ListBlobNames(Storage::BlobType::PipelineKey);
     std::vector<StoredPipeline> stored(names.size());
@@ -397,28 +531,16 @@ void PipelineCache::WarmUpThread() {
         if (data.empty()) {
             return;
         }
-        Serialization::Archive ar{std::move(data)};
-        Serialization::Reader pldata{ar};
         u32 version{};
-        pldata.Read(version);
-        if (version != Serialization::PipelineKeyVersion) {
+        const auto state = ReadKey(std::move(data), names[i], stored[i], version);
+        if (state == MetaState::Damaged) {
+            drop(Storage::BlobType::PipelineKey, names[i], ".key");
+        } else if (state == MetaState::Other && version && version != Serialization::PipelineKeyVersion) {
             // A key of an older cache layout can never load again: drop it.
             std::error_code ec;
             std::filesystem::remove(db.Directory() / (names[i] + ".key"), ec);
-            return;
         }
-        u32 is_compute{};
-        pldata.Read(is_compute);
-        auto& entry = stored[i];
-        entry.compute = is_compute != 0;
-        if (entry.compute) {
-            entry.ckey.Deserialize(ar);
-            entry.csdata.Deserialize(ar);
-        } else {
-            entry.gkey.Deserialize(ar);
-            entry.gsdata.Deserialize(ar);
-        }
-        entry.parsed = true;
+        stored[i].parsed = state == MetaState::Usable;
     });
     const double t_keys = elapsed_ms();
 
@@ -444,16 +566,24 @@ void PipelineCache::WarmUpThread() {
     ParallelFor(stages.size(), threads, [&](size_t i) {
         auto& stage = stages[i];
         std::vector<u8> meta_blob;
-        db.Load(Storage::BlobType::ShaderMeta, fmt::format("{:#018x}", stage_hashes[i]),
-                meta_blob);
+        const auto meta_name = fmt::format("{:#018x}", stage_hashes[i]);
+        db.Load(Storage::BlobType::ShaderMeta, meta_name, meta_blob);
         if (meta_blob.empty()) {
             return;
         }
-        Serialization::Archive meta_ar{std::move(meta_blob)};
+        CacheCheck::Sum binary{};
         stage.program = std::make_unique<Program>();
         stage.spec.info = &stage.program->info;
         std::optional<Shader::Gcn::FetchShaderData> unused;
-        if (!LoadShaderMeta(meta_ar, stage.program->info, unused, stage.spec, stage.perm_idx) ||
+        const auto state = LoadShaderMeta(std::move(meta_blob), stage_hashes[i], stage.program->info,
+                                          unused, stage.spec, stage.perm_idx, binary);
+        if (state == MetaState::Damaged) {
+            stage.program.reset();
+            stage.damaged = true;
+            drop(Storage::BlobType::ShaderMeta, meta_name, ".meta");
+            return;
+        }
+        if (state == MetaState::Other ||
             Shader::Backend::SPIRV::IsForcedShader(stage.program->info.pgm_hash) ||
             BbFocusFix::FocusCentreShader(stage.program->info.pgm_hash)) {
             stage.program.reset();
@@ -469,13 +599,44 @@ void PipelineCache::WarmUpThread() {
             return;
         }
         std::vector<u32> spv{};
-        db.Load(Storage::BlobType::ShaderBinary,
-                Serialization::ShaderBinaryName(info.pgm_hash, stage.perm_idx), spv);
+        const auto spv_name = Serialization::ShaderBinaryName(info.pgm_hash, stage.perm_idx);
+        db.Load(Storage::BlobType::ShaderBinary, spv_name, spv);
         if (spv.empty()) {
+            return;
+        }
+        const bool whole = binary.bytes
+                               ? CacheCheck::SumOf(spv.data(), spv.size() * sizeof(u32)) == binary
+                               : CacheCheck::SpirvComplete(spv);
+        if (!whole) {
+            stage.damaged = true; // its slot stays reserved for this session
+            drop(Storage::BlobType::ShaderBinary, spv_name, ".spv");
+            db.Remove(Storage::BlobType::ShaderMeta, meta_name);
             return;
         }
         stage.module = CompileSPV(spv, device);
     });
+    if (!damaged_files.empty()) {
+        // A key of a shader that was left out would wait for it at every start: the game stores a new one.
+        std::unordered_set<u64> gone;
+        for (size_t i = 0; i < stages.size(); ++i) {
+            if (stages[i].damaged) {
+                gone.insert(stage_hashes[i]);
+            }
+        }
+        for (size_t i = 0; i < stored.size(); ++i) {
+            const auto& entry = stored[i];
+            if (entry.parsed && (entry.compute ? gone.contains(entry.ckey.value)
+                                               : std::ranges::any_of(entry.gkey.stage_hashes, [&](u64 hash) {
+                                                     return hash && gone.contains(hash);
+                                                 }))) {
+                db.Remove(Storage::BlobType::PipelineKey, names[i]);
+            }
+        }
+        std::printf("Pipeline cache: %zu damaged files left out (%s%s), %u could not be removed: they are built "
+                    "again when the game needs them\n",
+                    damaged_files.size(), damaged_files.front().c_str(), damaged_files.size() > 1 ? ", ..." : "",
+                    not_removed);
+    }
     const double t_shaders = elapsed_ms();
     // Everything is read: an archived cache turns writable now (the game saves what it compiles).
     db.FinishPreload();
@@ -663,7 +824,7 @@ bool Gcn::FetchShaderData::Deserialize(Serialization::Archive& ar) {
     fetch.Read(instance_offset_sgpr);
     fetch.Read(attributes);
 
-    return true;
+    return !ar.Failed();
 }
 
 void PersistentSrtInfo::Serialize(Serialization::Archive& ar) const {
@@ -680,6 +841,20 @@ bool PersistentSrtInfo::Deserialize(Serialization::Archive& ar) {
 
     srt.Read(this, sizeof(*this));
 
+    if (ar.Failed() || walker_func_size > ar.Left()) {
+        walker_func = nullptr;
+        walker_func_size = 0;
+        ar.Fail();
+        return false;
+    }
+    if (walker_func_size && ar.CurrPtr()[walker_func_size - 1] != 0xC3) {
+        // GenerateSrtProgram ends every function with a return. Half a function would be run as it is.
+        walker_func = nullptr;
+        walker_func_size = 0;
+        ar.Fail();
+        return false;
+    }
+    walker_func = nullptr; // the stored value is an address of the session that wrote the file
     if (walker_func_size) {
         walker_func = RegisterWalkerCode(ar.CurrPtr(), walker_func_size);
         ar.Advance(walker_func_size);
@@ -718,6 +893,10 @@ bool StageSpecialization::Deserialize(Serialization::Archive& ar) {
 
     std::string bits{};
     spec.Read(bits);
+    if (bits.find_first_not_of("01") != std::string::npos) { // the constructor throws on anything else
+        ar.Fail();
+        return false;
+    }
     bitset = std::bitset<MaxStageResources>(bits);
 
     u64 fetch_data_size{};
@@ -735,7 +914,7 @@ bool StageSpecialization::Deserialize(Serialization::Archive& ar) {
     spec.Read(fmasks);
     spec.Read(samplers);
 
-    return true;
+    return !ar.Failed();
 }
 
 } // namespace Shader

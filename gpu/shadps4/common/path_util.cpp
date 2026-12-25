@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cstdio>
 #include <fstream>
+#include <system_error>
 #include <unordered_map>
 #include "common/logging/log.h"
 #include "common/path_util.h"
@@ -88,7 +90,9 @@ static auto UserPaths = [] {
     // bbport: the port keeps GPU caches where BB_GPU_USER_DIR points.
     const char* port_dir = std::getenv("BB_GPU_USER_DIR");
     auto user_dir = port_dir ? std::filesystem::path(port_dir) : std::filesystem::current_path() / PORTABLE_DIR;
-    if (!std::filesystem::exists(user_dir)) {
+    // bbport: this runs before main; an exception here ended the program without a word.
+    std::error_code user_error;
+    if (!std::filesystem::exists(user_dir, user_error)) {
         // If it doesn't exist, use the standard path for the platform instead.
         // NOTE: On Windows we currently just create the portable directory instead.
 #ifdef __APPLE__
@@ -104,14 +108,20 @@ static auto UserPaths = [] {
 #elif _WIN32
         // bbport: never shadPS4's %APPDATA% folder (an installed shadPS4 owns it); this runs
         // before main, so the portable folder is created here (run.py sets BB_GPU_USER_DIR).
-        std::filesystem::create_directories(user_dir);
+        std::filesystem::create_directories(user_dir, user_error); // reported below
 #endif
     }
 
     std::unordered_map<PathType, fs::path> paths;
 
     const auto create_path = [&](PathType shad_path, const fs::path& new_path) {
-        std::filesystem::create_directory(new_path);
+        std::error_code error;
+        std::filesystem::create_directory(new_path, error);
+        if (error) {
+            const auto name = new_path.u8string();
+            std::fprintf(stderr, "The user folder %s could not be created: %s\n",
+                         reinterpret_cast<const char*>(name.c_str()), error.message().c_str());
+        }
         paths.insert_or_assign(shad_path, new_path);
     };
 

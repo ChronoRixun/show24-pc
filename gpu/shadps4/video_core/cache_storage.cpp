@@ -17,6 +17,9 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <future>
 #include <mutex>
@@ -57,6 +60,39 @@ void RemoveUntaggedCache(const std::filesystem::path& untagged, const std::files
         std::error_code error;
         std::filesystem::remove_all(untagged, error);
     }}.detach();
+}
+
+/// Calls fn for every entry of a folder. A listing that breaks off ends it; the range form throws there.
+template <typename Fn>
+void ForEachEntry(const std::filesystem::path& folder, Fn&& fn) {
+    std::error_code error;
+    std::filesystem::directory_iterator entry{folder, error};
+    while (!error && entry != std::filesystem::directory_iterator{}) {
+        fn(*entry);
+        entry.increment(error);
+    }
+    if (error) {
+        LOG_ERROR(Render, "The shader cache folder could not be read to its end: {}", error.message());
+    }
+}
+
+/// A file that cannot be read whole counts as missing. IOFile ends the game on a read error.
+template <typename T>
+bool ReadWhole(const std::filesystem::path& path, std::vector<T>& out) {
+    out.clear();
+    std::error_code error;
+    const auto size = std::filesystem::file_size(path, error);
+    if (error || size > (u64(1) << 30)) {
+        return false;
+    }
+    std::ifstream file{path, std::ios::binary};
+    out.resize(size / sizeof(T));
+    if (!out.empty() &&
+        !file.read(reinterpret_cast<char*>(out.data()), std::streamsize(out.size() * sizeof(T)))) {
+        out.clear();
+        return false;
+    }
+    return true;
 }
 
 } // namespace
@@ -154,8 +190,14 @@ void DataBase::Open() {
         const auto base_name = std::string{game_info.GameSerial()} + BbNanGuard::ShaderCacheSuffix();
         cache_path = GetUserPath(PathType::CacheDir) / (base_name + DeviceSuffix());
         RemoveUntaggedCache(GetUserPath(PathType::CacheDir) / base_name, cache_path);
-        if (!std::filesystem::exists(cache_path)) {
-            std::filesystem::create_directories(cache_path);
+        std::error_code error, check;
+        std::filesystem::create_directories(cache_path, error);
+        if (!std::filesystem::is_directory(cache_path, check)) {
+            // The game runs without it; every start compiles its shaders again.
+            std::printf("Shader cache: the folder %s cannot be used (%s)\n", cache_path.string().c_str(),
+                        error.message().c_str());
+            cache_path.clear();
+            return;
         }
         directory = cache_path;
     }
@@ -237,9 +279,7 @@ void LoadVector(BlobType type, std::filesystem::path& path, std::vector<T>& v) {
         v.resize(stat.m_uncomp_size / sizeof(T));
         mz_zip_reader_extract_to_mem(&zip_ar, index, v.data(), stat.m_uncomp_size, 0);
     } else {
-        const auto file = IOFile{path, FileAccessMode::Read};
-        v.resize(file.GetSize() / sizeof(T));
-        file.Read(v);
+        ReadWhole(path, v);
     }
 }
 
@@ -300,17 +340,12 @@ void DataBase::ForEachBlob(BlobType type, const std::function<void(std::vector<u
             }
         }
     } else {
-        for (const auto& file_name : std::filesystem::directory_iterator{cache_path}) {
-            if (file_name.path().extension().string().ends_with(ext)) {
-                using namespace Common::FS;
-                const auto& file = IOFile{file_name, FileAccessMode::Read};
-                if (file.IsOpen()) {
-                    std::vector<u8> data(file.GetSize());
-                    file.Read(data);
-                    func(std::move(data));
-                }
+        ForEachEntry(cache_path, [&](const std::filesystem::directory_entry& entry) {
+            std::vector<u8> data;
+            if (entry.path().extension().string().ends_with(ext) && ReadWhole(entry.path(), data)) {
+                func(std::move(data));
             }
-        }
+        });
     }
 }
 
@@ -332,12 +367,11 @@ std::vector<std::string> DataBase::ListBlobNames(BlobType type) {
         }
         return names;
     }
-    std::error_code ec;
-    for (const auto& entry : std::filesystem::directory_iterator(cache_path, ec)) {
+    ForEachEntry(cache_path, [&](const std::filesystem::directory_entry& entry) {
         if (entry.path().extension().string() == ext) {
             names.push_back(entry.path().stem().string());
         }
-    }
+    });
     return names;
 }
 
@@ -352,14 +386,44 @@ void DataBase::Clear() {
     if (!opened || EmulatorSettings.IsPipelineCacheArchived()) {
         return;
     }
-    std::error_code ec;
     u64 removed = 0;
-    for (const auto& entry : std::filesystem::directory_iterator(cache_path, ec)) {
+    ForEachEntry(cache_path, [&](const std::filesystem::directory_entry& entry) {
+        std::error_code ec;
         if (entry.is_regular_file(ec) && std::filesystem::remove(entry.path(), ec)) {
             ++removed;
         }
-    }
+    });
     LOG_WARNING(Render, "Pipeline cache cleared ({} files): it is rebuilt for this build", removed);
+}
+
+bool DataBase::Remove(BlobType type, const std::string& name) {
+    if (!opened || EmulatorSettings.IsPipelineCacheArchived()) {
+        return false;
+    }
+    auto path = cache_path / name;
+    path.replace_extension(GetBlobFileExtension(type));
+    std::error_code error;
+    std::filesystem::remove(path, error);
+    return !error;
+}
+
+bool DataBase::CannotRead(BlobType type, const std::string& name) const {
+    if (!opened || EmulatorSettings.IsPipelineCacheArchived()) {
+        return false;
+    }
+    auto path = cache_path / name;
+    path.replace_extension(GetBlobFileExtension(type));
+    std::error_code error;
+    const auto status = std::filesystem::status(path, error);
+    if (status.type() == std::filesystem::file_type::not_found) {
+        return false;
+    }
+    const auto size = std::filesystem::file_size(path, error);
+    if (error) {
+        return true;
+    }
+    // Asked after nothing could be loaded: whoever held it may have let go since.
+    return size != 0;
 }
 
 void DataBase::FinishPreload() {

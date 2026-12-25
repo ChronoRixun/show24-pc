@@ -17,6 +17,7 @@
 #include "shader_recompiler/profile.h"
 #include "shader_recompiler/recompiler.h"
 #include "shader_recompiler/specialization.h"
+#include "video_core/cache_check.h"
 #include "video_core/renderer_vulkan/vk_compute_pipeline.h"
 #include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
 #include "video_core/renderer_vulkan/vk_resource_pool.h"
@@ -204,6 +205,7 @@ private:
     void WaitWarm();
     /// The driver cache blob was written by this device and driver version.
     bool DriverCacheHeaderMatches(const std::vector<char>& data) const;
+    [[nodiscard]] std::filesystem::path DriverSumPath() const;
     void SaveDriverCache();
     size_t DriverCacheSize();
     void DriverCacheSaver(std::stop_token stop);
@@ -275,6 +277,7 @@ private:
     std::mutex driver_cache_mutex;
     std::atomic<u32> driver_cache_dirty{0}; ///< pipelines created since the last save
     size_t driver_cache_loaded_size = 0;
+    CacheCheck::Sum driver_cache_sum{}; ///< of the stored file (driver_cache_mutex)
     std::jthread driver_cache_saver;
 
     // Only if Config::collectShadersForDebug()
