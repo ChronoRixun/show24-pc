@@ -50,6 +50,8 @@ uint64_t runtime_process_time_us(void);
 uint64_t runtime_process_time_counter(void);
 uint64_t runtime_tsc_frequency(void);
 int32_t* runtime_errno(void);
+// runtime_savedata.c: waits for what the game is writing; 0 nothing was, 1 it finished, -1 it did not
+int runtime_finish_writing(unsigned timeout_ms, void (*meanwhile)(void));
 void runtime_memory_set_gpu_hooks(RuntimeGpuRange map, RuntimeGpuRange unmap, RuntimeGpuRange invalidate);
 }
 
@@ -257,6 +259,12 @@ extern "C" int bbgpu_init(const BbGpuConfig* config) {
         Vulkan::FlushPipelineCacheForExit();
         if (on_close) {
             on_close();
+            std::fflush(stdout);
+        }
+        const int waited = runtime_finish_writing(5000, [] { g_window->PollEvents(); });
+        if (waited) {
+            std::printf(waited > 0 ? "Closing: waited for a save in progress to finish\n"
+                                   : "Closing: a save is still in progress after 5 s\n");
             std::fflush(stdout);
         }
         std::_Exit(0);

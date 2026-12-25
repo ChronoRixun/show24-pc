@@ -1407,6 +1407,7 @@ static void patch_u2_convoy_sink(uint64_t image_size) {
  * applied at start). Descriptors are closed first so the old GPU device and its memory are
  * released before the new process opens its own. */
 void runtime_restart(void) {
+    if (runtime_finish_writing(5000,NULL)<0) puts("Restart: a save is still in progress after 5 s");
     fflush(NULL);
 #ifdef _WIN32
     /* run.py sets BB_RESTART_COMMAND: the launch command line, started again (new patches). */

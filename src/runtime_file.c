@@ -59,7 +59,7 @@ typedef struct {
     int has_redirect_stat;
     GuestStat redirect_stat;
 } Listing;
-typedef struct { int used, host; Listing *dir; size_t position; char path[512]; int commentary, trace_shard; int in_save, not_read; } File; /* not_read: a read of it failed; in_save: a file of a save, or a guarded plain file: decided once, when it is opened */
+typedef struct { int used, host; Listing *dir; size_t position; char path[512]; int commentary, trace_shard; int in_save, not_read, writes; } File; /* writes: guarded and open for writing; not_read: a read of it failed; in_save: a file of a save, or a guarded plain file: decided once, when it is opened */
 typedef struct { char guest[64]; char host[512]; } Mount;
 static File files[MAX_FILES];
 static Mount mounts[MAX_MOUNTS];
@@ -1036,6 +1036,42 @@ static int must_not_change(const char *guest) {
     return 0;
 }
 
+/* Closing the window waits for what the game is changing in its saves and plain files. Every such change is counted while
+ * it runs; a save folder that is open for writing is one change until the game closes it. No lock is involved: closing
+ * must not get stuck on a drive that does not answer. */
+static atomic_int changes_running,changes_held;
+static atomic_llong changes_last;
+void runtime_change_begin(void) {
+    for (;;) {
+        atomic_fetch_add(&changes_running,1);
+        if (!atomic_load(&changes_held)) return;
+        atomic_fetch_sub(&changes_running,1); /* the process is about to end: nothing new begins */
+        usleep(1000);
+    }
+}
+void runtime_change_end(void) {
+    atomic_store(&changes_last,host_clock_ms());
+    atomic_fetch_sub(&changes_running,1);
+}
+/* Before the process ends, however it was asked to. Between the steps of one save nothing runs for a moment, so half a
+ * second has to pass without a change. 0: nothing was being written, 1: it finished, -1: it did not within the time.
+ * Unless it is -1, no change begins any more. meanwhile() keeps the window answering. */
+int runtime_finish_writing(unsigned timeout_ms,void (*meanwhile)(void)) {
+    const long long began=host_clock_ms();
+    for (int waited=0;;waited=1) {
+        atomic_store(&changes_held,1);
+        /* In this order: a change notes its time before it stops counting. */
+        const int running=atomic_load(&changes_running);
+        const long long last=atomic_load(&changes_last);
+        if (!running && (!last || host_clock_ms()-last>=500)) return waited;
+        atomic_store(&changes_held,0);
+        if (host_clock_ms()-began>=timeout_ms) return -1;
+        if (meanwhile) meanwhile();
+        usleep(10000);
+    }
+}
+static int guarded(const char *guest) { return guest && (!strncmp(guest,"/savedata",9) || plain_file(guest)); }
+
 static int64_t open_file(const char *guest,int flags,int mode) {
     if (game_path(guest) && (flags & (3|0x8|0x400|0x800))) return -EROFS;
     char path[1024];
@@ -1116,7 +1152,7 @@ static int64_t open_file(const char *guest,int flags,int mode) {
     int fd=-1;
     for (int i=3;i<MAX_FILES;++i) if (!files[i].used) { fd=i; break; }
     if (fd<0) { pthread_mutex_unlock(&lock); if (host>=0) close(host); free_listing(dir); return -EMFILE; }
-    files[fd]=(File){.used=1,.in_save=!strncmp(guest,"/savedata",9) || plain_file(guest),.host=host,.dir=dir,.commentary=view.commentary,.trace_shard=trace_shard};
+    files[fd]=(File){.used=1,.writes=(flags&3) && guarded(guest),.in_save=!strncmp(guest,"/savedata",9) || plain_file(guest),.host=host,.dir=dir,.commentary=view.commentary,.trace_shard=trace_shard};
     snprintf(files[fd].path,sizeof(files[fd].path),"%s",guest);
     ++opens;
     pthread_mutex_unlock(&lock);
@@ -1134,7 +1170,8 @@ static int64_t open_file(const char *guest,int flags,int mode) {
     }
     return fd;
 }
-static int64_t do_close(int fd) {
+static int changes(int fd) { return fd>=3 && fd<MAX_FILES && files[fd].used && files[fd].writes; }
+static int64_t close_now(int fd) {
     if (fd>=0 && fd<3) return 0;
     pthread_mutex_lock(&lock);
     File *f=get(fd);
@@ -1148,6 +1185,13 @@ static int64_t do_close(int fd) {
     /* Read or made by the game without an error. */
     if (plain_file(plain) && !translate(plain,path,sizeof(path)) && plain_state(path,-1)==PLAIN_NEW) plain_state(path,PLAIN_GOOD);
     return 0;
+}
+static int64_t do_close(int fd) {
+    const int counted=changes(fd);
+    if (counted) runtime_change_begin();
+    const int64_t result=close_now(fd);
+    if (counted) runtime_change_end();
+    return result;
 }
 static int host_fd(int fd) {
     if (fd>=0 && fd<3) return fd;
@@ -1235,8 +1279,7 @@ static int64_t open_seen(const char *guest,int flags,int mode) {
     char path[1024];
     return fd==-ENOENT && plain_file(guest) && !translate(guest,path,sizeof(path)) && host_presence(path)<0 ? -EACCES : fd;
 }
-static int64_t do_open(const char *guest,int flags,int mode) {
-    if (strncmp(guest,"/savedata",9) && (!plain_file(guest) || flags&0x20000)) return open_file(guest,flags,mode);
+static int64_t open_guarded(const char *guest,int flags,int mode) {
     if (flags&(3|0x400) ? must_not_change(guest) : save_event(guest,SAVE_FILE_ASK)) return -EACCES;
     int64_t fd=open_seen(guest,flags,mode);
     /* Not there is an answer, too. Anything else means that the game does not get to see the content, unless it only
@@ -1248,6 +1291,14 @@ static int64_t do_open(const char *guest,int flags,int mode) {
         if (host_give_up(began,tries,HOST_TRIES)) { save_event(guest,SAVE_FILE_NOT_READ); break; }
         fd=open_seen(guest,flags,mode);
     }
+    return fd;
+}
+static int64_t do_open(const char *guest,int flags,int mode) {
+    if (!guarded(guest) || (plain_file(guest) && flags&0x20000)) return open_file(guest,flags,mode);
+    if (!(flags&(3|0x200|0x400))) return open_guarded(guest,flags,mode);
+    runtime_change_begin(); /* before it is opened: that empties it already */
+    const int64_t fd=open_guarded(guest,flags,mode);
+    runtime_change_end();
     return fd;
 }
 /* A file that was open for writing before a read of its save failed. */
@@ -1283,7 +1334,7 @@ static int64_t do_pread(int fd,void *buffer,uint64_t size,int64_t offset) {
     __atomic_add_fetch(&reads,1,__ATOMIC_RELAXED); __atomic_add_fetch(&bytes_read,(uint64_t)n,__ATOMIC_RELAXED);
     return n;
 }
-static int64_t do_write(int fd,const void *buffer,uint64_t size) {
+static int64_t write_now(int fd,const void *buffer,uint64_t size) {
     int h=host_fd(fd);
     if (h<0) return -EBADF;
     if (save_closed(fd)) return -EACCES;
@@ -1292,12 +1343,26 @@ static int64_t do_write(int fd,const void *buffer,uint64_t size) {
     __atomic_add_fetch(&writes,1,__ATOMIC_RELAXED);
     return n;
 }
-static int64_t do_pwrite(int fd,const void *buffer,uint64_t size,int64_t offset) {
+static int64_t do_write(int fd,const void *buffer,uint64_t size) {
+    const int counted=changes(fd);
+    if (counted) runtime_change_begin();
+    const int64_t result=write_now(fd,buffer,size);
+    if (counted) runtime_change_end();
+    return result;
+}
+static int64_t pwrite_now(int fd,const void *buffer,uint64_t size,int64_t offset) {
     int h=host_fd(fd);
     if (h<0) return -EBADF;
     if (save_closed(fd)) return -EACCES;
     ssize_t n=pwrite(h,buffer,size,offset);
     return n<0 ? -errno : n;
+}
+static int64_t do_pwrite(int fd,const void *buffer,uint64_t size,int64_t offset) {
+    const int counted=changes(fd);
+    if (counted) runtime_change_begin();
+    const int64_t result=pwrite_now(fd,buffer,size,offset);
+    if (counted) runtime_change_end();
+    return result;
 }
 static int64_t do_lseek(int fd,int64_t offset,int whence) {
     File *f=get(fd);
@@ -1384,7 +1449,7 @@ static int64_t do_getdents(int fd,char *buffer,uint64_t size,int64_t *basep) {
     pthread_mutex_unlock(&lock);
     return result;
 }
-static int64_t path_op(const char *guest,int op,int mode) {
+static int64_t path_op_now(const char *guest,int op,int mode) {
     if (game_path(guest)) return -EROFS;
     char path[1024];
     int e=translate(guest,path,sizeof(path));
@@ -1399,7 +1464,14 @@ static int64_t path_op(const char *guest,int op,int mode) {
     }
     return -error;
 }
-static int64_t do_rename(const char *from,const char *to) {
+static int64_t path_op(const char *guest,int op,int mode) {
+    if (!guarded(guest)) return path_op_now(guest,op,mode);
+    runtime_change_begin();
+    const int64_t result=path_op_now(guest,op,mode);
+    runtime_change_end();
+    return result;
+}
+static int64_t rename_now(const char *from,const char *to) {
     if (game_path(from) || game_path(to)) return -EROFS;
     if (must_not_change(from) || must_not_change(to)) return -EACCES;
     char a[1024],b[1024];
@@ -1413,7 +1485,14 @@ static int64_t do_rename(const char *from,const char *to) {
     return rename(a,b) ? -errno : 0;
 #endif
 }
-static int64_t do_ftruncate(int fd,int64_t length) {
+static int64_t do_rename(const char *from,const char *to) {
+    if (!(guarded(from) || guarded(to))) return rename_now(from,to);
+    runtime_change_begin();
+    const int64_t result=rename_now(from,to);
+    runtime_change_end();
+    return result;
+}
+static int64_t ftruncate_now(int fd,int64_t length) {
     int h=host_fd(fd);
     if (h<0) return -EBADF;
     if (save_closed(fd)) return -EACCES;
@@ -1423,7 +1502,14 @@ static int64_t do_ftruncate(int fd,int64_t length) {
     return ftruncate(h,length) ? -errno : 0;
 #endif
 }
-static int64_t do_truncate(const char *guest,int64_t length) {
+static int64_t do_ftruncate(int fd,int64_t length) {
+    const int counted=changes(fd);
+    if (counted) runtime_change_begin();
+    const int64_t result=ftruncate_now(fd,length);
+    if (counted) runtime_change_end();
+    return result;
+}
+static int64_t truncate_now(const char *guest,int64_t length) {
     if (game_path(guest)) return -EROFS;
     if (must_not_change(guest)) return -EACCES;
     char path[1024];
@@ -1438,6 +1524,13 @@ static int64_t do_truncate(const char *guest,int64_t length) {
 #else
     return truncate(path,length) ? -errno : 0;
 #endif
+}
+static int64_t do_truncate(const char *guest,int64_t length) {
+    if (!guarded(guest)) return truncate_now(guest,length);
+    runtime_change_begin();
+    const int64_t result=truncate_now(guest,length);
+    runtime_change_end();
+    return result;
 }
 static int64_t do_fsync(int fd) { int h=host_fd(fd); if (h<0) return -EBADF; return fsync(h) ? -errno : 0; }
 static int64_t do_access(const char *guest,int mode) {
