@@ -91,7 +91,7 @@ static void drop_open(const char *guest) {
     for (int fd=3;fd<MAX_FILES;++fd) {
         pthread_mutex_lock(&lock);
         File *f=&files[fd];
-        const int h=!strncmp(f->path,guest,n) && f->path[n]=='/' ? f->host : -1;
+        const int h=f->used && !strncmp(f->path,guest,n) && f->path[n]=='/' ? f->host : -1;
         SaveReplace *replace=f->replace;
         if (h>=0) { f->replace=NULL; f->host=-1; } /* the number stays taken until the game closes it */
         pthread_mutex_unlock(&lock);
