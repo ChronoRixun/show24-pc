@@ -242,8 +242,8 @@ static int content_unreadable(char *host) {
 /* A save the game could not read, it replaces with its own default values and writes those a little later. By then the
  * other program may have let go of the file, and the good save would be written over after all. So a save that could not
  * be read, not even after a second, stays closed until the next start: for writing, and for reading, too, or somebody
- * plays for hours in a career that can't be saved. New names and what the player deletes are not affected. */
-enum { SAVE_NEW, SAVE_GOOD, SAVE_CLOSED };
+ * plays for hours in a career that can't be saved. New names are not affected. */
+enum { SAVE_NEW, SAVE_GOOD, SAVE_MISSED, SAVE_CLOSED }; /* MISSED: was good, a later read failed, but it stays open */
 static struct { uint64_t key; int state; } known_saves[512];
 static size_t known_count;
 static int search_failed; /* the save folder itself could not be read: the game has missed every save it had not opened */
@@ -261,12 +261,17 @@ static int save_state(const char *host, int set) {
     pthread_mutex_unlock(&given_up_lock);
     return state;
 }
-/* One that was fine earlier in this session: a career, Franchise or March to October the game has loaded stays open, or
- * its progress could not be saved. Everything else closes: the game reads it again and again and has default values. */
+/* Kinds of saves that stay open after a failed read in the middle of a session, so that the progress can still be saved.
+ * None yet: only kinds for which a run of THIS game has shown that it does not write default values then. */
+static const char *const progress_saves[]={NULL};
+/* One that was fine earlier in this session: progress the game has loaded stays open, or it could not be saved any more.
+ * Everything else closes: the game reads it again and again and has default values. */
 static int32_t save_not_read(const char *host, int reading) {
     const char *slash=strrchr(host,'/'), *name=slash ? slash+1 : host;
-    int progress=!strncmp(name,"CARR",4) || !strncmp(name,"FRAN",4) || !strncmp(name,"MTO",3);
-    if (save_state(host,-1)==SAVE_GOOD && (progress || !reading)) return ERR_INTERNAL;
+    int progress=0;
+    for (size_t i=0;progress_saves[i];++i) progress|=!strncmp(name,progress_saves[i],strlen(progress_saves[i]));
+    const int state=save_state(host,-1);
+    if ((state==SAVE_GOOD || state==SAVE_MISSED) && (progress || !reading)) { save_state(host,SAVE_MISSED); return ERR_INTERNAL; }
     if (save_state(host,SAVE_CLOSED)!=SAVE_CLOSED) printf("Runtime: save data '%s' stays closed until the next start\n",name);
     return ERR_INTERNAL;
 }
@@ -311,6 +316,7 @@ static int32_t mount_now(int32_t user, const char *title, const DirName *dir, ui
         runtime_file_unmount(point); pthread_mutex_unlock(&lock); return ERR_INTERNAL;
     }
     if (!exists) { Param empty={0}; write_param(meta,&empty); }
+    else if (!(mode & MODE_RDONLY)) make_dirs(meta); /* copied by hand without its second folder: title and picture need it */
     slots[slot].used=1;
     slots[slot].writable=!(mode & MODE_RDONLY);
     snprintf(slots[slot].host,sizeof(slots[slot].host),"%s",host);
@@ -412,8 +418,11 @@ static ABI int32_t save_icon(const MountPoint *point, const Icon *icon) {
     if (slot>=0) {
         char path[700]; snprintf(path,sizeof(path),"%s/icon0.png",slots[slot].meta);
         FILE *f=fopen(path,"wb");
-        r=f && fwrite(icon->buffer,1,icon->data_size,f)==icon->data_size ? 0 : ERR_INTERNAL;
-        if (f) fclose(f);
+        int written=f && fwrite(icon->buffer,1,icon->data_size,f)==icon->data_size;
+        if (f && fclose(f)) written=0;
+        /* No error for the game: it would never close the save then, and every later one of this name would fail. */
+        if (!written) printf("Runtime: the picture of a save can NOT be written; the save itself is not affected\n");
+        r=0;
     }
     pthread_mutex_unlock(&lock);
     return r;
@@ -428,6 +437,11 @@ static int32_t delete_now(const Delete *d) {
     struct stat st;
     if (stat(host,&st)) return ERR_NOT_FOUND;
     printf("Runtime: the game deletes save data '%s'\n",d->dir->data);
+    /* It only looks damaged to the game, because another program held it. */
+    if (save_state(host,-1)>=SAVE_MISSED) {
+        printf("Runtime: save data '%s' could not be read before and is NOT deleted; possible after the next start\n",d->dir->data);
+        return 0;
+    }
     /* Renamed first: that fails as a whole if a file in it is in use, instead of leaving half a save. The search
      * passes over names with a dot at the front; what could not be removed goes with a later deletion. */
     char gone[700];

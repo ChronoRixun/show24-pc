@@ -212,8 +212,56 @@ int main(int argc, char **argv) {
     CHECK(told(&mounted, SAVE_FILE_NOT_READ) == 0 && told(&mounted, SAVE_FILE_ASK) == 1);
     CHECK(!save_umount(&mounted.point) && !game_reads("SETT01") && save_file_told("/savedata9/SAVE_000.dat", SAVE_FILE_ASK) == 0);
 
+    /* Closed, and the game wants to delete it as damaged: it stays. After the next start it can be deleted. */
+    restart();
+    CHECK(mount_save("DOOMED1", MODE_CREATE2, &mounted) == 0 && !save_umount(&mounted.point));
+    restart();
+    DirName doomed = {"DOOMED1"};
+    Delete damaged = {0};
+    damaged.user = 1; damaged.dir = &doomed;
+    at(path, sizeof(path), "DOOMED1");
+    lock_save("DOOMED1", 1);
+    CHECK(!game_reads("DOOMED1"));
+    lock_save("DOOMED1", 0);
+    save_delete(&damaged);
+    CHECK(!access(path, 0));
+    restart();
+    CHECK(!save_delete(&damaged) && access(path, 0));
+    /* The same for a career that was fine before: it is not deleted either. */
+    CHECK(mount_save("CARRDOOM", MODE_CREATE2, &mounted) == 0 && !save_umount(&mounted.point) && game_reads("CARRDOOM"));
+    snprintf(doomed.data, sizeof(doomed.data), "CARRDOOM");
+    at(path, sizeof(path), "CARRDOOM");
+    lock_save("CARRDOOM", 1);
+    CHECK(!game_reads("CARRDOOM"));
+    lock_save("CARRDOOM", 0);
+    CHECK(!save_delete(&damaged) && !access(path, 0) && !game_reads("CARRDOOM"));
+    CHECK(mount_save("CARRDOOM", 2, &mounted) == ERR_INTERNAL);
+    CHECK(!save_delete(&damaged) && !access(path, 0));
+    restart();
+    CHECK(!save_delete(&damaged) && access(path, 0));
+
+    /* The picture of a save can't be written: the game would leave the save open after an error and could not save to it
+     * again until the next start. And a save without its second folder, copied by hand, gets one. */
+    restart();
+    char picture[940];
+    Icon icon = {0};
+    icon.buffer = "picture"; icon.data_size = 7;
+    at(picture, sizeof(picture), "SETT01.sce_sys/icon0.png");
+    CHECK(mount_save("SETT01", 2, &mounted) == 0 && !save_icon(&mounted.point, &icon));
+#ifdef _WIN32
+    HANDLE viewer = CreateFileA(picture, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    CHECK(viewer != INVALID_HANDLE_VALUE && !save_icon(&mounted.point, &icon));
+    CloseHandle(viewer);
+#endif
+    CHECK(!save_umount(&mounted.point) && save_icon(&mounted.point, &icon) == ERR_NOT_MOUNTED);
+    char second[940], aside[940];
+    at(second, sizeof(second), "SETT01.sce_sys"); at(aside, sizeof(aside), "aside");
+    CHECK(!rename(second, aside) && mount_save("SETT01", MODE_RDONLY, &mounted) == 0 && !save_umount(&mounted.point) && access(second, 0));
+    CHECK(mount_save("SETT01", 2, &mounted) == 0 && !save_icon(&mounted.point, &icon) && !access(picture, 0) && !save_umount(&mounted.point));
+    CHECK(!remove(picture) && !rmdir(second) && !rename(aside, second));
+
     /* Fine at first, not read later: a loaded career stays open, settings and ballplayers close. */
-    const struct { const char *name; int open; } later[] = {{"CARR01", 1}, {"FRAN01", 1}, {"MTO01", 1}, {"SETT02", 0}, {"CBP01", 0}, {"AUDIO01", 0},
+    const struct { const char *name; int open; } later[] = {{"CARR01", 0}, {"FRAN01", 0}, {"MTO01", 0}, {"PLYF01", 0}, {"SETT02", 0}, {"CBP01", 0}, {"AUDIO01", 0},
                                                               {"CTEAM01", 0}, {"MYCARR1", 0}};
     for (size_t i = 0; i < sizeof(later) / sizeof(*later); ++i) {
         char inside[64], other[940];
@@ -250,6 +298,9 @@ int main(int argc, char **argv) {
     CloseHandle(held);
     CHECK(mount_save("SETT012", 2, &mounted) == ERR_INTERNAL && game_reads("SETT01"));
     DirName closed = {"SETT012"};
+    CHECK(save_delete(&(Delete){.user = 1, .title = &(TitleId){.data = "CUSA35521", .pad = {0}}, .dir = &closed}) == 0);
+    CHECK(mount_save("SETT012", 2, &mounted) == ERR_INTERNAL && !access(other, 0)); /* closed, so it was not deleted */
+    restart();
     CHECK(save_delete(&(Delete){.user = 1, .title = &(TitleId){.data = "CUSA35521", .pad = {0}}, .dir = &closed}) == 0);
     CHECK(mount_save("SETT012", MODE_CREATE2, &mounted) == 0 && mounted.status == 1 && !save_umount(&mounted.point));
     CHECK(mount_save("SETT012", 2, &mounted) == 0 && !save_umount(&mounted.point));

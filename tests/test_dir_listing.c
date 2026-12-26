@@ -2,6 +2,7 @@
  *     dir-listing-test <empty folder> */
 #define _GNU_SOURCE
 #include "dir_list_fault.h"
+#define SAVE_WRITE_MS 1500 /* the test does not wait as long as a game */
 #include "../src/runtime_file.c"
 
 #define CHECK(condition) do { if (!(condition)) { \
@@ -122,10 +123,17 @@ int main(int argc, char **argv) {
     /* Open for writing already when a read of its save fails: nothing more is written. */
     CHECK((file = do_open("/savedata0/SAVE_000.dat", 1, 0)) >= 0);
     refuse = 1;
-    CHECK(do_write((int)file, "bad", 3) == -EACCES && do_pwrite((int)file, "bad", 3, 0) == -EACCES && do_ftruncate((int)file, 0) == -EACCES);
+    CHECK(do_write((int)file, "bad", 3) == -ENOSPC && do_pwrite((int)file, "bad", 3, 0) == -ENOSPC && do_ftruncate((int)file, 0) == -EACCES);
     refuse = 0;
     CHECK(do_write((int)file, "good", 4) == 4);
     runtime_file_close((int)file);
+    /* But one the game has emptied to write it anew is finished: half a save would help nobody. */
+    CHECK((file = do_open("/savedata0/SAVE_000.dat", 1 | 0x200 | 0x400, 0644)) >= 0 && do_write((int)file, "go", 2) == 2);
+    refuse = 1;
+    CHECK(do_write((int)file, "od", 2) == 2 && do_open("/savedata0/SAVE_000.dat", 1 | 0x200 | 0x400, 0644) == -EACCES);
+    refuse = 0;
+    runtime_file_close((int)file);
+    CHECK((content = fopen(path, "rb")) && fread(bytes, 1, 8, content) == 4 && !memcmp(bytes, "good", 4) && !fclose(content));
 #ifdef _WIN32
     HANDLE held = CreateFileA(path, GENERIC_READ, FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
     CHECK(held != INVALID_HANDLE_VALUE && do_open("/savedata0/SAVE_000.dat", 0, 0) < 0 && heard[SAVE_FILE_NOT_READ] == 1);
@@ -143,6 +151,41 @@ int main(int argc, char **argv) {
     held = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
     CHECK(held != INVALID_HANDLE_VALUE && do_open("/savedata0/SAVE_000.dat", 2, 0) < 0 && heard[SAVE_FILE_NOT_READ] == 2);
     CloseHandle(held);
+    /* The same for a moment only, and the game saves: it opens the file for writing and empties it. Nothing gets lost. */
+    const int ways[] = {1 | 0x200 | 0x400, 2};
+    for (int i = 0; i < 2; ++i) {
+        held = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        CHECK(held != INVALID_HANDLE_VALUE && !pthread_create(&releaser, NULL, release_soon, held));
+        file = do_open("/savedata0/SAVE_000.dat", ways[i], 0644);
+        CHECK(!pthread_join(releaser, NULL) && file >= 0 && do_write((int)file, "good", 4) == 4 && heard[SAVE_FILE_NOT_READ] == 2);
+        runtime_file_close((int)file);
+    }
+    /* Emptied already, and another program holds the content for a moment: the new save arrives all the same. */
+    for (int i = 0; i < 2; ++i) {
+        OVERLAPPED start = {0};
+        CHECK((file = do_open("/savedata0/SAVE_000.dat", ways[0], 0644)) >= 0);
+        held = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+        CHECK(held != INVALID_HANDLE_VALUE && LockFileEx(held, LOCKFILE_EXCLUSIVE_LOCK, 0, 100, 0, &start));
+        CHECK(!pthread_create(&releaser, NULL, release_soon, held));
+        CHECK((i ? do_pwrite((int)file, "good", 4, 0) : do_write((int)file, "good", 4)) == 4 && !pthread_join(releaser, NULL));
+        runtime_file_close((int)file);
+        CHECK((content = fopen(path, "rb")) && fread(bytes, 1, 8, content) == 4 && !memcmp(bytes, "good", 4) && !fclose(content));
+    }
+    /* A write that fails: only "disk full" makes the game give up; after any other error it tries again without end. */
+    OVERLAPPED part = {0};
+    held = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    CHECK(held != INVALID_HANDLE_VALUE && LockFileEx(held, LOCKFILE_EXCLUSIVE_LOCK, 0, 100, 0, &part));
+    CHECK((file = do_open("/savedata0/SAVE_000.dat", 1, 0)) >= 0);
+    CHECK(do_write((int)file, "good", 4) == -ENOSPC && do_pwrite((int)file, "good", 4, 0) == -ENOSPC);
+    CloseHandle(held);
+    CHECK(do_write((int)file, "good", 4) == 4);
+    runtime_file_close((int)file);
+    /* For longer: an error after about a second, and the old save is whole. */
+    held = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    const long long began = host_clock_ms();
+    CHECK(held != INVALID_HANDLE_VALUE && do_open("/savedata0/SAVE_000.dat", ways[0], 0644) == -EACCES && host_clock_ms() - began < 3000);
+    CloseHandle(held);
+    CHECK((content = fopen(path, "rb")) && fread(bytes, 1, 8, content) == 4 && !memcmp(bytes, "good", 4) && !fclose(content));
     CHECK((file = do_open("/savedata0/SAVE_000.dat", 0, 0)) >= 0);
     OVERLAPPED all = {0};
     held = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);

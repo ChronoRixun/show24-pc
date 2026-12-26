@@ -117,6 +117,10 @@ int main(int argc, char **argv) {
     capture();
     DirName gone = {"CAREER2"};
     Delete request = {.user = 1, .dir = &gone};
+    /* The folder could not be listed before, so nobody knows whether the game takes this one for damaged: it stays. */
+    CHECK(save_delete(&request) == 0 && captured("is NOT deleted") && search("CAREER%") == 0 && result.hits == 3);
+    known_count = 0; search_failed = 0; /* the next start */
+    capture();
     CHECK(save_delete(&request) == 0);
     CHECK(captured("the game deletes save data 'CAREER2'") && captured("'CAREER2' deleted") && !captured("could NOT"));
     CHECK(search("CAREER%") == 0 && result.hits == 2);

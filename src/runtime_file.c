@@ -59,7 +59,7 @@ typedef struct {
     int has_redirect_stat;
     GuestStat redirect_stat;
 } Listing;
-typedef struct { int used, host; Listing *dir; size_t position; char path[512]; int commentary, trace_shard; int in_save, not_read, writes; } File; /* writes: guarded and open for writing; not_read: a read of it failed; in_save: a file of a save, or a guarded plain file: decided once, when it is opened */
+typedef struct { int used, host; Listing *dir; size_t position; char path[512]; int commentary, trace_shard; int in_save, emptied, not_read, writes; } File; /* writes: guarded and open for writing; not_read: a read of it failed; in_save: a file of a save, or a guarded plain file: decided once, when it is opened */
 typedef struct { char guest[64]; char host[512]; } Mount;
 static File files[MAX_FILES];
 static Mount mounts[MAX_MOUNTS];
@@ -1152,7 +1152,7 @@ static int64_t open_file(const char *guest,int flags,int mode) {
     int fd=-1;
     for (int i=3;i<MAX_FILES;++i) if (!files[i].used) { fd=i; break; }
     if (fd<0) { pthread_mutex_unlock(&lock); if (host>=0) close(host); free_listing(dir); return -EMFILE; }
-    files[fd]=(File){.used=1,.writes=(flags&3) && guarded(guest),.in_save=!strncmp(guest,"/savedata",9) || plain_file(guest),.host=host,.dir=dir,.commentary=view.commentary,.trace_shard=trace_shard};
+    files[fd]=(File){.used=1,.writes=(flags&3) && guarded(guest),.emptied=(flags&0x400)!=0,.in_save=!strncmp(guest,"/savedata",9) || plain_file(guest),.host=host,.dir=dir,.commentary=view.commentary,.trace_shard=trace_shard};
     snprintf(files[fd].path,sizeof(files[fd].path),"%s",guest);
     ++opens;
     pthread_mutex_unlock(&lock);
@@ -1283,12 +1283,14 @@ static int64_t open_guarded(const char *guest,int flags,int mode) {
     if (flags&(3|0x400) ? must_not_change(guest) : save_event(guest,SAVE_FILE_ASK)) return -EACCES;
     int64_t fd=open_seen(guest,flags,mode);
     /* Not there is an answer, too. Anything else means that the game does not get to see the content, unless it only
-     * wants to write. Another program often holds a file for a moment only. */
+     * wants to write. Another program often holds a file for a moment only, against reading or only against writing. */
     const long long began=host_clock_ms();
-    for (int tries=1;fd<0 && fd!=-ENOENT && (flags&3)!=1;++tries) {
-        int64_t readable=flags&(3|0x200|0x400) ? open_seen(guest,0,0) : fd;
-        if (readable>=0) { files[readable].not_read=1; do_close((int)readable); break; } /* it can be read, only not written */
-        if (host_give_up(began,tries,HOST_TRIES)) { save_event(guest,SAVE_FILE_NOT_READ); break; }
+    for (int tries=1;fd<0 && fd!=-ENOENT;++tries) {
+        int64_t readable=(flags&3)!=1 && flags&(3|0x200|0x400) ? open_seen(guest,0,0) : fd;
+        if (readable>=0) { files[readable].not_read=1; do_close((int)readable); }
+        const int missed=readable<0 && (flags&3)!=1; /* otherwise it can be read, only not written */
+        if (!missed && (fd!=-EACCES || plain_file(guest))) break; /* the game may write a plain file while it draws: no wait */
+        if (host_give_up(began,tries,HOST_TRIES)) { if (missed) save_event(guest,SAVE_FILE_NOT_READ); break; }
         fd=open_seen(guest,flags,mode);
     }
     return fd;
@@ -1301,9 +1303,9 @@ static int64_t do_open(const char *guest,int flags,int mode) {
     runtime_change_end();
     return fd;
 }
-/* A file that was open for writing before a read of its save failed. */
+/* A file that was open for writing before a read of its save failed. One the game has emptied is finished all the same. */
 static int save_closed(int fd) {
-    return fd>=3 && fd<MAX_FILES && files[fd].in_save && files[fd].used && save_event(files[fd].path,SAVE_FILE_ASK);
+    return fd>=3 && fd<MAX_FILES && files[fd].in_save && files[fd].used && !files[fd].emptied && save_event(files[fd].path,SAVE_FILE_ASK);
 }
 static int64_t do_read(int fd,void *buffer,uint64_t size) {
     int h=host_fd(fd);
@@ -1334,12 +1336,34 @@ static int64_t do_pread(int fd,void *buffer,uint64_t size,int64_t offset) {
     __atomic_add_fetch(&reads,1,__ATOMIC_RELAXED); __atomic_add_fetch(&bytes_read,(uint64_t)n,__ATOMIC_RELAXED);
     return n;
 }
+/* While it saves, the game gives up only when the disk is full. After any other error at the first write it tries the
+ * same write again without end, and that save stays open. The old save is empty by then, so we try for as long as a
+ * player may wait, and only then tell it that the disk is full. */
+#ifndef SAVE_WRITE_MS
+#define SAVE_WRITE_MS 10000
+#endif
+static int of_save(int fd) { return fd>=3 && fd<MAX_FILES && files[fd].in_save && !strncmp(files[fd].path,"/savedata",9); }
+static int64_t write_all(int fd,int h,const void *buffer,uint64_t size,int64_t offset) {
+    ssize_t n=offset<0 ? host_write(h,buffer,size) : pwrite(h,buffer,size,offset);
+    if (n>=0) return n;
+    int error=errno;
+    if (!of_save(fd)) return -error;
+    for (const long long began=host_clock_ms();error!=ENOSPC && host_clock_ms()-began<SAVE_WRITE_MS;) {
+        usleep(50000);
+        if (host_fd(fd)!=h) return -ENOSPC; /* closed meanwhile: the number may belong to another file */
+        n=offset<0 ? host_write(h,buffer,size) : pwrite(h,buffer,size,offset);
+        if (n>=0) return n;
+        error=errno;
+    }
+    if (error!=ENOSPC) printf("Runtime: a save can NOT be written (error %d); the game is told that the disk is full\n",error);
+    return -ENOSPC;
+}
 static int64_t write_now(int fd,const void *buffer,uint64_t size) {
     int h=host_fd(fd);
     if (h<0) return -EBADF;
-    if (save_closed(fd)) return -EACCES;
-    ssize_t n=host_write(h,buffer,size);
-    if (n<0) return -errno;
+    if (save_closed(fd)) return of_save(fd) ? -ENOSPC : -EACCES;
+    int64_t n=write_all(fd,h,buffer,size,-1);
+    if (n<0) return n;
     __atomic_add_fetch(&writes,1,__ATOMIC_RELAXED);
     return n;
 }
@@ -1353,9 +1377,9 @@ static int64_t do_write(int fd,const void *buffer,uint64_t size) {
 static int64_t pwrite_now(int fd,const void *buffer,uint64_t size,int64_t offset) {
     int h=host_fd(fd);
     if (h<0) return -EBADF;
-    if (save_closed(fd)) return -EACCES;
-    ssize_t n=pwrite(h,buffer,size,offset);
-    return n<0 ? -errno : n;
+    if (save_closed(fd)) return of_save(fd) ? -ENOSPC : -EACCES;
+    if (offset<0) return -EINVAL;
+    return write_all(fd,h,buffer,size,offset);
 }
 static int64_t do_pwrite(int fd,const void *buffer,uint64_t size,int64_t offset) {
     const int counted=changes(fd);
