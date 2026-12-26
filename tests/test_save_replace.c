@@ -498,6 +498,38 @@ static void held_long(void) {
         CHECK(!game_saves(save, 'd', "fourth") && is(save, 'd', "fourth"));
     }
 }
+/* Held so that nobody can even read it, or only its content locked: a save the game knows from this session is saved all
+ * the same, again and again. One it does not know, or could not read, is not touched. */
+static void held_completely(void) {
+    for (int way = 0; way < 4; ++way) { /* 1 and 3: only the content; 2 and 3: known from reading, not from saving */
+        char save[16], path[1000];
+        snprintf(save, sizeof(save), "CARR6%d", way);
+        NEED(!game_saves(save, 'a', "first"));
+        if (way > 1) { restart(); NEED(game_reads(save) == 'a'); }
+        at_file(path, sizeof(path), save, FIRST_FILE);
+        OVERLAPPED all = {0};
+        HANDLE held = way % 2 ? CreateFileA(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL) : hold(save, FIRST_FILE, 0);
+        NEED(held != INVALID_HANDLE_VALUE && (!(way % 2) || LockFileEx(held, LOCKFILE_EXCLUSIVE_LOCK, 0, 100000, 0, &all)));
+        CHECK(!game_saves(save, 'b', "second") && waits(save, 'b') && !left(save, ".new") && game_reads(save) == 'b');
+        CHECK(!game_saves(save, 'c', "third") && waits(save, 'c') && !left(save, ".new") && game_reads(save) == 'c');
+        let_go(held);
+        WHOLE(holds(save, FIRST_FILE, 'a') || holds(save, FIRST_FILE, 'c'));
+        if (way > 1) restart();
+        CHECK(game_reads(save) == 'c' && is(save, 'c', "third") && !left(save, ".ready"));
+    }
+    for (int read_first = 0; read_first < 2; ++read_first) {
+        const char *save = read_first ? "CARR65" : "CARR64";
+        NEED(!game_saves(save, 'a', "first"));
+        restart();
+        HANDLE held = hold(save, FIRST_FILE, 0);
+        NEED(held != INVALID_HANDLE_VALUE);
+        if (read_first) CHECK(!game_reads(save));
+        CHECK(game_saves(save, 'd', "default") == ERR_INTERNAL && !left(save, ".new") && !left(save, ".ready"));
+        let_go(held);
+        if (read_first) CHECK(game_saves(save, 'd', "default") == ERR_INTERNAL);
+        CHECK(is(save, 'a', "first"));
+    }
+}
 /* The new one that waits is longer than the old file: asked by name, the game hears about the new one. The old one is
  * write-protected meanwhile, so that the answers to access differ, too. */
 static void other_size_waits(void) {
@@ -795,7 +827,7 @@ static const struct { const char *name; void (*run)(void); int shows; } tests[] 
 #ifdef _WIN32
     {"other size waits", other_size_waits, SWITCH}, {"hard end while one waits", hard_end_while_one_waits, SWITCH},
     {"next one fails", next_one_fails, SWITCH}, {"closing, new one held", closing_while_new_one_held, SWITCH},
-    {"held shortly", held_shortly, SWITCH}, {"held long", held_long, SWITCH}, {"holder shares writing", holder_shares_writing, DAMAGE},
+    {"held shortly", held_shortly, SWITCH}, {"held long", held_long, SWITCH}, {"held completely", held_completely, SWITCH}, {"holder shares writing", holder_shares_writing, DAMAGE},
     {"new one held shortly", new_one_held_shortly, SWITCH}, {"new one held", new_one_held, SWITCH},
     {"old one gone", old_one_gone, SWITCH}, {"backup restored", backup_restored, SWITCH}, {"two kinds", two_kinds, SWITCH},
     {"left-over locked", left_over_locked, DAMAGE}, {"write-protected", write_protected, DAMAGE}, {"long path", long_path, SWITCH},

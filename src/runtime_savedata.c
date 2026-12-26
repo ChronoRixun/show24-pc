@@ -296,10 +296,15 @@ static int32_t mount_now(int32_t user, const char *title, const DirName *dir, ui
         printf("Runtime: save data '%s' could not be read before and stays closed until the next start\n",dir->data);
         return ERR_INTERNAL;
     }
-    if (exists && content_unreadable(host)) {
+    const int held=exists ? content_unreadable(host) : 0, known=save_state(host,-1);
+    /* Another program holds a save the game has had whole in this session: what the game writes now is the player's own, and
+     * it is written beside the old file, which nobody has to let go for that. It waits there (save_replace.h). */
+    const int beside=held==EACCES && !(mode & MODE_RDONLY) && save_replace_on() && (known==SAVE_GOOD || known==SAVE_MISSED);
+    if (held && !beside) {
         printf("Runtime: the content of save data '%s' can NOT be read: the game gets an error, nothing is written\n",dir->data);
         return save_not_read(host,(mode & MODE_RDONLY)!=0);
     }
+    if (beside) printf("Runtime: another program holds save data '%s'; the game saves all the same\n",dir->data);
     pthread_mutex_lock(&lock);
     int slot=-1;
     for (int i=0;i<SLOTS;++i) {
