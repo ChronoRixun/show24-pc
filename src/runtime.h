@@ -109,8 +109,21 @@ void runtime_savedata_report(void);
 void runtime_change_begin(void);
 void runtime_change_end(void);
 int runtime_finish_writing(unsigned timeout_ms,void (*meanwhile)(void));
-int runtime_savedata_pick(int32_t user, const char *title, const char (*names)[32], uint32_t count,
-                          int which, const char *focus, char out[32], void *param_out);
+uint32_t runtime_pad_savedata_buttons(void);
+typedef struct {
+    char title[128], subtitle[128], detail[1024];
+    uint32_t user_param;
+    int32_t pad;
+    int64_t mtime;
+    uint8_t reserved[32];
+} RuntimeSaveDataParam;
+typedef struct {
+    char dir[32];
+    RuntimeSaveDataParam param;
+} RuntimeSaveDataEntry;
+/* Existing directories in the guest's list order. The caller owns the returned array. */
+RuntimeSaveDataEntry *runtime_savedata_list(int32_t user, const char *title, const char (*names)[32],
+                                           uint32_t count, uint32_t *found);
 void runtime_thread_attach_host(const char *name);
 uintptr_t runtime_fiber_resolve(const char *name);
 void runtime_fiber_report(void);

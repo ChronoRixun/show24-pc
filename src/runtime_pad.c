@@ -1097,6 +1097,19 @@ static void replay_sample(PadData *d) {
 /* After the menu or the text dialog closes, buttons still held (the Cross that accepted a
  * name) stay hidden until released: the game would take them as a new press. */
 static int hold_after_capture;
+uint32_t runtime_pad_savedata_buttons(void) {
+    pthread_mutex_lock(&lock);
+    read_inject();
+    uint32_t buttons=0;
+    if (injected.buttons & BTN_UP) buttons|=BBGPU_SAVE_UP;
+    if (injected.buttons & BTN_DOWN) buttons|=BBGPU_SAVE_DOWN;
+    if (injected.buttons & BTN_CROSS) buttons|=BBGPU_SAVE_CONFIRM;
+    if (injected.buttons & BTN_CIRCLE) buttons|=BBGPU_SAVE_CANCEL;
+    hold_after_capture=1;
+    pthread_mutex_unlock(&lock);
+    return buttons;
+}
+
 static void sample(PadData *d) {
     sample_host(d);
     if (bbgpu_overlay_captures_input()) { hold_after_capture=1; return; }

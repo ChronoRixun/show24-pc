@@ -250,19 +250,74 @@ static ABI int32_t commerce_result(void *result) {
     return 0;
 }
 static ABI int32_t profile_open_a(const void *p) { (void)p; return dialog_open(3); }
-/* SaveDataDialog. Dialogs that only wait (progress bar, a message without buttons, the
- * "progress" system message) stay running until the game closes them, as on the console;
- * the others are answered OK/Yes when the game next asks for the status.
+/* SaveDataDialog. Progress stays running until closed. Loads with multiple existing
+ * files, and saves without a free slot, go through the window's chooser; other dialogs use their existing defaults.
  * OrbisSaveDataDialogParam: BaseParam(48), size, mode, dispType, pad, animParam, items,
  * userMsgParam, sysMsgParam, errorCodeParam, progressBarParam, userData, optionParam. */
 enum { SAVE_LIST=1, SAVE_USER_MSG=2, SAVE_SYSTEM_MSG=3, SAVE_ERROR_CODE=4, SAVE_PROGRESS_BAR=5 };
-#define SAVE_PARAM_SIZE 1328 /* OrbisSaveDataParam */
-static struct { uint32_t mode; int waits, pick; void *user_data; char dir[32]; unsigned char param[SAVE_PARAM_SIZE]; } save_dialog;
-/* List mode: SaveDialogItems {userId, pad, titleId*, dirName*, dirNameNum, pad, newItem*,
- * focusPos, pad, focusPosDirName*, ...}; dispType 1 save, 2 load, 3 delete. The entry the
- * dialog focuses is taken, as when the player confirms at once: focusPos 0 list head (the new
- * save entry comes first), 1 list tail, 2 first slot, 3 last slot, 4 latest, 5 oldest, 6 named.
- * pick: 1 existing slot, 0 the new save entry (empty name: the game names it), -1 cancelled. */
+static struct {
+    uint32_t mode;
+    int waits, pick;
+    void *user_data;
+    char dir[32];
+    RuntimeSaveDataParam param;
+    RuntimeSaveDataEntry *entries;
+    uint32_t count, buttons;
+} save_dialog;
+
+static void close_load_list(void) {
+    if (!save_dialog.entries) return;
+    bbgpu_save_list_end();
+    free(save_dialog.entries);
+    save_dialog.entries=NULL;
+    save_dialog.count=0;
+}
+
+/* The guest's focus determines the initial cursor, independently of confirmation. */
+static int save_list_focus(const RuntimeSaveDataEntry *entries, uint32_t count, uint32_t position,
+                           const char *name) {
+    if (!count) return -1;
+    if (position==0 || position==2) return 0;
+    if (position==1 || position==3) return (int)count-1;
+    if (position==6) {
+        for (uint32_t i=0;i<count;++i)
+            if (name && !strncmp(name,entries[i].dir,sizeof(entries[i].dir))) return (int)i;
+        return -1;
+    }
+    uint32_t selected=0;
+    for (uint32_t i=1;i<count;++i) {
+        int64_t candidate=entries[i].param.mtime, previous=entries[selected].param.mtime;
+        if (position==5 ? candidate<previous : candidate>previous) selected=i;
+    }
+    return (int)selected;
+}
+
+static void save_list_choose(const RuntimeSaveDataEntry *entry) {
+    save_dialog.pick=1;
+    memcpy(save_dialog.dir,entry->dir,sizeof(save_dialog.dir));
+    save_dialog.param=entry->param;
+}
+
+static int open_load_list(RuntimeSaveDataEntry *entries, uint32_t count, uint32_t selected, int replace) {
+    BbGpuSaveRow *rows=calloc(count,sizeof(*rows));
+    if (!rows) return 0;
+    for (uint32_t i=0;i<count;++i) {
+        rows[i].title=entries[i].param.title[0] ? entries[i].param.title : entries[i].dir;
+        rows[i].modified=entries[i].param.mtime;
+    }
+    save_dialog.buttons=runtime_pad_savedata_buttons();
+    int opened=bbgpu_save_list_begin(rows,count,selected,replace);
+    free(rows);
+    if (opened) {
+        save_dialog.entries=entries;
+        save_dialog.count=count;
+    }
+    return opened;
+}
+
+/* SaveDialogItems {userId, pad, titleId*, dirName*, dirNameNum, pad, newItem*,
+ * focusPos, pad, focusPosDirName*, ...}; dispType 1 save, 2 load, 3 delete.
+ * pick: 1 existing slot, 0 new save data, -1 cancelled. */
 static void save_list(const unsigned char *param) {
     uint32_t type; const unsigned char *items;
     memcpy(&type,param+56,4); memcpy(&items,param+72,8);
@@ -275,17 +330,36 @@ static void save_list(const unsigned char *param) {
     memcpy(&count,items+24,4); memcpy(&new_item,items+32,8); memcpy(&focus_pos,items+40,4);
     memcpy(&focus,items+48,8);
     int offer_new=type==1 && new_item;
-    static const int which[]={0,1,0,1,2,3,4};
-    if (focus_pos==0 && offer_new) save_dialog.pick=0;
-    else save_dialog.pick=runtime_savedata_pick(user,title,names,count,focus_pos<7 ? which[focus_pos] : 2,
-                                                focus,save_dialog.dir,save_dialog.param);
-    if (save_dialog.pick<0 && offer_new) save_dialog.pick=0;
+    if (focus_pos==0 && offer_new) {
+        save_dialog.pick=0;
+    } else {
+        uint32_t found;
+        RuntimeSaveDataEntry *entries=runtime_savedata_list(user,title,names,count,&found);
+        int selected=save_list_focus(entries,found,focus_pos,focus);
+        /* Saving without a new save on offer: all places are taken. The player chooses which one goes, not we. */
+        if (found>1 && (type==2 || (type==1 && !offer_new))) {
+            if (open_load_list(entries,found,selected<0 ? 0 : (uint32_t)selected,type==1)) {
+                printf("Runtime: SaveDataDialog list (%s, %u slots, focus %u): awaiting selection\n",
+                       type==1 ? "save, no free slot" : "load",found,focus_pos);
+                return;
+            }
+            puts("Runtime: SaveDataDialog chooser unavailable; cancelled");
+        } else if (selected>=0) {
+            save_list_choose(&entries[selected]);
+        } else if (offer_new) {
+            save_dialog.pick=0;
+        }
+        free(entries);
+    }
     printf("Runtime: SaveDataDialog list (%s, %u slots, focus %u): %s%.32s\n",type==1 ? "save" : "load",count,focus_pos,
            save_dialog.pick<0 ? "nothing to choose, cancelled" : save_dialog.pick ? "chose " : "new save data",
            save_dialog.pick>0 ? save_dialog.dir : "");
 }
 static ABI int32_t save_init(void) { return dialog_init(2); }
-static ABI int32_t save_term(void) { return dialog_term(2); }
+static ABI int32_t save_term(void) {
+    close_load_list();
+    return dialog_term(2);
+}
 static ABI int32_t save_open(const unsigned char *param) {
     if (!dialogs[2].initialized) return DIALOG_NOT_INITIALIZED;
     if (!param) return (int32_t)0x80B80006; /* ARG_NULL */
@@ -296,6 +370,7 @@ static ABI int32_t save_open(const unsigned char *param) {
     memcpy(&user_msg,param+80,8); memcpy(&sys_msg,param+88,8); memcpy(&user_data,param+112,8);
     if (mode==SAVE_USER_MSG && user_msg) memcpy(&buttons,user_msg,4);   /* OK, YESNO, NONE, OKCANCEL */
     if (mode==SAVE_SYSTEM_MSG && sys_msg) memcpy(&kind,sys_msg,4);      /* NODATA, CONFIRM, OVERWRITE, ... PROGRESS=5 */
+    close_load_list();
     save_dialog.mode=mode; save_dialog.user_data=user_data;
     save_dialog.waits=mode==SAVE_PROGRESS_BAR || (mode==SAVE_USER_MSG && buttons==2) || (mode==SAVE_SYSTEM_MSG && kind==5);
     if (mode==SAVE_LIST) save_list(param);
@@ -305,12 +380,22 @@ static ABI int32_t save_open(const unsigned char *param) {
     return 0;
 }
 static ABI int32_t save_status(void) {
-    if (dialogs[2].status==2 && !save_dialog.waits) dialogs[2].status=3;
-    return dialogs[2].status;
+    if (dialogs[2].status!=2 || save_dialog.waits) return dialogs[2].status;
+    if (save_dialog.entries) {
+        uint32_t buttons=runtime_pad_savedata_buttons();
+        int selected=bbgpu_save_list_poll(buttons & ~save_dialog.buttons);
+        save_dialog.buttons=buttons;
+        if (selected==BBGPU_SAVE_PENDING) return 2;
+        if (selected>=0 && (uint32_t)selected<save_dialog.count) {
+            save_list_choose(&save_dialog.entries[selected]);
+            printf("Runtime: SaveDataDialog confirmed row %d: %.32s\n",selected+1,save_dialog.dir);
+        }
+        close_load_list();
+    }
+    return dialogs[2].status=3;
 }
 static ABI int32_t profile_result(void *result) { if (result) memset(result,0,4); return 0; }
-/* Result {mode, result, buttonId, pad, dirName*, param*, userData*}: OK / Yes. The output
- * pointers the game passes in (dirName, param) are left alone. */
+/* Result {mode, result, buttonId, pad, dirName*, param*, userData*}. */
 static ABI int32_t save_result(unsigned char *result) {
     if (!result) return (int32_t)0x80B80006; /* ARG_NULL */
     if (dialogs[2].status!=3) return (int32_t)0x80B80005; /* NOT_FINISHED */
@@ -322,7 +407,7 @@ static ABI int32_t save_result(unsigned char *result) {
         char *dir; unsigned char *out_param;
         memcpy(&dir,result+16,8); memcpy(&out_param,result+24,8);
         if (dir) memcpy(dir,save_dialog.dir,32);
-        if (out_param && save_dialog.pick>0) memcpy(out_param,save_dialog.param,SAVE_PARAM_SIZE);
+        if (out_param && save_dialog.pick>0) memcpy(out_param,&save_dialog.param,sizeof(save_dialog.param));
     }
     return 0;
 }
@@ -330,6 +415,7 @@ static ABI int32_t save_ready(void) { return 1; }
 static ABI int32_t save_progress(int32_t target,uint32_t rate) { (void)target; (void)rate; return 0; }
 static ABI int32_t save_close(const void *param) {
     (void)param;
+    close_load_list();
     if (dialogs[2].status==2) dialogs[2].status=3;
     return 0;
 }

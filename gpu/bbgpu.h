@@ -31,6 +31,19 @@ void bbgpu_dump_guest_writes(void *ucontext);
  * no window exists; poll returns 0 typing, 1 confirmed, 2 cancelled (UTF-8 text). */
 int bbgpu_text_input_begin(const char *initial_utf8, const char *prompt_utf8);
 int bbgpu_text_input_poll(char *out_utf8, uint64_t size);
+typedef struct {
+    const char *title;
+    int64_t modified;
+} BbGpuSaveRow;
+enum {
+    BBGPU_SAVE_UP = 1, BBGPU_SAVE_DOWN = 2, BBGPU_SAVE_CONFIRM = 4, BBGPU_SAVE_CANCEL = 8,
+    BBGPU_SAVE_PENDING = -2, BBGPU_SAVE_CANCELLED = -1
+};
+/* Chooser for loading, or for the save that is replaced when all places are taken. Begin copies the rows. Poll returns
+ * pending, cancelled or a row index. */
+int bbgpu_save_list_begin(const BbGpuSaveRow *rows, uint32_t count, uint32_t selected, int replace);
+int bbgpu_save_list_poll(uint32_t pressed);
+void bbgpu_save_list_end(void);
 /* 1 while the in-game settings menu is open: the game's pad input is held neutral. */
 int bbgpu_overlay_captures_input(void);
 /* Button prompts (button_prompts.cpp), the device used last: 0 keyboard or mouse (pictures of the

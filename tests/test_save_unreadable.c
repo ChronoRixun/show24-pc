@@ -100,9 +100,9 @@ int main(int argc, char **argv) {
         if (!error) save_umount(&mounted.point);
     }
     const char names[][32] = {"SETT01", "MISSING"};
-    char picked[32] = "";
-    CHECK(runtime_savedata_pick(1, "CUSA35521", names, 2, 0, NULL, picked, NULL) == 1);
-    CHECK(!strcmp(picked, "SETT01")); /* the dialog still finds it */
+    uint32_t found = 0;
+    free(runtime_savedata_list(1, "CUSA35521", names, 2, &found));
+    CHECK(found == 1); /* it stays in the dialog's list */
     lock_save("SETT01", 0);
     CHECK(title_is("SETT01", "Good"));
     CHECK(mount_save("SETT01", MODE_CREATE2, &mounted) == ERR_INTERNAL && !game_reads("SETT01")); /* closed until the next start */

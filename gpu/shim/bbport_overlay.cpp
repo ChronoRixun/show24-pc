@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "bbport_overlay.h"
+#include "../bbgpu.h"
 
 #include <algorithm>
 #include <atomic>
@@ -62,6 +63,78 @@ bool dirty = false; // settings changed while open: saved on close
 // The game's text dialog (SetTextEntry), guarded by imgui_mutex.
 bool text_entry_active = false;
 std::string text_entry_prompt, text_entry_text;
+
+struct SaveRow {
+    std::string title, date;
+};
+std::atomic<bool> save_list_active{false};
+bool save_replaces = false; // no free slot: the chosen save is replaced, after a second question
+bool save_asks_again = false;
+std::chrono::steady_clock::time_point save_asked{};
+std::vector<SaveRow> save_rows;
+int save_cursor, save_result;
+bool save_scroll_to_cursor;
+
+void SaveListInput(uint32_t pressed) {
+    if (save_result != BBGPU_SAVE_PENDING) {
+        return;
+    }
+    if (save_asks_again) {
+        // One press can arrive twice, from the window and from the game's controller.
+        if (std::chrono::steady_clock::now() - save_asked < std::chrono::milliseconds(500)) {
+            return;
+        }
+        if (pressed & BBGPU_SAVE_CANCEL) {
+            save_asks_again = false;
+            save_scroll_to_cursor = true;
+            save_asked = std::chrono::steady_clock::now();
+        } else if (pressed & BBGPU_SAVE_CONFIRM) {
+            save_result = save_cursor;
+        }
+        return;
+    }
+    if (save_replaces && std::chrono::steady_clock::now() - save_asked < std::chrono::milliseconds(500)) {
+        return; // the press that went back must not cancel as well
+    }
+    if (pressed & BBGPU_SAVE_CANCEL) {
+        save_result = BBGPU_SAVE_CANCELLED;
+        return;
+    }
+    const int move = bool(pressed & BBGPU_SAVE_DOWN) - bool(pressed & BBGPU_SAVE_UP);
+    const int next = std::clamp(save_cursor + move, 0, static_cast<int>(save_rows.size()) - 1);
+    save_scroll_to_cursor |= next != save_cursor;
+    save_cursor = next;
+    if (pressed & BBGPU_SAVE_CONFIRM) {
+        if (save_replaces) {
+            save_asks_again = true;
+            save_asked = std::chrono::steady_clock::now();
+        } else {
+            save_result = save_cursor;
+        }
+    }
+}
+
+uint32_t SaveListKey(SDL_Keycode key) {
+    switch (key) {
+    case SDLK_UP: return BBGPU_SAVE_UP;
+    case SDLK_DOWN: return BBGPU_SAVE_DOWN;
+    case SDLK_RETURN:
+    case SDLK_KP_ENTER:
+    case SDLK_SPACE: return BBGPU_SAVE_CONFIRM;
+    case SDLK_ESCAPE: return BBGPU_SAVE_CANCEL;
+    default: return 0;
+    }
+}
+
+uint32_t SaveListButton(u8 button) {
+    switch (button) {
+    case SDL_GAMEPAD_BUTTON_DPAD_UP: return BBGPU_SAVE_UP;
+    case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return BBGPU_SAVE_DOWN;
+    case SDL_GAMEPAD_BUTTON_SOUTH: return BBGPU_SAVE_CONFIRM;
+    case SDL_GAMEPAD_BUTTON_EAST: return BBGPU_SAVE_CANCEL;
+    default: return 0;
+    }
+}
 float base_scale = 1.0f;
 
 // Present rate for the FPS counter.
@@ -653,6 +726,75 @@ void TextEntryBox() {
     ImGui::End();
 }
 
+void SaveListBox() {
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const float width = std::min(viewport->WorkSize.x * 0.86f, 610.0f * base_scale);
+    ImGui::SetNextWindowPos(viewport->GetWorkCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(width, 0.0f));
+    ImGui::SetNextWindowBgAlpha(0.96f);
+    ImGui::Begin("##saved_data", nullptr, ImGuiWindowFlags_NoDecoration |
+        ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav);
+    if (save_asks_again) {
+        ImGui::TextUnformatted("Replace this save? It will be gone for good.");
+        ImGui::Separator();
+        ImGui::TextUnformatted(save_rows[save_cursor].title.c_str());
+        ImGui::TextDisabled("%s", save_rows[save_cursor].date.c_str());
+        ImGui::Separator();
+        if (ImGui::Button("Replace")) {
+            SaveListInput(BBGPU_SAVE_CONFIRM);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Back")) {
+            SaveListInput(BBGPU_SAVE_CANCEL);
+        }
+        ImGui::TextDisabled("Enter / A to replace.  Esc / B to go back to the list.");
+        ImGui::End();
+        return;
+    }
+    if (save_replaces) {
+        ImGui::TextUnformatted("No free save slot. Which save should be replaced?");
+        ImGui::TextUnformatted("Cancel, and nothing is saved.");
+    } else {
+        ImGui::TextUnformatted("Load saved data");
+    }
+    ImGui::Separator();
+    const float line = ImGui::GetTextLineHeight();
+    const float padding = ImGui::GetStyle().FramePadding.y;
+    const float row_height = 2.0f * (line + padding);
+    const float rows_height = (row_height + ImGui::GetStyle().ItemSpacing.y) * save_rows.size();
+    ImGui::BeginChild("##files", ImVec2(0.0f, std::min(rows_height, viewport->WorkSize.y * 0.56f)));
+    for (int i = 0; i < static_cast<int>(save_rows.size()); ++i) {
+        ImGui::PushID(i);
+        if (ImGui::Selectable("##file", i == save_cursor, 0, ImVec2(0.0f, row_height))) {
+            save_cursor = i;
+        }
+        if (save_scroll_to_cursor && i == save_cursor) {
+            ImGui::SetScrollHereY();
+            save_scroll_to_cursor = false;
+        }
+        const ImVec2 row = ImGui::GetItemRectMin();
+        const float x = row.x + ImGui::GetStyle().FramePadding.x;
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        draw->AddText(ImVec2(x, row.y + padding), ImGui::GetColorU32(ImGuiCol_Text),
+                      save_rows[i].title.c_str());
+        draw->AddText(ImVec2(x, row.y + padding + line), ImGui::GetColorU32(ImGuiCol_TextDisabled),
+                      save_rows[i].date.c_str());
+        ImGui::PopID();
+    }
+    ImGui::EndChild();
+    ImGui::Separator();
+    if (ImGui::Button(save_replaces ? "Replace" : "Load")) {
+        SaveListInput(BBGPU_SAVE_CONFIRM);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel")) {
+        SaveListInput(BBGPU_SAVE_CANCEL);
+    }
+    ImGui::TextDisabled(save_replaces ? "Move with arrows or D-pad.  Enter / A to replace.  Esc / B to cancel."
+                                      : "Move with arrows or D-pad.  Enter / A to load.  Esc / B to cancel.");
+    ImGui::End();
+}
+
 void FpsCounter() {
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     const float pad = 12.0f * base_scale;
@@ -955,11 +1097,18 @@ bool HandleEvent(const SDL_Event& event) {
     }
     ImGuiIO& io = ImGui::GetIO();
     // The menu or the quit prompt takes the input (ImGui gets it, the game does not).
-    const bool is_open = menu_open || quit_prompt;
+    const bool is_open = menu_open || quit_prompt || save_list_active;
     switch (event.type) {
     case SDL_EVENT_KEY_DOWN:
     case SDL_EVENT_KEY_UP: {
         const bool down = event.type == SDL_EVENT_KEY_DOWN;
+        if (save_list_active) {
+            const uint32_t action = SaveListKey(event.key.key);
+            if (down && (!event.key.repeat || (action & (BBGPU_SAVE_UP | BBGPU_SAVE_DOWN)))) {
+                SaveListInput(action);
+            }
+            return true;
+        }
         if (down && !event.key.repeat && event.key.key == SDLK_INSERT) {
             SetQuitPrompt(false);
             SetOpen(!menu_open);
@@ -992,6 +1141,12 @@ bool HandleEvent(const SDL_Event& event) {
     case SDL_EVENT_GAMEPAD_BUTTON_UP: {
         const bool down = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
         const u8 button = event.gbutton.button;
+        if (save_list_active) {
+            if (down) {
+                SaveListInput(SaveListButton(button));
+            }
+            return true;
+        }
         if (button == SDL_GAMEPAD_BUTTON_LEFT_STICK) {
             l3_down = down;
         } else if (button == SDL_GAMEPAD_BUTTON_RIGHT_STICK) {
@@ -1052,9 +1207,53 @@ bool HandleEvent(const SDL_Event& event) {
     }
 }
 
+extern "C" int bbgpu_save_list_begin(const BbGpuSaveRow* rows, uint32_t count, uint32_t selected,
+                                     int replace) {
+    std::scoped_lock lock{imgui_mutex};
+    if (!initialized || save_list_active) {
+        return 0;
+    }
+    save_rows.clear();
+    save_rows.reserve(count);
+    for (uint32_t i = 0; i < count; ++i) {
+        char date[32] = {};
+        const int64_t modified = rows[i].modified;
+        SDL_DateTime local{};
+        if (modified > 0 && modified <= SDL_MAX_TIME / SDL_NS_PER_SECOND &&
+            SDL_TimeToDateTime(SDL_SECONDS_TO_NS(modified), &local, true)) {
+            std::snprintf(date, sizeof(date), "%04d-%02d-%02d %02d:%02d:%02d",
+                          local.year, local.month, local.day, local.hour, local.minute, local.second);
+        }
+        save_rows.push_back({rows[i].title, date});
+    }
+    save_cursor = static_cast<int>(selected);
+    save_scroll_to_cursor = true;
+    save_replaces = replace != 0;
+    save_asks_again = false;
+    save_asked = std::chrono::steady_clock::now(); // the press that confirmed the name comes first
+    save_result = BBGPU_SAVE_PENDING;
+    save_list_active = true;
+    return 1;
+}
+
+extern "C" int bbgpu_save_list_poll(uint32_t pressed) {
+    std::scoped_lock lock{imgui_mutex};
+    if (!save_list_active) {
+        return BBGPU_SAVE_CANCELLED;
+    }
+    SaveListInput(pressed);
+    return save_result;
+}
+
+extern "C" void bbgpu_save_list_end(void) {
+    std::scoped_lock lock{imgui_mutex};
+    save_list_active = false;
+    save_rows.clear();
+}
+
 bool Visible() {
     return initialized &&
-           (menu_open || quit_prompt || text_entry_active || BbSettings::Get().show_fps ||
+           (menu_open || quit_prompt || text_entry_active || save_list_active || BbSettings::Get().show_fps ||
             toast_busy);
 }
 
@@ -1067,7 +1266,7 @@ void NotifyTrophy(int grade, std::string game, std::string name, std::vector<uns
 }
 
 bool CapturesInput() {
-    return menu_open || quit_prompt || text_entry_active;
+    return menu_open || quit_prompt || text_entry_active || save_list_active;
 }
 
 void SetTextEntry(bool active, const std::string& prompt, const std::string& text) {
@@ -1154,6 +1353,9 @@ void Render(vk::CommandBuffer cmdbuf, vk::ImageView view, vk::Extent2D extent) {
     }
     if (quit_prompt && !menu_open) {
         QuitPrompt();
+    }
+    if (save_list_active) {
+        SaveListBox();
     }
     TrophyToast();
     ImGui::Render();

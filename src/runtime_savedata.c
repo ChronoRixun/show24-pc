@@ -40,12 +40,7 @@
 typedef struct { char data[10]; char pad[6]; } TitleId;
 typedef struct { char data[32]; } DirName;
 typedef struct { char data[16]; } MountPoint;
-typedef struct {
-    char title[128], subtitle[128], detail[1024];
-    uint32_t user_param; int32_t pad;
-    int64_t mtime;
-    uint8_t reserved[32];
-} Param;
+typedef RuntimeSaveDataParam Param;
 typedef struct { int32_t user; int32_t pad; const TitleId *title; const DirName *dir; const void *fingerprint;
                  uint64_t blocks; uint32_t mode; uint8_t reserved[32]; } Mount1;
 typedef struct { int32_t user; int32_t pad; const DirName *dir; uint64_t blocks; uint32_t mode;
@@ -465,34 +460,29 @@ static ABI int32_t save_delete(const Delete *d) {
     runtime_change_end();
     return error;
 }
-/* An existing slot of a save list (slots that do not exist are not listed, as on the console):
- * which = 0 first, 1 last, 2 latest written, 3 oldest, 4 the one named focus.
- * Returns 1 with the slot in out (and its parameters), or -1 when there is none. */
-int runtime_savedata_pick(int32_t user, const char *title, const char (*names)[32], uint32_t count,
-                          int which, const char *focus, char out[32], void *param_out) {
+RuntimeSaveDataEntry *runtime_savedata_list(int32_t user, const char *title, const char (*names)[32],
+                                           uint32_t count, uint32_t *found) {
+    *found=0;
+    if (!names || !count) return NULL;
+    RuntimeSaveDataEntry *entries=calloc(count,sizeof(*entries));
+    if (!entries) return NULL;
     char base[600];
     root(user,title,base,sizeof(base));
-    int best=-1;
-    Param p, best_param;
-    memset(&best_param,0,sizeof(best_param));
-    for (uint32_t i=0;names && i<count;++i) {
-        char name[33]; memcpy(name,names[i],32); name[32]=0;
-        if (!valid_name(name,sizeof(name))) continue;
+    for (uint32_t i=0;i<count;++i) {
+        const char *name=names[i];
+        if (!valid_name(name,sizeof(names[i]))) continue;
         char host[640], meta[680];
         snprintf(host,sizeof(host),"%s/%s",base,name);
-        snprintf(meta,sizeof(meta),"%s/%s.sce_sys",base,name);
         struct stat st;
-        int presence=host_presence(host); /* one that can't be read takes part */
+        int presence=host_presence(host); /* one that can't be read stays in the list */
         if (!presence || (presence>0 && !stat(host,&st) && !S_ISDIR(st.st_mode))) continue;
-        read_param(meta,&p);
-        int better = which==0 ? best<0 : which==1 ? 1 : which==2 ? best<0 || p.mtime>best_param.mtime
-                   : which==3 ? best<0 || p.mtime<best_param.mtime : focus && !strncmp(focus,name,32);
-        if (better) { best=(int)i; best_param=p; }
+        snprintf(meta,sizeof(meta),"%s/%s.sce_sys",base,name);
+        RuntimeSaveDataEntry *entry=&entries[(*found)++];
+        memcpy(entry->dir,name,sizeof(entry->dir));
+        read_param(meta,&entry->param);
+        entry->param.title[sizeof(entry->param.title)-1]=0;
     }
-    if (best<0) return -1;
-    memcpy(out,names[best],32);
-    if (param_out) memcpy(param_out,&best_param,sizeof(best_param));
-    return 1;
+    return entries;
 }
 /* SQL-LIKE pattern: % any run, _ one character. */
 static int like(const char *s, const char *p) {
