@@ -517,10 +517,12 @@ static void held_completely(void) {
         if (way > 1) restart();
         CHECK(game_reads(save) == 'c' && is(save, 'c', "third") && !left(save, ".ready"));
     }
-    for (int read_first = 0; read_first < 2; ++read_first) {
-        const char *save = read_first ? "CARR65" : "CARR64";
+    for (int read_first = 0; read_first < 3; ++read_first) { /* 2: loaded fine before, and then a later load fails */
+        char save[16];
+        snprintf(save, sizeof(save), "CARR7%d", read_first);
         NEED(!game_saves(save, 'a', "first"));
         restart();
+        if (read_first == 2) NEED(game_reads(save) == 'a');
         HANDLE held = hold(save, FIRST_FILE, 0);
         NEED(held != INVALID_HANDLE_VALUE);
         if (read_first) CHECK(!game_reads(save));
