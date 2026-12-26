@@ -214,9 +214,11 @@ static ABI int32_t save_terminate(void) {
 static int content_entry(void *context, const char *name, unsigned char type) {
     (void)type;
     if (!strcmp(name,".") || !strcmp(name,"..")) return 0;
-    if (save_left_over(name)) return save_ready_finish(context,name);
-    char path[1400]; struct stat st;
+    const int over=save_left_over(name) ? save_ready_finish(context,name) : SAVE_WAITS;
+    if (over!=SAVE_WAITS) return over;
+    char path[1400],ready[1430]; struct stat st;
     if ((size_t)snprintf(path,sizeof(path),"%s/%s",(const char *)context,name)>=sizeof(path)) return 0;
+    if (save_waits(path,ready,sizeof(ready))) return 0; /* the game gets that one, and it has its own turn here */
     if (!stat(path,&st) && S_ISDIR(st.st_mode)) return dir_list(path,content_entry,path);
     FILE *f=fopen(path,"rb");
     if (!f) return host_presence(path) ? EACCES : 0;

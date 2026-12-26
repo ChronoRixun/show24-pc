@@ -254,12 +254,16 @@ static int child(const char *what, const char *step, const char *save) {
 }
 #ifdef _WIN32
 static const char *const NEW_FILE = "SAVE_000.dat.new";
-/* The save library gives the game an error instead of an older save. */
-static int refused(const char *save, uint32_t mode) {
+/* What the game gets to see: the letter, if it is the whole file. */
+static char game_reads(const char *save) {
     MountResult mounted;
-    const int32_t error = mount_save(save, mode, &mounted);
-    if (!error) save_umount(&mounted.point);
-    return error == ERR_INTERNAL;
+    if (mount_save(save, MODE_RDONLY, &mounted)) return 0;
+    char bytes[PART * PARTS + 1] = {0};
+    const int64_t fd = game_opens_to_read(&mounted), n = runtime_file_read((int)fd, bytes, sizeof(bytes));
+    runtime_file_close((int)fd);
+    save_umount(&mounted.point);
+    for (int64_t i = 0; i < n; ++i) if (bytes[i] != bytes[0]) return 0;
+    return n == PART * PARTS ? bytes[0] : 0;
 }
 /* One complete save waits, with nothing but this letter. */
 static int waits(const char *save, char letter) {
@@ -473,24 +477,25 @@ static void held_shortly(void) {
     game_ends(&mounted, "second");
     CHECK(is("AUDIO01", 'b', "second") && !left("AUDIO01", ".new") && !left("AUDIO01", ".ready"));
 }
-/* Held for longer: the new one waits, and the game never gets to see the older one. Free again after a new start, or in
- * the same session. */
+/* Held for longer: the new one waits. The game reads that one, never the older one, and can save again; the save is not
+ * closed. Free again after a new start, or in the same session. */
 static void held_long(void) {
     for (int same_session = 0; same_session < 2; ++same_session) {
         const char *save = same_session ? "CARR11" : "CARR10";
         NEED(!game_saves(save, 'a', "first"));
         HANDLE held = hold(save, FIRST_FILE, FILE_SHARE_READ);
         NEED(held != INVALID_HANDLE_VALUE);
-        CHECK(!game_saves(save, 'b', "second") && holds(save, FIRST_FILE, 'a') && left(save, ".ready") == 1 && !left(save, ".new"));
-        CHECK(refused(save, 2) && (same_session || refused(save, MODE_RDONLY)));
-        CHECK(game_saves(save, 'x', "no") == ERR_INTERNAL && holds(save, FIRST_FILE, 'a') && waits(save, 'b'));
+        CHECK(!game_saves(save, 'b', "second") && holds(save, FIRST_FILE, 'a') && waits(save, 'b') && !left(save, ".new"));
+        CHECK(game_reads(save) == 'b');
+        CHECK(!game_saves(save, 'c', "third") && holds(save, FIRST_FILE, 'a') && waits(save, 'c') && !left(save, ".new"));
+        let_go(held);
+        held = hold(save, FIRST_FILE, 0); /* not even to be read: that one is not needed */
+        NEED(held != INVALID_HANDLE_VALUE);
+        CHECK(game_reads(save) == 'c');
         let_go(held);
         if (!same_session) restart();
-        MountResult mounted;
-        NEED(!mount_save(save, same_session ? 2 : MODE_RDONLY, &mounted));
-        CHECK(is(save, 'b', "second") && !left(save, ".ready"));
-        CHECK(!save_umount(&mounted.point));
-        CHECK(!game_saves(save, 'c', "third") && is(save, 'c', "third"));
+        CHECK(game_reads(save) == 'c' && is(save, 'c', "third") && !left(save, ".ready"));
+        CHECK(!game_saves(save, 'd', "fourth") && is(save, 'd', "fourth"));
     }
 }
 /* The holder lets others write into the file, but not replace it. */
@@ -565,7 +570,8 @@ static void new_one_held(void) {
     CHECK(is("CPLY01", 'a', "first") && !left("CPLY01", ".ready"));
     CHECK(!game_saves("CPLY01", 'c', "third") && is("CPLY01", 'c', "third") && !left("CPLY01", ".new"));
 }
-/* The player has put back a backup before the next start: it stays, even one of the same size. */
+/* The player has put back a backup before the next start: it stays, even one of the same size. What waited gets a name
+ * that nobody looks at any more, and does not close the save if it is held. */
 static void backup_restored(void) {
     NEED(!game_saves("CARR20", 'a', "first"));
     HANDLE held = hold("CARR20", FIRST_FILE, FILE_SHARE_READ);
@@ -580,8 +586,12 @@ static void backup_restored(void) {
     restart();
     MountResult mounted;
     NEED(!mount_save("CARR20", MODE_RDONLY, &mounted));
-    CHECK(holds("CARR20", FIRST_FILE, 'c') && left("CARR20", ".ready") == 1);
+    const Left unused = left_overs("CARR20", ".unused");
+    CHECK(holds("CARR20", FIRST_FILE, 'c') && !left("CARR20", ".ready") && unused.count == 1 && holds("CARR20", unused.name, 'b'));
     CHECK(!save_umount(&mounted.point));
+    held = hold("CARR20", unused.name, 0);
+    CHECK(held != INVALID_HANDLE_VALUE && game_reads("CARR20") == 'c');
+    let_go(held);
     CHECK(!game_saves("CARR20", 'd', "fourth") && is("CARR20", 'd', "fourth"));
 }
 /* Settings, then a career, while the settings still wait for another program. */

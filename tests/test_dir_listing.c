@@ -190,6 +190,11 @@ int main(int argc, char **argv) {
     CHECK(host_clock_ms() - began < 3000);
     CloseHandle(held);
     CHECK((content = fopen(path, "rb")) && fread(bytes, 1, 8, content) == 4 && !memcmp(bytes, "good", 4) && !fclose(content));
+    /* The game reads the new one, which waits beside it; the next save puts everything in order. */
+    CHECK((file = do_open("/savedata0/SAVE_000.dat", 0, 0)) >= 0 && do_read((int)file, bytes, 8) == 4 && !memcmp(bytes, "new!", 4));
+    runtime_file_close((int)file);
+    CHECK((file = do_open("/savedata0/SAVE_000.dat", ways[0], 0644)) >= 0 && do_write((int)file, "good", 4) == 4);
+    runtime_file_close((int)file);
     CHECK((file = do_open("/savedata0/SAVE_000.dat", 0, 0)) >= 0);
     OVERLAPPED all = {0};
     held = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);

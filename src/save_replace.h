@@ -1,9 +1,10 @@
 /* A file of a save is written beside the old one and takes its place only when it is complete. A power cut, a crash or a
  * full drive in the middle leaves the old one as it was. Both kinds of file lie in the save's own folder:
  *   NAME.new            being written, or left over from an end in the middle. Never read; the next save throws it away.
- *   NAME.<mark>.ready   complete, but another program did not let go of the old file. It is put in place before the save
- *                       is opened again. The mark stands for the old file's size and time: if that file has changed since,
- *                       the player has put back a backup, and both stay as they are. If it is gone, this one is all there is.
+ *   NAME.<mark>.ready   complete, but another program did not let go of the old file. It is put in place when the save is
+ *                       opened again. Until that works the game reads this one, and its next save replaces it. The mark
+ *                       stands for the old file's size and time. If the old file is gone, this one is all there is.
+ *   NAME.<mark>.unused  was .ready, but the old file has changed since: the player has put back a backup. Never touched.
  * BB_SAVE_REPLACE=0 empties the file and writes in place, as before; what is left over is still looked after. */
 #ifndef BB_SAVE_REPLACE_H
 #define BB_SAVE_REPLACE_H
@@ -36,7 +37,9 @@ static inline int save_ends(const char *name, const char *end) {
     const size_t n = strlen(name), m = strlen(end);
     return n > m && !strcmp(name + n - m, end);
 }
-static inline int save_left_over(const char *name) { return save_ends(name, ".new") || save_ends(name, ".ready"); }
+static inline int save_left_over(const char *name) {
+    return save_ends(name, ".new") || save_ends(name, ".ready") || save_ends(name, ".unused");
+}
 
 /* Size and time of a file in one number; one that is not there has a number, too. 0: nobody can tell. */
 static inline uint32_t save_mark(const char *path) {
@@ -59,8 +62,14 @@ static inline uint32_t save_mark(const char *path) {
     return (uint32_t)(key >> 32) | 1;
 }
 
+/* 1: a newer content of this file waits beside it. */
+static inline int save_waits(const char *path, char *ready, size_t size) {
+    const uint32_t mark = save_mark(path);
+    return mark && (size_t)snprintf(ready, size, "%s.%08x.ready", path, (unsigned)mark) < size && host_presence(ready) > 0;
+}
+enum { SAVE_WAITS = -1 }; /* no errno value */
 /* Something that is left over in the folder of a save. A complete one is put in place. 0: nothing is in the way.
- * EACCES: the old file still can't be replaced; whoever read it now would go on from the older one. */
+ * SAVE_WAITS: the old file still can't be replaced, save_waits() finds the new one. EACCES: it would not. */
 static inline int save_ready_finish(const char *folder, const char *name) {
     const size_t n = strlen(name), tail = sizeof(".12345678.ready") - 1;
     if (n <= tail || !save_ends(name, ".ready") || name[n - tail] != '.') return 0;
@@ -71,14 +80,16 @@ static inline int save_ready_finish(const char *folder, const char *name) {
     const uint32_t mark = there < 0 ? 0 : save_mark(target);
     if (!mark) return EACCES;
     const char *slash = strrchr(folder, '/'), *save = slash ? slash + 1 : folder;
-    if (there && mark != (uint32_t)strtoul(name + n - tail + 1, NULL, 16)) {
-        static atomic_uint lines;
-        if (atomic_fetch_add(&lines, 1) < 20)
-            printf("Runtime: %s/%s is left from an earlier save, but the save has changed since; both stay as they are\n", save, name);
+    const int same = mark == (uint32_t)strtoul(name + n - tail + 1, NULL, 16);
+    if (there && !same) {
+        char unused[1410];
+        snprintf(unused, sizeof(unused), "%.*s.unused", (int)(strlen(ready) - strlen(".ready")), ready);
+        if (!host_rename(ready, unused, 1))
+            printf("Runtime: %s/%s is left from an earlier save, but the save has changed since; it is kept as .unused\n", save, name);
         return 0;
     }
     /* Not there any more: put in place by another thread just now. */
-    if (host_rename(ready, target, 1) && host_presence(ready)) return EACCES;
+    if (host_rename(ready, target, 1) && host_presence(ready)) return same ? SAVE_WAITS : EACCES;
     printf("Runtime: save data '%s': the content that was waiting is in place now (%.*s)\n", save, (int)(n - tail), name);
     return 0;
 }

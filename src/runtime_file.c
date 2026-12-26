@@ -818,7 +818,10 @@ static int lookup_read_path(const char *guest,char *out,size_t size,ModView *vie
 }
 
 static int read_path(const char *guest,char *out,size_t size,ModView *view) {
-    return lookup_read_path(guest,out,size,view,1);
+    const int e=lookup_read_path(guest,out,size,view,1);
+    char ready[1060];
+    if (e || strncmp(guest,"/savedata",9) || !save_waits(out,ready,sizeof(ready))) return e;
+    return (size_t)snprintf(out,size,"%s",ready)<size ? 0 : ENAMETOOLONG; /* the newest content of a save's file */
 }
 
 static int load_commentary_trace(void) {
