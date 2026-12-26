@@ -384,6 +384,7 @@ static ABI int32_t save_umount(const MountPoint *point) {
     int slot=slot_of(point);
     if (slot>=0) {
         if (slots[slot].writable) runtime_change_end();
+        if (runtime_file_gap(point->data)) save_not_read(slots[slot].host,1);
         runtime_file_unmount(point->data); slots[slot].used=slots[slot].writable=0;
         if (save_state(slots[slot].host,-1)==SAVE_NEW) save_state(slots[slot].host,SAVE_GOOD); /* opened and closed without a failed read */
     }

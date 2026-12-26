@@ -15,6 +15,7 @@ void runtime_file_watch_saves(RuntimeSaveWatch watch) { (void)watch; }
 void runtime_change_begin(void) {}
 void runtime_change_end(void) {}
 void runtime_file_unmount(const char *guest) { (void)guest; }
+int runtime_file_gap(const char *guest) { (void)guest; return 0; }
 uintptr_t runtime_lookup(const RuntimeExport *table, size_t count, const char *name) {
     for (size_t i = 0; i < count; ++i)
         if (!strcmp(table[i].name, name)) return (uintptr_t)table[i].function;

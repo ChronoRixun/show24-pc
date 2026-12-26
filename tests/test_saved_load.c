@@ -69,6 +69,7 @@ void runtime_file_watch_saves(RuntimeSaveWatch watch) { (void)watch; }
 void runtime_change_begin(void) { abort(); }
 void runtime_change_end(void) { abort(); }
 void runtime_file_unmount(const char *guest) { (void)guest; abort(); }
+int runtime_file_gap(const char *guest) { (void)guest; return 0; }
 int64_t runtime_file_close(int fd) { (void)fd; abort(); }
 int64_t runtime_file_open(const char *path, int flags, int mode) {
     (void)path; (void)flags; (void)mode; abort();
