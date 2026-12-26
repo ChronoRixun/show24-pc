@@ -842,6 +842,7 @@ XP_GRANT_24 = (50, 25, 40, 100, 150, 8, 15, -30, 75, -25, -20, -10, -30, 30, 15,
 XP_GRANT = {'0100': XP_GRANT_24, '0121': XP_GRANT_24}[GAME_BUILD]
 # The local service uses base XP for Amateur and Minors (2 and 3), which lack initialized rates.
 XP_DIFFICULTY_PERCENT = (100, 125, 100, 100, 100, 110, 115, 120, 125)
+GRANT_CLOCK_SLACK = 300           # seconds a grant may lie ahead of this PC's clock
 UP_XP_PER_LEVEL = 10000                   # invented level curve
 PATH_LEVELS = 40                          # invented reward path, including level 1 at 0 tickets
 PATH_STEP = 2500                          # invented tickets per tier
@@ -3506,6 +3507,11 @@ def xp_grant_answer(body, *, record_grants=True, hold_for=None):
     state = load_state()
     p = state.setdefault('profile', {})
     mark = p.get('grant_mark', {})
+    clock_set_back = mark.get('time', -1) > time.time() + GRANT_CLOCK_SLACK
+    if clock_set_back:
+        # Both times are UTC seconds of this PC. Its clock was ahead and has been corrected: without a
+        # new start here, no play would earn XP until the real time has caught up.
+        mark = {}
     mark_t, mark_counts = mark.get('time', -1), mark.get('counts', {})
     newest_t, newest_counts = mark_t, Counter(mark_counts)
     seen_at_mark = Counter()
@@ -3547,7 +3553,8 @@ def xp_grant_answer(body, *, record_grants=True, hold_for=None):
          .u8(1).u64(0))
     answer = frame('olUniversalProfileXPGrantEventResponse', w)
     save_state(state)
-    note = 'first answer/backlog: ' if n and not mark else ''
+    note = ('the PC clock was set back, counting again from here: ' if clock_set_back
+            else 'first answer/backlog: ' if n and not mark else '')
     note += f'{n} grants, {counted} new, {added:+d} XP, total {p["xp"]}, level {level + 1}'
     if hold_for is not None:
         note += f', DD Ranked {hold_for[:8]} (settlement gated)'
@@ -8981,8 +8988,9 @@ def decode_line_score(record, teams):
     by_name = {}
     for side, team in teams.items():
         for name in (team['name'], f'{team["location"]} {team["name"]}'):
-            if by_name.setdefault(name.strip().casefold(), side) != side:
-                raise ValueError('ambiguous batting names')
+            name = name.strip().casefold()
+            if by_name.setdefault(name, side) != side:
+                by_name[name] = 'order'  # Both sides have it (two default "Labs"): the visitors bat first.
     scores = {side: {} for side in SUMMARY_SIDES}
     hits = dict.fromkeys(SUMMARY_SIDES, 0)
     errors = dict.fromkeys(SUMMARY_SIDES, 0)
@@ -8994,8 +9002,10 @@ def decode_line_score(record, teams):
         halves = BATTING_HEADER.split(section)
         if inning != last + 1 or (last and last not in scores['home']):
             raise ValueError('missing inning log')
-        for name, half in zip(halves[1::2], halves[2::2]):
+        for order, (name, half) in enumerate(zip(halves[1::2], halves[2::2])):
             side = by_name.get(name.strip().casefold())
+            if side == 'order':
+                side = ('away', 'home')[order] if order < 2 else None
             totals = HALF_TOTALS.findall(half)
             if side is None or inning in scores[side] or len(totals) > 1:
                 raise ValueError('unknown, repeated or incomplete half-inning')
@@ -10870,7 +10880,7 @@ def owned_shop_pack(product_id):
     # could never be opened. It opens as the pack its Ranked stop pays now.
     if product_id == 510042 and shop_reward_pools(SHOP_PACKS[product_id]) is None:
         product_id = 510006
-    return SHOP_PACKS[product_id]
+    return SHOP_PACKS.get(product_id)
 
 
 def shop_product(parent, product_id, name, description, texture, cost):
@@ -10929,6 +10939,10 @@ def shop_owned_packs(shop):
             ET.SubElement(item, 'item_exclusives')
             continue
         pack = owned_shop_pack(product_id)
+        if pack is None:
+            # From a newer version. It stays in the save, and the other packs stay visible.
+            print(f'packs: pack {item_id} (number {product_id}) is not known to this version, kept in the save', flush=True)
+            continue
         if product_id not in descriptions:
             descriptions[product_id] = shop_description(pack, shop_reward_pools(pack))
         item = ET.SubElement(
@@ -11131,6 +11145,8 @@ def shop_open(state, shop, query):
     if owned[item_id] in choice_pack_products():
         raise ShopRefusal('Open that choice pack from the choice screen.')
     pack = owned_shop_pack(owned[item_id])
+    if pack is None:
+        raise ShopRefusal('That pack needs a newer version. It stays in your inventory.')
     pack_pools = shop_reward_pools(pack)
     if pack_pools is None:
         raise ShopRefusal('The local reward pool for this pack is unavailable.')
@@ -11193,13 +11209,28 @@ def choice_draft_xml(state, rounds, previous, catalogue, round_index):
     return mini_xml(response)
 
 
+def choice_offer_outdated(product, draft):
+    """An offer that was seen stays as it was, with one exception before the first pick: a program pack was
+    opened while some of its cards were not installed, and more of them are here now."""
+    if product is None or not product.get('partial_pool') or 'rounds' not in draft or draft['receipts']:
+        return False
+    if len(draft['rounds']) != len(product['rounds']):
+        return False
+    installed = choice_card_catalogue(choice_pack_options(product)).keys()
+    offered = [(set(saved['options']) & set(row['options']), set(row['options']) & installed)
+               for saved, row in zip(draft['rounds'], product['rounds'])]
+    return all(seen <= now for seen, now in offered) and any(seen < now for seen, now in offered)
+
+
 def shop_choice_open(state, shop, query):
     item_id = str(shop_number(query, 'item_id'))
     drafts = shop.get('choice_drafts', {})
+    product = choice_pack_products().get(shop.get('owned_packs', {}).get(item_id))
     if item_id in drafts:
         saved = drafts[item_id]
-        return saved['open_reply'] if 'rounds' in saved else saved['receipts'][-1]['reply']
-    product = choice_pack_products().get(shop.get('owned_packs', {}).get(item_id))
+        if not choice_offer_outdated(product, saved):
+            return saved['open_reply'] if 'rounds' in saved else saved['receipts'][-1]['reply']
+        del drafts[item_id]         # made anew below and saved together with it
     if product is None:
         raise ShopRefusal('That choice pack is not in your inventory.')
     options = choice_pack_options(product)

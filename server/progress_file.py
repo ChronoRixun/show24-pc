@@ -10,6 +10,7 @@
 #   state.unsaved.json         a change that could not be put into state.json yet
 #   state.damaged-<time>.json  a damaged state.json, kept when a good copy took its place
 #   state.unsaved-<time>.json  a change that was not used, because state.json was newer
+#   state.backup-<time>.json   a backup with other progress than the state.json that a start found
 #
 # A save writes a new file, flushes it to the disk and swaps it in. If that fails (another program
 # holds the file, the disk is full), the change stays in memory, read() returns it, and it is tried
@@ -243,6 +244,7 @@ class ProgressFile:
         self.waiting = None         # the newest progress, while it is not in the file
         self.waiting_kept = False   # ... but is in the unsaved file
         self.backup_due = None      # progress that is in the file but not in the backup
+        self.found = None           # what this start found in the file, until a backup with other progress is kept
         self.known = None           # the newest progress this server read or wrote
         self.locked = False         # the last read failed, although this server knows the progress
         self.side = None            # digest of the unsaved file, while there is one to remove
@@ -300,6 +302,7 @@ class ProgressFile:
         self.started = True
         self._remove_parts()
         self.start_due = data
+        self.found = self.disk
         if found is not None:
             base, newer, _ = found
             if base == self.disk:
@@ -315,7 +318,9 @@ class ProgressFile:
                 current = _digest(file.read()) == self.disk
         except OSError:
             current = False
-        if not current:             # The last run ended before it wrote the backup.
+        if current:
+            self.found = None       # compared, nothing to keep
+        else:                       # The last run ended before it wrote the backup.
             self._back_up(data)
         self._keep_start()
         return state
@@ -598,9 +603,32 @@ class ProgressFile:
             return
         self.side = None
 
+    def _spare_backup(self, data):
+        """An older version can have started without the file, or somebody put another one there. Then the backup may hold
+        all the progress, and the first backup of this run must not replace it. The error if it could not be kept."""
+        if self.found is None:
+            return None
+        try:
+            with open(self.backup, 'rb') as file:
+                older = file.read()
+            if _digest(older) not in (self.found, _digest(data)) and _parse(older):
+                target = self._dated(self.backup)
+                error = _put(target, older)
+                if error is not None:
+                    return error
+                _say(f'progress: the backup held other progress than {self.name}. It was kept as {os.path.basename(target)}')
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            return error
+        except (ValueError, RecursionError):
+            pass                    # damaged, nothing to keep
+        self.found = None
+        return None
+
     def _back_up(self, data):
         failed_before = self.backup_due is not None
-        error = _put(self.backup, data)
+        error = self._spare_backup(data) or _put(self.backup, data)
         self.backup_due = data if error is not None else None
         if error is not None and not failed_before:
             _say(f'progress: saved, but the backup could not be written ({_why(error)}); it will be tried again')
