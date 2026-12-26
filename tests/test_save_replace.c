@@ -498,6 +498,75 @@ static void held_long(void) {
         CHECK(!game_saves(save, 'd', "fourth") && is(save, 'd', "fourth"));
     }
 }
+/* The new one that waits is longer than the old file: asked by name, the game hears about the new one. The old one is
+ * write-protected meanwhile, so that the answers to access differ, too. */
+static void other_size_waits(void) {
+    NEED(!game_saves("CARR13", 'a', "first"));
+    HANDLE held = hold("CARR13", FIRST_FILE, FILE_SHARE_READ);
+    MountResult mounted;
+    NEED(held != INVALID_HANDLE_VALUE && !mount_save("CARR13", 2, &mounted));
+    int64_t fd = game_opens(&mounted, FIRST_FILE);
+    CHECK(!game_writes(fd, 'b', PARTS + 2) && !runtime_file_close((int)fd));
+    game_ends(&mounted, "second");
+    char guest[64], old[1000];
+    GuestStat by_name = {0}, by_number = {0};
+    at_file(old, sizeof(old), "CARR13", FIRST_FILE);
+    NEED(!mount_save("CARR13", MODE_RDONLY, &mounted));
+    snprintf(guest, sizeof(guest), "%.16s/%s", mounted.point.data, FIRST_FILE);
+    NEED(SetFileAttributesA(old, FILE_ATTRIBUTE_READONLY));
+    CHECK(holds("CARR13", FIRST_FILE, 'a') && left("CARR13", ".ready") == 1);
+    CHECK(!runtime_file_stat(guest, &by_name) && by_name.size == PART * (PARTS + 2));
+    CHECK(!do_access(guest, 0) && !do_access(guest, 2));
+    fd = game_opens_to_read(&mounted);
+    CHECK(fd >= 0 && !runtime_file_fstat((int)fd, &by_number) && by_number.size == PART * (PARTS + 2));
+    runtime_file_close((int)fd);
+    NEED(SetFileAttributesA(old, FILE_ATTRIBUTE_NORMAL));
+    CHECK(!save_umount(&mounted.point));
+    let_go(held);
+    CHECK(!game_saves("CARR13", 'c', "third") && is("CARR13", 'c', "third") && !left("CARR13", ".ready"));
+}
+/* One save waits, and the process ends hard while the next one is being written: the one that waits is still the newest. */
+static void hard_end_while_one_waits(void) {
+    const char *const steps[] = {"opened", "half", "flushed"};
+    for (int i = 0; i < 3; ++i) {
+        char save[16];
+        snprintf(save, sizeof(save), "CARR5%d", i);
+        NEED(!game_saves(save, 'a', "first"));
+        HANDLE held = hold(save, FIRST_FILE, FILE_SHARE_READ);
+        NEED(held != INVALID_HANDLE_VALUE);
+        CHECK(!game_saves(save, 'c', "second") && waits(save, 'c'));
+        CHECK(child("save", steps[i], save) == 9); /* it writes 'b' */
+        restart();
+        CHECK(left(save, ".new") == 1 && waits(save, 'c') && title_is(save, "second") && game_reads(save) == 'c');
+        let_go(held);
+        CHECK(game_reads(save) == 'c' && is(save, 'c', "second") && !left(save, ".ready"));
+        CHECK(!game_saves(save, 'd', "third") && is(save, 'd', "third") && !left(save, ".new"));
+    }
+}
+/* One save waits, and the next one fails: the one that waits stays, with its title. */
+static void next_one_fails(void) {
+    NEED(!game_saves("CARR14", 'a', "first"));
+    HANDLE held = hold("CARR14", FIRST_FILE, FILE_SHARE_READ);
+    NEED(held != INVALID_HANDLE_VALUE);
+    CHECK(!game_saves("CARR14", 'b', "second") && waits("CARR14", 'b'));
+    set_fault(ENOSPC, 0, 1, 1000000);
+    CHECK(game_saves("CARR14", 'c', "third") == -ENOSPC);
+    set_fault(0, 0, 0, 0);
+    CHECK(waits("CARR14", 'b') && !left("CARR14", ".new") && title_is("CARR14", "second") && picture_is("CARR14", "second"));
+    CHECK(game_reads("CARR14") == 'b');
+    let_go(held);
+    CHECK(game_reads("CARR14") == 'b' && is("CARR14", 'b', "second") && !left("CARR14", ".ready"));
+}
+/* The window is closed while the new file is held and closing it waits: let go in time, and not in time. */
+static void closing_while_new_one_held(void) {
+    NEED(!game_saves("SLID10", 'a', "first") && !game_saves("SLID11", 'a', "first"));
+    CHECK(child("hold", "intime", "SLID10") == 3);
+    CHECK(child("hold", "toolate", "SLID11") == 3);
+    restart();
+    CHECK(opens_for_reading("SLID10") && is("SLID10", 'b', "second") && !left("SLID10", ".ready"));
+    CHECK(is("SLID11", 'a', "first") && left("SLID11", ".new") == 1 && !left("SLID11", ".ready"));
+    CHECK(opens_for_reading("SLID11") && !game_saves("SLID11", 'c', "third") && is("SLID11", 'c', "third") && !left("SLID11", ".new"));
+}
 /* The holder lets others write into the file, but not replace it. */
 static void holder_shares_writing(void) {
     NEED(!game_saves("CARR12", 'a', "first"));
@@ -677,8 +746,36 @@ static void long_path(void) {
 
 /* The game in a process of its own. */
 static void *child_saves(void *save) { game_saves(save, 'b', "second"); return NULL; }
+#ifdef _WIN32
+static HANDLE new_file;
+static atomic_int new_file_held;
+static void *child_waits(void *save) {
+    MountResult mounted;
+    NEED(!mount_save(save, 2, &mounted));
+    const int64_t fd = game_opens(&mounted, FIRST_FILE);
+    NEED(!game_writes(fd, 'b', PARTS));
+    new_file = hold(save, NEW_FILE, FILE_SHARE_READ | FILE_SHARE_WRITE);
+    atomic_store(&new_file_held, 1);
+    runtime_file_close((int)fd);
+    game_ends(&mounted, "second");
+    return NULL;
+}
+#endif
 static int run_child(const char *what, const char *how, char *save) {
     if (!strcmp(what, "save")) { end_at = how; return game_saves(save, 'b', "second") ? 5 : 0; }
+#ifdef _WIN32
+    if (!strcmp(what, "hold")) {
+        const int late = !strcmp(how, "toolate");
+        pthread_t game, releaser;
+        NEED(!pthread_create(&game, NULL, child_waits, save));
+        for (int i = 0; !atomic_load(&new_file_held); ++i) { NEED(i < 5000); usleep(1000); }
+        if (new_file == INVALID_HANDLE_VALUE) return 5;
+        release_ms = 2500;
+        if (!late) NEED(!pthread_create(&releaser, NULL, release_soon, new_file));
+        if (runtime_finish_writing(late ? 2000 : 12000, NULL) != (late ? -1 : 1)) return 6;
+        _Exit(3);
+    }
+#endif
     const int slow = !strcmp(how, "tooslow");
     write_ms = slow ? 5000 : 300;
     set_fault(EACCES, 0, 1, 1000000);
@@ -696,6 +793,8 @@ static const struct { const char *name; void (*run)(void); int shows; } tests[] 
     {"new save fails", new_save_fails, DAMAGE}, {"closing", closing, DAMAGE}, {"failed, then good", failed_then_good, DAMAGE},
     {"flushing", flushing, SWITCH}, {"read left open", read_left_open, NEITHER}, {"switched off", switched_off, NEITHER},
 #ifdef _WIN32
+    {"other size waits", other_size_waits, SWITCH}, {"hard end while one waits", hard_end_while_one_waits, SWITCH},
+    {"next one fails", next_one_fails, SWITCH}, {"closing, new one held", closing_while_new_one_held, SWITCH},
     {"held shortly", held_shortly, SWITCH}, {"held long", held_long, SWITCH}, {"holder shares writing", holder_shares_writing, DAMAGE},
     {"new one held shortly", new_one_held_shortly, SWITCH}, {"new one held", new_one_held, SWITCH},
     {"old one gone", old_one_gone, SWITCH}, {"backup restored", backup_restored, SWITCH}, {"two kinds", two_kinds, SWITCH},

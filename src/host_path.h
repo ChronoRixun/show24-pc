@@ -44,7 +44,8 @@ static inline int host_give_up(long long began, int tries, int most) {
     host_pause();
     return 0;
 }
-/* Renames a file over another one, or a folder to a free name. 0, or -1 with everything left as it was. */
+/* Renames a file over another one, or a folder to a free name. 0, or -1 with everything left as it was. Callers ask
+ * GetLastError() why: nothing that could change it may come between the failed MoveFileExA() and the return. */
 static inline int host_rename(const char *from, const char *to, int most) {
 #ifdef _WIN32
     DWORD attributes = GetFileAttributesA(from), flags = MOVEFILE_WRITE_THROUGH;

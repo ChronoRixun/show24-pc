@@ -817,6 +817,7 @@ static int lookup_read_path(const char *guest,char *out,size_t size,ModView *vie
     return e;
 }
 
+/* Truncating, deleting and renaming by name go past this on purpose: the games don't do that inside a save. */
 static int read_path(const char *guest,char *out,size_t size,ModView *view) {
     const int e=lookup_read_path(guest,out,size,view,1);
     char ready[1060];

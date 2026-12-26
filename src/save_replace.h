@@ -138,7 +138,9 @@ static inline int save_flush(int h) {
     return unknown ? 0 : -1;
 }
 /* The new file is complete, but somebody holds it, most likely a virus scanner: this waits longer than for the old one,
- * 8 seconds with the last round. With the second before and the title after it that is still less than closing waits. */
+ * 8 seconds with the last round. With the second before and the title after it that is less than the 12 seconds closing
+ * waits, but not if writing had to be tried again for up to 10 seconds before: then the process can end first. The old
+ * save stays, the new one is lost. */
 static inline int save_keep(const char *temp, const char *ready) {
 #ifdef _WIN32
     const long long began = host_clock_ms();
