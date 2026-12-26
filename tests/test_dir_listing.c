@@ -20,7 +20,7 @@ uintptr_t runtime_lookup(const RuntimeExport *table, size_t count, const char *n
 #ifdef _WIN32
 static void *release_soon(void *held) { Sleep(300); CloseHandle(held); return NULL; }
 #endif
-static int heard[3], refuse;
+static int heard[4], refuse;
 static int watch(const char *guest, int what) {
     CHECK(!strncmp(guest, "/savedata0/", 11));
     ++heard[what];

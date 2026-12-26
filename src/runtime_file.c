@@ -81,23 +81,24 @@ int runtime_file_mount(const char *guest,const char *host) {
     pthread_mutex_unlock(&lock);
     return 0;
 }
-/* The game leaves a save without having closed its file: what is there of it is not complete. */
-static void drop_unfinished(const char *guest) {
+/* The game leaves a save with files still open. One being written is not complete, and any other would stand in the way
+ * of the next save: Windows replaces no file that somebody has open. */
+static void drop_open(const char *guest) {
     const size_t n=strlen(guest);
     for (int fd=3;fd<MAX_FILES;++fd) {
         pthread_mutex_lock(&lock);
         File *f=&files[fd];
-        SaveReplace *replace=!strncmp(f->path,guest,n) && f->path[n]=='/' ? f->replace : NULL;
-        const int h=f->host;
-        if (replace) { f->replace=NULL; f->host=-1; } /* the number stays taken until the game closes it */
+        const int h=!strncmp(f->path,guest,n) && f->path[n]=='/' ? f->host : -1;
+        SaveReplace *replace=f->replace;
+        if (h>=0) { f->replace=NULL; f->host=-1; } /* the number stays taken until the game closes it */
         pthread_mutex_unlock(&lock);
-        if (!replace) continue;
-        save_replace_end(replace,h,1);
-        printf("Runtime: a file in %s was still open when the game closed the save; the old one stays\n",guest);
+        if (h<0) continue;
+        if (replace) save_replace_end(replace,h,1); else close(h);
+        printf("Runtime: a file in %s was still open when the game closed the save%s\n",guest,replace ? "; the old one stays" : "");
     }
 }
 void runtime_file_unmount(const char *guest) {
-    drop_unfinished(guest);
+    drop_open(guest);
     pthread_mutex_lock(&lock);
     for (size_t i=0;i<mount_count;++i) if (!strcmp(mounts[i].guest,guest)) {
         mounts[i]=mounts[--mount_count]; break;
@@ -1080,7 +1081,7 @@ int runtime_finish_writing(unsigned timeout_ms,void (*meanwhile)(void)) {
         /* In this order: a change notes its time before it stops counting. */
         const int running=atomic_load(&changes_running);
         const long long last=atomic_load(&changes_last);
-        if (!running && (!last || host_clock_ms()-last>=500)) { save_ready_later(NULL); return waited; }
+        if (!running && (!last || host_clock_ms()-last>=500)) return waited;
         atomic_store(&changes_held,0);
         if (host_clock_ms()-began>=timeout_ms) return -1;
         if (meanwhile) meanwhile();
@@ -1205,7 +1206,7 @@ static int64_t close_now(int fd) {
     const int end=replace ? save_replace_end(replace,h,failed) : 0; /* can wait: no other file waits with it */
     if (end) printf(end>0 ? "Runtime: another program holds %s; the new one is complete and is put in place later\n"
                           : "Runtime: %s could NOT be saved; the old one stays\n",guest);
-    if (end<0) save_event(guest,SAVE_FILE_FAILED);
+    if (replace) save_event(guest,end<0 ? SAVE_FILE_FAILED : SAVE_FILE_SAVED);
     /* Read or made by the game without an error. */
     if (plain_file(plain) && !translate(plain,path,sizeof(path)) && plain_state(path,-1)==PLAIN_NEW) plain_state(path,PLAIN_GOOD);
     return 0;
@@ -1507,7 +1508,6 @@ static int64_t do_getdents(int fd,char *buffer,uint64_t size,int64_t *basep) {
         uint64_t written=0;
         while (f->position<f->dir->count) {
             const char *name=f->dir->names+f->dir->offsets[f->position];
-            if (save_left_over(name) && of_save(fd)) { ++f->position; continue; }
             size_t n=strlen(name); if (n>255) n=255;
             uint16_t reclen=(uint16_t)((8+n+1+7)&~(size_t)7);
             if (written+reclen>size) break;

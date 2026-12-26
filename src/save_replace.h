@@ -3,7 +3,7 @@
  *   NAME.new            being written, or left over from an end in the middle. Never read; the next save throws it away.
  *   NAME.<mark>.ready   complete, but another program did not let go of the old file. It is put in place before the save
  *                       is opened again. The mark stands for the old file's size and time: if that file has changed since,
- *                       the player has put back a backup, and both stay as they are.
+ *                       the player has put back a backup, and both stay as they are. If it is gone, this one is all there is.
  * BB_SAVE_REPLACE=0 empties the file and writes in place, as before; what is left over is still looked after. */
 #ifndef BB_SAVE_REPLACE_H
 #define BB_SAVE_REPLACE_H
@@ -18,9 +18,12 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-/* tests/test_save_replace.c ends the process here. */
+/* tests/test_save_replace.c ends the process here, and waits for a shorter time. */
 #ifndef SAVE_STEP
 #define SAVE_STEP(step) ((void)0)
+#endif
+#ifndef SAVE_READY_MS
+#define SAVE_READY_MS 7000
 #endif
 
 typedef struct { char target[1024], temp[1040]; } SaveReplace;
@@ -64,10 +67,11 @@ static inline int save_ready_finish(const char *folder, const char *name) {
     char ready[1400], target[1400];
     if ((size_t)snprintf(ready, sizeof(ready), "%s/%s", folder, name) >= sizeof(ready)) return 0;
     snprintf(target, sizeof(target), "%s/%.*s", folder, (int)(n - tail), name);
-    const uint32_t mark = save_mark(target);
+    const int there = host_presence(target);
+    const uint32_t mark = there < 0 ? 0 : save_mark(target);
     if (!mark) return EACCES;
     const char *slash = strrchr(folder, '/'), *save = slash ? slash + 1 : folder;
-    if (mark != (uint32_t)strtoul(name + n - tail + 1, NULL, 16)) {
+    if (there && mark != (uint32_t)strtoul(name + n - tail + 1, NULL, 16)) {
         static atomic_uint lines;
         if (atomic_fetch_add(&lines, 1) < 20)
             printf("Runtime: %s/%s is left from an earlier save, but the save has changed since; both stay as they are\n", save, name);
@@ -77,23 +81,6 @@ static inline int save_ready_finish(const char *folder, const char *name) {
     if (host_rename(ready, target, 1) && host_presence(ready)) return EACCES;
     printf("Runtime: save data '%s': the content that was waiting is in place now (%.*s)\n", save, (int)(n - tail), name);
     return 0;
-}
-/* Remembers one for the end of the process. NULL: tries each of them once; the next start does it otherwise. */
-static inline void save_ready_later(const char *ready) {
-    static char waiting[16][1100];
-    static atomic_uint count;
-    if (ready) {
-        const unsigned n = atomic_fetch_add(&count, 1);
-        if (n < 16) snprintf(waiting[n], sizeof(waiting[n]), "%s", ready);
-        return;
-    }
-    for (unsigned n = 0; n < 16 && n < atomic_load(&count); ++n) {
-        char *slash = strrchr(waiting[n], '/');
-        if (!slash) continue;
-        *slash = 0;
-        save_ready_finish(waiting[n], slash + 1);
-        *slash = '/';
-    }
 }
 /* For dir_list(), when a save is opened for writing. */
 static inline int save_new_remove(void *folder, const char *name, unsigned char type) {
@@ -124,10 +111,40 @@ static inline int save_replace_begin(const char *path, int flags, SaveReplace **
     *out = r;
     return 0;
 }
-/* Closes h and frees r. No lock may be held: this waits up to a second for another program, two if it holds the new file.
+/* 0: on the drive, or the drive can't tell (some network and virtual ones don't know the request). -1: it failed.
+ * Not by _commit(): that one does not pass on why. */
+static inline int save_flush(int h) {
+#ifdef _WIN32
+    if (FlushFileBuffers((HANDLE)_get_osfhandle(h))) return 0;
+    const int error = (int)GetLastError(), unknown = error == ERROR_INVALID_FUNCTION || error == ERROR_NOT_SUPPORTED;
+#else
+    if (!fsync(h)) return 0;
+    const int error = errno, unknown = error == EINVAL || error == ENOTSUP;
+#endif
+    static atomic_int told;
+    if (!unknown) printf("Runtime: a save could NOT be flushed to the drive (error %d)\n", error);
+    else if (!atomic_exchange(&told, 1)) printf("Runtime: the drive with the saves can't be told to flush (error %d); saving goes on without\n", error);
+    return unknown ? 0 : -1;
+}
+/* The new file is complete, but somebody holds it, most likely a virus scanner: this waits longer than for the old one,
+ * 8 seconds with the last round. With the second before and the title after it that is still less than closing waits. */
+static inline int save_keep(const char *temp, const char *ready) {
+#ifdef _WIN32
+    const long long began = host_clock_ms();
+    while (host_rename(temp, ready, HOST_TRIES)) {
+        const DWORD error = GetLastError();
+        if (error != ERROR_ACCESS_DENIED && error != ERROR_SHARING_VIOLATION && error != ERROR_LOCK_VIOLATION) return -1;
+        if (host_clock_ms() - began >= SAVE_READY_MS) return -1;
+    }
+    return 0;
+#else
+    return host_rename(temp, ready, 1);
+#endif
+}
+/* Closes h and frees r. No lock may be held: this waits up to a second for the old file, and longer for the new one.
  * 0: the new file is in place. 1: it is complete and waits. -1: the old one stays, the new one is gone. */
 static inline int save_replace_end(SaveReplace *r, int h, int failed) {
-    if (!failed && fsync(h)) failed = 1;
+    if (!failed && save_flush(h)) failed = 1;
     if (close(h)) failed = 1;
     SAVE_STEP("flushed");
     const uint32_t mark = failed ? 0 : save_mark(r->target);
@@ -138,10 +155,8 @@ static inline int save_replace_end(SaveReplace *r, int h, int failed) {
         SAVE_STEP("renamed");
         remove(ready); /* an earlier one that waited for the same old file */
         result = 0;
-    } else if (mark && !host_rename(r->temp, ready, HOST_TRIES)) {
-        save_ready_later(ready);
-        result = 1;
-    } else remove(r->temp);
+    } else if (mark && !save_keep(r->temp, ready)) result = 1;
+    else remove(r->temp);
     free(r);
     return result;
 }

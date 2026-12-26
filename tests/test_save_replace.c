@@ -1,8 +1,9 @@
 /* A save that is being written must never destroy the old one: not by an end in the middle, by a write that fails, by a
  * full drive, or by another program that holds the file.
  *     save-replace-test <new folder>         every check has to pass
- *     save-replace-test <new folder> old     writes in place, as before (BB_SAVE_REPLACE=0): every test has to FAIL
- * The second way shows that the tests can see the fault. Runs itself again as the game that ends in the middle. */
+ *     save-replace-test <new folder> old     writes in place, as before (BB_SAVE_REPLACE=0): the tests have to FAIL
+ * In the second way a DAMAGE test has to see real damage: content lost, half or mixed, or a title that isn't its own. A
+ * SWITCH test only shows that it notices the switch. Runs itself again as the game that ends in the middle. */
 #define _GNU_SOURCE
 #include "../src/runtime.h"
 #include "../src/dir_list.h"
@@ -56,12 +57,37 @@ static void reached(const char *step) {
     _exit(9);
 #endif
 }
-static int write_ms = 300; /* the test does not wait as long as a game */
+/* What the drive answers to a flush, how often it was asked, and how often while the old file was still in place. */
+static int flush_error;
+static atomic_int flushes, flushes_in_time;
+static void note_flush(void);
+#ifdef _WIN32
+static BOOL faulty_flush(HANDLE h) {
+    note_flush();
+    if (flush_error) { SetLastError((DWORD)flush_error); return FALSE; }
+    return FlushFileBuffers(h);
+}
+#define FlushFileBuffers faulty_flush
+enum { FLUSH_BROKEN = ERROR_IO_DEVICE, FLUSH_UNKNOWN = ERROR_INVALID_FUNCTION, FLUSH_UNKNOWN_TOO = ERROR_NOT_SUPPORTED };
+#else
+static int faulty_flush(int h) {
+    note_flush();
+    if (flush_error) { errno = flush_error; return -1; }
+    return fsync(h);
+}
+#define fsync faulty_flush
+enum { FLUSH_BROKEN = EIO, FLUSH_UNKNOWN = EINVAL, FLUSH_UNKNOWN_TOO = ENOTSUP };
+#endif
+static int write_ms = 300, ready_ms = 7000; /* the test does not wait as long as a game */
+#define SAVE_READY_MS ready_ms
 #define SAVE_WRITE_MS write_ms
 #define SAVE_STEP(step) reached(step)
 #define write faulty_write
 #include "../src/runtime_file.c"
 #undef write
+#ifndef _WIN32
+#undef fsync
+#endif
 #define lock save_lock
 #define exports save_exports
 #include "../src/runtime_savedata.c"
@@ -76,10 +102,12 @@ uintptr_t runtime_lookup(const RuntimeExport *table, size_t count, const char *n
     return 0;
 }
 
-static int bad, old_way;
+static int bad, damage, old_way;
 #define CHECK(condition) do { if (!(condition)) { ++bad; \
     if (!old_way) fprintf(stderr, "Save replacement regression, line %d: %s\n", __LINE__, #condition); \
 } } while (0)
+/* If this fails, the player has lost something. */
+#define WHOLE(condition) do { const int before = bad; CHECK(condition); damage += bad > before; } while (0)
 /* Without this the test itself is worth nothing. */
 #define NEED(condition) do { if (!(condition)) { \
     fprintf(stderr, "Save replacement test can't run, line %d: %s\n", __LINE__, #condition); exit(2); \
@@ -128,19 +156,27 @@ static int picture_is(const char *save, const char *text) {
 static int is(const char *save, char letter, const char *title) {
     return holds(save, FIRST_FILE, letter) && title_is(save, title) && picture_is(save, title);
 }
-typedef struct { const char *end; int count; } Left;
+typedef struct { const char *end; int count; char name[64]; } Left;
 static int left_entry(void *context, const char *name, unsigned char type) {
     (void)type;
     Left *l = context;
-    l->count += save_ends(name, l->end);
+    if (!save_ends(name, l->end)) return 0;
+    ++l->count;
+    snprintf(l->name, sizeof(l->name), "%s", name);
     return 0;
 }
-static int left(const char *save, const char *end) {
+static Left left_overs(const char *save, const char *end) {
     char path[1000];
     at(path, sizeof(path), save, "");
-    Left l = {end, 0};
+    Left l = {.end = end};
     NEED(!dir_list(path, left_entry, &l));
-    return l.count;
+    return l;
+}
+static int left(const char *save, const char *end) { return left_overs(save, end).count; }
+static const char *flush_save;
+static void note_flush(void) {
+    atomic_fetch_add(&flushes, 1);
+    if (flush_save && holds(flush_save, FIRST_FILE, 'a') && left(flush_save, ".new") == 1) atomic_fetch_add(&flushes_in_time, 1);
 }
 
 /* The game as its save code was read: open, write in parts, close; title, picture and unmount follow in any case, and
@@ -157,6 +193,11 @@ static int64_t game_opens(const MountResult *mounted, const char *file) {
     const int64_t fd = runtime_file_open(guest, 0x601, 0777);
     if (fd >= 0) { do_fcntl((int)fd, 4, 4); reached("opened"); }
     return fd;
+}
+static int64_t game_opens_to_read(const MountResult *mounted) {
+    char guest[64];
+    snprintf(guest, sizeof(guest), "%.16s/%s", mounted->point.data, FIRST_FILE);
+    return runtime_file_open(guest, 0, 0);
 }
 static int64_t game_writes(int64_t fd, char letter, int parts) {
     char part[PART];
@@ -220,6 +261,11 @@ static int refused(const char *save, uint32_t mode) {
     if (!error) save_umount(&mounted.point);
     return error == ERR_INTERNAL;
 }
+/* One complete save waits, with nothing but this letter. */
+static int waits(const char *save, char letter) {
+    const Left ready = left_overs(save, ".ready");
+    return ready.count == 1 && holds(save, ready.name, letter);
+}
 /* Another program: with FILE_SHARE_READ the file can be read, but not be written or replaced. */
 static HANDLE hold(const char *save, const char *file, DWORD share) {
     char path[1000];
@@ -228,12 +274,15 @@ static HANDLE hold(const char *save, const char *file, DWORD share) {
 }
 static void let_go(HANDLE held) { if (held != INVALID_HANDLE_VALUE) CloseHandle(held); }
 static atomic_int released;
-static void *release_soon(void *held) { Sleep(500); atomic_store(&released, 1); CloseHandle(held); return NULL; }
-static void deny_new_files(const char *save, int on) {
+static DWORD release_ms = 500;
+static void *release_soon(void *held) { Sleep(release_ms); atomic_store(&released, 1); let_go(held); return NULL; }
+/* Takes rights away from the folder of a save, or a file in it ("/NAME"). NULL gives them back. */
+static void deny(const char *save, const char *rest, const char *rights) {
     char path[1000], command[1200];
-    at(path, sizeof(path), save, "");
+    at(path, sizeof(path), save, rest);
     for (char *p = path; *p; ++p) if (*p == '/') *p = 92; /* a backslash */
-    snprintf(command, sizeof(command), "icacls \"%s\" %s >nul", path, on ? "/deny *S-1-1-0:(WD)" : "/remove:d *S-1-1-0");
+    if (rights) snprintf(command, sizeof(command), "icacls \"%s\" /deny *S-1-1-0:(%s) >nul", path, rights);
+    else snprintf(command, sizeof(command), "icacls \"%s\" /remove:d *S-1-1-0 >nul", path);
     NEED(!system(command));
 }
 #endif
@@ -244,8 +293,10 @@ static void untouched_until_complete(void) {
     MountResult mounted;
     NEED(!mount_save("SETT01", 2, &mounted));
     const int64_t fd = game_opens(&mounted, FIRST_FILE);
-    CHECK(fd >= 0 && is("SETT01", 'a', "first"));
-    CHECK(!game_writes(fd, 'b', PARTS - 1) && is("SETT01", 'a', "first"));
+    CHECK(fd >= 0);
+    WHOLE(is("SETT01", 'a', "first"));
+    CHECK(!game_writes(fd, 'b', PARTS - 1));
+    WHOLE(is("SETT01", 'a', "first"));
     CHECK(!game_writes(fd, 'b', 1));
     CHECK(!runtime_file_close((int)fd) && holds("SETT01", FIRST_FILE, 'b'));
     game_ends(&mounted, "second");
@@ -263,7 +314,8 @@ static void failed_writes(void) {
         const int64_t told = game_saves(save, 'b', "second");
         set_fault(0, 0, 0, 0);
         CHECK(faults[i].half ? told == PART / 2 : told == -ENOSPC); /* as before: only "disk full" ends the game's loop */
-        CHECK(is(save, 'a', "first") && !left(save, ".new") && !left(save, ".ready"));
+        WHOLE(is(save, 'a', "first"));
+        CHECK(!left(save, ".new") && !left(save, ".ready"));
         CHECK(!game_saves(save, 'c', "third") && is(save, 'c', "third"));
         /* It fails for a moment only: nobody notices. */
         set_fault(EACCES, 0, 1, 2);
@@ -280,7 +332,7 @@ static void hard_ends(void) {
         NEED(!game_saves(save, 'a', "first"));
         CHECK(child("save", steps[i], save) == 9);
         restart();
-        CHECK(holds(save, FIRST_FILE, i == 3 ? 'b' : 'a') && title_is(save, "first"));
+        WHOLE(holds(save, FIRST_FILE, i == 3 ? 'b' : 'a') && title_is(save, "first"));
         CHECK(left(save, ".new") == (i < 3) && opens_for_reading(save));
         CHECK(!game_saves(save, 'c', "third") && is(save, 'c', "third") && !left(save, ".new"));
     }
@@ -298,26 +350,28 @@ static void left_open(void) {
         set_fault(0, 0, 0, 0);
         if (failing) game_ends(&mounted, "second");
         else CHECK(!save_umount(&mounted.point));
-        CHECK(is(save, 'a', "first") && !left(save, ".new"));
+        WHOLE(is(save, 'a', "first"));
+        CHECK(!left(save, ".new"));
         CHECK(runtime_file_lseek((int)fd, 0, 0) == -EBADF && runtime_file_write((int)fd, "x", 1) == -EBADF);
         CHECK(!runtime_file_close((int)fd));
         CHECK(!game_saves(save, 'c', "third") && is(save, 'c', "third"));
     }
 }
-/* Two files in one save, and the second one fails: each file is whole, the save keeps its title. */
+/* Two files in one save. One fails, the other one goes well after it: that one is no comfort, the save keeps its title. */
 static void two_files(void) {
     for (int round = 0; round < 2; ++round) {
         MountResult mounted;
         NEED(!mount_save("FRAN01", MODE_CREATE2, &mounted));
-        int64_t fd = game_opens(&mounted, FIRST_FILE);
-        CHECK(!game_writes(fd, round ? 'b' : 'a', PARTS) && !runtime_file_close((int)fd));
-        fd = game_opens(&mounted, "SAVE_001.dat");
+        int64_t fd = game_opens(&mounted, "SAVE_001.dat");
         if (round) set_fault(ENOSPC, 0, 1, 1000000);
         CHECK(game_writes(fd, round ? 'b' : 'a', PARTS) == (round ? -ENOSPC : 0) && !runtime_file_close((int)fd));
         set_fault(0, 0, 0, 0);
+        fd = game_opens(&mounted, FIRST_FILE);
+        CHECK(!game_writes(fd, round ? 'b' : 'a', PARTS) && !runtime_file_close((int)fd));
         game_ends(&mounted, round ? "second" : "first");
     }
-    CHECK(is("FRAN01", 'b', "first") && holds("FRAN01", "SAVE_001.dat", 'a') && !left("FRAN01", ".new"));
+    WHOLE(holds("FRAN01", "SAVE_001.dat", 'a') && title_is("FRAN01", "first"));
+    CHECK(holds("FRAN01", FIRST_FILE, 'b') && picture_is("FRAN01", "first") && !left("FRAN01", ".new"));
 }
 /* A save that never was complete: no half file. It has no old title, so it gets the new one, as before. */
 static void new_save_fails(void) {
@@ -326,25 +380,20 @@ static void new_save_fails(void) {
     set_fault(0, 0, 0, 0);
     char path[1000];
     at_file(path, sizeof(path), "ROST01", FIRST_FILE);
-    CHECK(!host_presence(path) && !left("ROST01", ".new") && title_is("ROST01", "first"));
+    WHOLE(!host_presence(path));
+    CHECK(!left("ROST01", ".new") && title_is("ROST01", "first"));
     CHECK(!game_saves("ROST01", 'b', "second") && is("ROST01", 'b', "second"));
 }
-/* The window is closed while a write is tried again: not finished in time, given up in time. And one that waits for
- * another program is put in place when the game is closed. */
+/* The window is closed while a write is tried again: not finished in time, given up in time. */
 static void closing(void) {
-    const char *const ways[] = {"tooslow", "givenup",
-#ifdef _WIN32
-        "waiting",
-#endif
-    };
-    for (size_t i = 0; i < sizeof(ways) / sizeof(*ways); ++i) {
+    const char *const ways[] = {"tooslow", "givenup"};
+    for (int i = 0; i < 2; ++i) {
         char save[16];
-        snprintf(save, sizeof(save), "SLID0%d", (int)i);
+        snprintf(save, sizeof(save), "SLID0%d", i);
         NEED(!game_saves(save, 'a', "first"));
         CHECK(child("close", ways[i], save) == 3);
         restart();
-        if (i < 2) CHECK(is(save, 'a', "first"));
-        else CHECK(is(save, 'b', "second") && !left(save, ".ready"));
+        WHOLE(is(save, 'a', "first"));
         CHECK(!game_saves(save, 'c', "third") && is(save, 'c', "third") && !left(save, ".new"));
     }
 }
@@ -360,6 +409,51 @@ static void switched_off(void) {
     game_ends(&mounted, "second");
     write_in_place(0);
     CHECK(is("CTEAM01", 'b', "second"));
+}
+/* The first try fails, the game opens the file again in the same mount, and that goes well: the title is the new one. */
+static void failed_then_good(void) {
+    NEED(!game_saves("SETT02", 'a', "first"));
+    MountResult mounted;
+    NEED(!mount_save("SETT02", 2, &mounted));
+    int64_t fd = game_opens(&mounted, FIRST_FILE);
+    set_fault(ENOSPC, 0, 1, 1000000);
+    CHECK(game_writes(fd, 'b', PARTS) == -ENOSPC && !runtime_file_close((int)fd));
+    set_fault(0, 0, 0, 0);
+    WHOLE(is("SETT02", 'a', "first"));
+    fd = game_opens(&mounted, FIRST_FILE);
+    CHECK(!game_writes(fd, 'b', PARTS) && !runtime_file_close((int)fd));
+    game_ends(&mounted, "second");
+    CHECK(is("SETT02", 'b', "second"));
+}
+/* The new file is flushed once, before it takes the old one's place. A flush that fails is a failed save; a drive that
+ * does not know the request is not. */
+static void flushing(void) {
+    NEED(!game_saves("SETT03", 'a', "first"));
+    atomic_store(&flushes, 0); atomic_store(&flushes_in_time, 0);
+    flush_save = "SETT03";
+    CHECK(!game_saves("SETT03", 'b', "second") && is("SETT03", 'b', "second"));
+    flush_save = NULL;
+    CHECK(atomic_load(&flushes) == 1 && atomic_load(&flushes_in_time) == 1);
+    flush_error = FLUSH_BROKEN;
+    CHECK(!game_saves("SETT03", 'c', "third") && is("SETT03", 'b', "second") && !left("SETT03", ".new") && !left("SETT03", ".ready"));
+    flush_error = FLUSH_UNKNOWN;
+    CHECK(!game_saves("SETT03", 'd', "fourth") && is("SETT03", 'd', "fourth"));
+    flush_error = FLUSH_UNKNOWN_TOO;
+    CHECK(!game_saves("SETT03", 'e', "fifth") && is("SETT03", 'e', "fifth"));
+    flush_error = 0;
+}
+/* The game forgets a file it was reading: it must not stand in the way of the next save. */
+static void read_left_open(void) {
+    NEED(!game_saves("SETT04", 'a', "first"));
+    MountResult mounted;
+    char byte;
+    NEED(!mount_save("SETT04", MODE_RDONLY, &mounted));
+    const int64_t fd = game_opens_to_read(&mounted);
+    NEED(fd >= 0);
+    CHECK(runtime_file_read((int)fd, &byte, 1) == 1 && !save_umount(&mounted.point));
+    CHECK(runtime_file_read((int)fd, &byte, 1) == -EBADF && runtime_file_lseek((int)fd, 0, 0) == -EBADF);
+    CHECK(!game_saves("SETT04", 'b', "second") && is("SETT04", 'b', "second") && !left("SETT04", ".ready"));
+    CHECK(files[fd].used && !runtime_file_close((int)fd));
 }
 #ifdef _WIN32
 /* Another program holds the old file for half a second: the game writes at once, and closing waits. */
@@ -389,7 +483,7 @@ static void held_long(void) {
         NEED(held != INVALID_HANDLE_VALUE);
         CHECK(!game_saves(save, 'b', "second") && holds(save, FIRST_FILE, 'a') && left(save, ".ready") == 1 && !left(save, ".new"));
         CHECK(refused(save, 2) && (same_session || refused(save, MODE_RDONLY)));
-        CHECK(holds(save, FIRST_FILE, 'a') && left(save, ".ready") == 1);
+        CHECK(game_saves(save, 'x', "no") == ERR_INTERNAL && holds(save, FIRST_FILE, 'a') && waits(save, 'b'));
         let_go(held);
         if (!same_session) restart();
         MountResult mounted;
@@ -399,7 +493,63 @@ static void held_long(void) {
         CHECK(!game_saves(save, 'c', "third") && is(save, 'c', "third"));
     }
 }
-/* The new file itself is held: it can get neither name, so the save has failed. */
+/* The holder lets others write into the file, but not replace it. */
+static void holder_shares_writing(void) {
+    NEED(!game_saves("CARR12", 'a', "first"));
+    MountResult mounted;
+    NEED(!mount_save("CARR12", 2, &mounted));
+    HANDLE held = hold("CARR12", FIRST_FILE, FILE_SHARE_READ | FILE_SHARE_WRITE);
+    NEED(held != INVALID_HANDLE_VALUE);
+    const int64_t fd = game_opens(&mounted, FIRST_FILE);
+    CHECK(!game_writes(fd, 'b', PARTS - 1));
+    WHOLE(is("CARR12", 'a', "first"));
+    CHECK(!game_writes(fd, 'b', 1) && !runtime_file_close((int)fd) && waits("CARR12", 'b'));
+    game_ends(&mounted, "second");
+    let_go(held);
+    CHECK(opens_for_reading("CARR12") && is("CARR12", 'b', "second") && !left("CARR12", ".ready"));
+}
+/* A virus scanner opens the new file as soon as it is there and keeps it for two and a half seconds. */
+static void new_one_held_shortly(void) {
+    NEED(!game_saves("CPLY02", 'a', "first"));
+    MountResult mounted;
+    NEED(!mount_save("CPLY02", 2, &mounted));
+    const int64_t fd = game_opens(&mounted, FIRST_FILE);
+    CHECK(!game_writes(fd, 'b', PARTS));
+    HANDLE held = hold("CPLY02", NEW_FILE, FILE_SHARE_READ | FILE_SHARE_WRITE);
+    CHECK(held != INVALID_HANDLE_VALUE);
+    pthread_t releaser;
+    atomic_store(&released, 0);
+    release_ms = 2500;
+    NEED(!pthread_create(&releaser, NULL, release_soon, held));
+    CHECK(!runtime_file_close((int)fd) && atomic_load(&released) && waits("CPLY02", 'b'));
+    NEED(!pthread_join(releaser, NULL));
+    release_ms = 500;
+    game_ends(&mounted, "second");
+    CHECK(opens_for_reading("CPLY02") && is("CPLY02", 'b', "second") && !left("CPLY02", ".ready"));
+}
+/* The old file is gone before the waiting one is put in place: that one is all there is. While nobody can tell whether
+ * the old one is there, nothing is done. */
+static void old_one_gone(void) {
+    char save_folder[1000], old[1000];
+    at(save_folder, sizeof(save_folder), "CARR21", "");
+    at_file(old, sizeof(old), "CARR21", FIRST_FILE);
+    NEED(!game_saves("CARR21", 'a', "first"));
+    HANDLE held = hold("CARR21", FIRST_FILE, FILE_SHARE_READ);
+    NEED(held != INVALID_HANDLE_VALUE);
+    CHECK(!game_saves("CARR21", 'b', "second") && waits("CARR21", 'b'));
+    let_go(held);
+    const Left ready = left_overs("CARR21", ".ready");
+    if (!ready.count) return;
+    deny("CARR21", "", "RD"); deny("CARR21", "/SAVE_000.dat", "RA");
+    const int seen = host_presence(old), result = save_ready_finish(save_folder, ready.name);
+    deny("CARR21", "", NULL); deny("CARR21", "/SAVE_000.dat", NULL); /* the folder first: icacls has to find the file */
+    NEED(seen == -1);
+    CHECK(result == EACCES && holds("CARR21", FIRST_FILE, 'a') && waits("CARR21", 'b'));
+    NEED(!remove(old));
+    restart();
+    CHECK(opens_for_reading("CARR21") && is("CARR21", 'b', "second") && !left("CARR21", ".ready"));
+}
+/* The new file itself is held for too long: it can get neither name, so the save has failed. */
 static void new_one_held(void) {
     NEED(!game_saves("CPLY01", 'a', "first"));
     MountResult mounted;
@@ -407,7 +557,9 @@ static void new_one_held(void) {
     const int64_t fd = game_opens(&mounted, FIRST_FILE);
     CHECK(!game_writes(fd, 'b', PARTS));
     HANDLE held = hold("CPLY01", NEW_FILE, FILE_SHARE_READ | FILE_SHARE_WRITE);
+    ready_ms = 500;
     CHECK(held != INVALID_HANDLE_VALUE && !runtime_file_close((int)fd));
+    ready_ms = 7000;
     let_go(held);
     game_ends(&mounted, "second");
     CHECK(is("CPLY01", 'a', "first") && !left("CPLY01", ".ready"));
@@ -429,22 +581,7 @@ static void backup_restored(void) {
     MountResult mounted;
     NEED(!mount_save("CARR20", MODE_RDONLY, &mounted));
     CHECK(holds("CARR20", FIRST_FILE, 'c') && left("CARR20", ".ready") == 1);
-    /* What is left over is not in the game's own list of the folder. */
-    const int64_t fd = runtime_file_open(mounted.point.data, 0x20000, 0);
-    char entries[4096];
-    const int64_t size = runtime_file_getdents((int)fd, entries, sizeof(entries), NULL);
-    NEED(fd >= 0 && size > 0);
-    int there = 0, beside = 0;
-    for (int64_t i = 0; i < size;) {
-        uint16_t length;
-        memcpy(&length, entries + i + 4, 2);
-        NEED(length);
-        there += !strcmp(entries + i + 8, FIRST_FILE);
-        beside += save_left_over(entries + i + 8);
-        i += length;
-    }
-    CHECK(there == 1 && !beside);
-    CHECK(!runtime_file_close((int)fd) && !save_umount(&mounted.point));
+    CHECK(!save_umount(&mounted.point));
     CHECK(!game_saves("CARR20", 'd', "fourth") && is("CARR20", 'd', "fourth"));
 }
 /* Settings, then a career, while the settings still wait for another program. */
@@ -479,7 +616,8 @@ static void two_kinds(void) {
 /* A left-over that another program holds closes no good save, and the next save finds another name. */
 static void left_over_locked(void) {
     NEED(!game_saves("CARR40", 'a', "first"));
-    CHECK(child("save", "half", "CARR40") == 9 && holds("CARR40", FIRST_FILE, 'a'));
+    CHECK(child("save", "half", "CARR40") == 9);
+    WHOLE(holds("CARR40", FIRST_FILE, 'a'));
     HANDLE held = hold("CARR40", NEW_FILE, 0);
     CHECK(held != INVALID_HANDLE_VALUE);
     restart();
@@ -493,12 +631,13 @@ static void write_protected(void) {
     NEED(!game_saves("SETT50", 'a', "first") && !game_saves("SETT51", 'a', "first"));
     at_file(path, sizeof(path), "SETT50", FIRST_FILE);
     NEED(SetFileAttributesA(path, FILE_ATTRIBUTE_READONLY));
-    CHECK(game_saves("SETT50", 'b', "second") == -EACCES && is("SETT50", 'a', "first") && !left("SETT50", ".new"));
+    CHECK(game_saves("SETT50", 'b', "second") == -EACCES && !left("SETT50", ".new"));
+    WHOLE(is("SETT50", 'a', "first")); /* the old way gave the old content the new title */
     NEED(SetFileAttributesA(path, FILE_ATTRIBUTE_NORMAL));
     CHECK(!game_saves("SETT50", 'c', "third") && is("SETT50", 'c', "third"));
-    deny_new_files("SETT51", 1);
+    deny("SETT51", "", "WD");
     const int64_t told = game_saves("SETT51", 'b', "second");
-    deny_new_files("SETT51", 0);
+    deny("SETT51", "", NULL);
     CHECK(told == -EACCES && is("SETT51", 'a', "first"));
     CHECK(!game_saves("SETT51", 'c', "third") && is("SETT51", 'c', "third"));
 }
@@ -530,16 +669,6 @@ static void long_path(void) {
 static void *child_saves(void *save) { game_saves(save, 'b', "second"); return NULL; }
 static int run_child(const char *what, const char *how, char *save) {
     if (!strcmp(what, "save")) { end_at = how; return game_saves(save, 'b', "second") ? 5 : 0; }
-#ifdef _WIN32
-    if (!strcmp(how, "waiting")) {
-        HANDLE held = hold(save, FIRST_FILE, FILE_SHARE_READ);
-        NEED(held != INVALID_HANDLE_VALUE);
-        if (game_saves(save, 'b', "second") || left(save, ".ready") != 1) return 5;
-        let_go(held);
-        if (runtime_finish_writing(4000, NULL) < 0) return 6;
-        _Exit(3);
-    }
-#endif
     const int slow = !strcmp(how, "tooslow");
     write_ms = slow ? 5000 : 300;
     set_fault(EACCES, 0, 1, 1000000);
@@ -549,14 +678,18 @@ static int run_child(const char *what, const char *how, char *save) {
     if (runtime_finish_writing(slow ? 300 : 4000, NULL) != (slow ? -1 : 1)) return 6;
     _Exit(3);
 }
-static const struct { const char *name; void (*run)(void); int new_way_only; } tests[] = {
-    {"untouched until complete", untouched_until_complete, 0}, {"failed writes", failed_writes, 0}, {"hard ends", hard_ends, 0},
-    {"left open", left_open, 0}, {"two files", two_files, 0}, {"new save fails", new_save_fails, 0}, {"closing", closing, 0},
-    {"switched off", switched_off, 1},
+/* What the old way of writing shows in a test; NEITHER: the switch makes no difference there, or is the test itself. */
+enum { DAMAGE, SWITCH, NEITHER };
+static const struct { const char *name; void (*run)(void); int shows; } tests[] = {
+    {"untouched until complete", untouched_until_complete, DAMAGE}, {"failed writes", failed_writes, DAMAGE},
+    {"hard ends", hard_ends, DAMAGE}, {"left open", left_open, DAMAGE}, {"two files", two_files, DAMAGE},
+    {"new save fails", new_save_fails, DAMAGE}, {"closing", closing, DAMAGE}, {"failed, then good", failed_then_good, DAMAGE},
+    {"flushing", flushing, SWITCH}, {"read left open", read_left_open, NEITHER}, {"switched off", switched_off, NEITHER},
 #ifdef _WIN32
-    {"held shortly", held_shortly, 0}, {"held long", held_long, 0}, {"new one held", new_one_held, 0},
-    {"backup restored", backup_restored, 0}, {"two kinds", two_kinds, 0}, {"left-over locked", left_over_locked, 0},
-    {"write-protected", write_protected, 0}, {"long path", long_path, 0},
+    {"held shortly", held_shortly, SWITCH}, {"held long", held_long, SWITCH}, {"holder shares writing", holder_shares_writing, DAMAGE},
+    {"new one held shortly", new_one_held_shortly, SWITCH}, {"new one held", new_one_held, SWITCH},
+    {"old one gone", old_one_gone, SWITCH}, {"backup restored", backup_restored, SWITCH}, {"two kinds", two_kinds, SWITCH},
+    {"left-over locked", left_over_locked, DAMAGE}, {"write-protected", write_protected, DAMAGE}, {"long path", long_path, SWITCH},
 #endif
 };
 int main(int argc, char **argv) {
@@ -574,12 +707,13 @@ int main(int argc, char **argv) {
     write_in_place(old_way);
     int wrong = 0, count = 0;
     for (size_t i = 0; i < sizeof(tests) / sizeof(*tests); ++i) {
-        if (old_way && tests[i].new_way_only) continue;
-        bad = 0;
+        if (old_way && tests[i].shows == NEITHER) continue;
+        bad = damage = 0;
         restart();
         tests[i].run();
-        const int right = old_way ? bad > 0 : !bad;
-        fprintf(stderr, "%s: %s, %d checks failed%s\n", right ? "right" : "WRONG", tests[i].name, bad, old_way ? " (they have to)" : "");
+        const int right = !old_way ? !bad : tests[i].shows == DAMAGE ? damage > 0 : bad > 0;
+        fprintf(stderr, "%s: %s, %d checks failed%s\n", right ? "right" : "WRONG", tests[i].name, bad,
+                !old_way ? "" : tests[i].shows == DAMAGE ? ", with real damage" : ", it only notices the switch");
         wrong += !right; ++count;
     }
     if (!old_way && atomic_load(&changes_running)) { fprintf(stderr, "WRONG: a change is still counted, closing would wait for it\n"); ++wrong; }

@@ -63,7 +63,7 @@ _Static_assert(sizeof(SearchCond)==64 && sizeof(SearchResult)==56,"dir name sear
 static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
 static int initialized;
 static char title_id[16]="UNKNOWN";
-static struct { int used, writable, existing, failed; char host[700], meta[700]; } slots[SLOTS]; /* failed: a file of it could not be written to its end */
+static struct { int used, writable, existing; uint64_t failed[8]; char host[700], meta[700]; } slots[SLOTS]; /* failed: files that could not be written to their end */
 static char memory_path[720];
 static uint64_t memory_size;
 static size_t mounts_done, memory_writes;
@@ -317,7 +317,7 @@ static int32_t mount_now(int32_t user, const char *title, const DirName *dir, ui
     slots[slot].used=1;
     slots[slot].writable=!(mode & MODE_RDONLY);
     slots[slot].existing=exists;
-    slots[slot].failed=0;
+    memset(slots[slot].failed,0,sizeof(slots[slot].failed));
     snprintf(slots[slot].host,sizeof(slots[slot].host),"%s",host);
     snprintf(slots[slot].meta,sizeof(slots[slot].meta),"%s",meta);
     memset(result,0,sizeof(*result));
@@ -352,6 +352,12 @@ static int slot_of(const MountPoint *point) {
     int slot=atoi(point->data+9);
     return slot>=0 && slot<SLOTS && slots[slot].used ? slot : -1;
 }
+/* A file that is written well after all has not failed any more; that says nothing about the others in the save. */
+static void note_written(uint64_t failed[8], const char *guest, int bad) {
+    uint64_t key; given_up_slot(guest,&key);
+    for (int i=0;i<8;++i) if (failed[i]==key) failed[i]=0;
+    for (int i=0;bad && i<8;++i) if (!failed[i]) { failed[i]=key; bad=0; }
+}
 /* From the file layer, for a file in an open save. 1 refuses. */
 static int save_file_told(const char *guest, int what) {
     char point[sizeof(MountPoint)]={0}, host[700];
@@ -362,9 +368,9 @@ static int save_file_told(const char *guest, int what) {
     pthread_mutex_lock(&lock);
     int slot=slot_of((const MountPoint *)point);
     if (slot>=0) snprintf(host,sizeof(host),"%s",slots[slot].host);
-    if (slot>=0 && what==SAVE_FILE_FAILED) slots[slot].failed=1;
+    if (slot>=0 && what>=SAVE_FILE_FAILED) note_written(slots[slot].failed,guest,what==SAVE_FILE_FAILED);
     pthread_mutex_unlock(&lock);
-    if (slot<0 || what==SAVE_FILE_FAILED) return 0;
+    if (slot<0 || what>=SAVE_FILE_FAILED) return 0;
     if (what==SAVE_FILE_ASK) return save_state(host,-1)==SAVE_CLOSED;
     printf("Runtime: %s could NOT be read\n",guest);
     save_not_read(host,1);
@@ -383,7 +389,11 @@ static ABI int32_t save_umount(const MountPoint *point) {
     return slot>=0 ? 0 : ERR_NOT_FOUND;
 }
 /* The game gives a failed save its new title and picture all the same: old content would look like the newest save. */
-static int keeps_title(int slot) { return slots[slot].failed && slots[slot].existing; }
+static int keeps_title(int slot) {
+    uint64_t any=0;
+    for (int i=0;i<8;++i) any|=slots[slot].failed[i];
+    return any && slots[slot].existing;
+}
 static ABI int32_t save_set_param(const MountPoint *point, uint32_t type, const void *buffer, uint64_t size) {
     if (!initialized) return ERR_NOT_INITIALIZED;
     if (!buffer) return ERR_PARAMETER;
