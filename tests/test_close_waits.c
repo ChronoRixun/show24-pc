@@ -118,7 +118,10 @@ int main(int argc, char **argv) {
             snprintf(command, sizeof(command), "\"%s\" \"%s\" %s %s", argv[0], argv[1], kinds[i], hard ? "hard" : "wait");
 #endif
             CHECK(!system(command));
-            const long long size = names[i] ? size_of(argv[1], names[i]) : 0;
+            /* A save is written beside the old one, so the half one is there. */
+            const char *name = hard && !i ? "savedata/1/CUSA35521/MTO01/SAVE_000.dat.new" : names[i];
+            if (hard && !i) CHECK(size_of(argv[1], names[i]) == -1);
+            const long long size = name ? size_of(argv[1], name) : 0;
             fprintf(stderr, "%s, %s: %lld bytes\n", kinds[i], hard ? "ended hard" : "closed", size);
             if (names[i]) CHECK(hard ? size >= 0 && size < whole : size == whole);
         }

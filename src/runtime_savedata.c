@@ -8,6 +8,7 @@
 #include "runtime.h"
 #include "dir_list.h"
 #include "host_path.h"
+#include "save_replace.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -62,7 +63,7 @@ _Static_assert(sizeof(SearchCond)==64 && sizeof(SearchResult)==56,"dir name sear
 static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
 static int initialized;
 static char title_id[16]="UNKNOWN";
-static struct { int used, writable; char host[700], meta[700]; } slots[SLOTS];
+static struct { int used, writable, existing, failed; char host[700], meta[700]; } slots[SLOTS]; /* failed: a file of it could not be written to its end */
 static char memory_path[720];
 static uint64_t memory_size;
 static size_t mounts_done, memory_writes;
@@ -213,6 +214,7 @@ static ABI int32_t save_terminate(void) {
 static int content_entry(void *context, const char *name, unsigned char type) {
     (void)type;
     if (!strcmp(name,".") || !strcmp(name,"..")) return 0;
+    if (save_left_over(name)) return save_ready_finish(context,name);
     char path[1400]; struct stat st;
     if ((size_t)snprintf(path,sizeof(path),"%s/%s",(const char *)context,name)>=sizeof(path)) return 0;
     if (!stat(path,&st) && S_ISDIR(st.st_mode)) return dir_list(path,content_entry,path);
@@ -314,6 +316,8 @@ static int32_t mount_now(int32_t user, const char *title, const DirName *dir, ui
     else if (!(mode & MODE_RDONLY)) make_dirs(meta); /* copied by hand without its second folder: title and picture need it */
     slots[slot].used=1;
     slots[slot].writable=!(mode & MODE_RDONLY);
+    slots[slot].existing=exists;
+    slots[slot].failed=0;
     snprintf(slots[slot].host,sizeof(slots[slot].host),"%s",host);
     snprintf(slots[slot].meta,sizeof(slots[slot].meta),"%s",meta);
     memset(result,0,sizeof(*result));
@@ -322,6 +326,7 @@ static int32_t mount_now(int32_t user, const char *title, const DirName *dir, ui
     ++mounts_done;
     pthread_mutex_unlock(&lock);
     if (!exists) save_state(host,SAVE_GOOD); /* the game's own from the start */
+    else if (!(mode & MODE_RDONLY)) dir_list(host,save_new_remove,host);
     printf("Runtime: save data '%s' mounted at %s (%s%s)\n",dir->data,result->point.data,
            exists ? "existing" : "created",(mode & MODE_RDONLY) ? ", read-only" : "");
     return 0;
@@ -357,8 +362,9 @@ static int save_file_told(const char *guest, int what) {
     pthread_mutex_lock(&lock);
     int slot=slot_of((const MountPoint *)point);
     if (slot>=0) snprintf(host,sizeof(host),"%s",slots[slot].host);
+    if (slot>=0 && what==SAVE_FILE_FAILED) slots[slot].failed=1;
     pthread_mutex_unlock(&lock);
-    if (slot<0) return 0;
+    if (slot<0 || what==SAVE_FILE_FAILED) return 0;
     if (what==SAVE_FILE_ASK) return save_state(host,-1)==SAVE_CLOSED;
     printf("Runtime: %s could NOT be read\n",guest);
     save_not_read(host,1);
@@ -376,12 +382,19 @@ static ABI int32_t save_umount(const MountPoint *point) {
     pthread_mutex_unlock(&lock);
     return slot>=0 ? 0 : ERR_NOT_FOUND;
 }
+/* The game gives a failed save its new title and picture all the same: old content would look like the newest save. */
+static int keeps_title(int slot) { return slots[slot].failed && slots[slot].existing; }
 static ABI int32_t save_set_param(const MountPoint *point, uint32_t type, const void *buffer, uint64_t size) {
     if (!initialized) return ERR_NOT_INITIALIZED;
     if (!buffer) return ERR_PARAMETER;
     pthread_mutex_lock(&lock);
     int slot=slot_of(point);
     if (slot<0) { pthread_mutex_unlock(&lock); return ERR_NOT_MOUNTED; }
+    if (keeps_title(slot)) {
+        printf("Runtime: this save failed; it keeps its old content, title and date\n");
+        pthread_mutex_unlock(&lock);
+        return 0;
+    }
     Param p={0};
     if (type && param_unreadable(slots[slot].meta,&p)) {
         /* One new field on top of zeros would cost the save its title. The save itself is not affected. */
@@ -410,7 +423,8 @@ static ABI int32_t save_icon(const MountPoint *point, const Icon *icon) {
     pthread_mutex_lock(&lock);
     int slot=slot_of(point);
     int32_t r=ERR_NOT_MOUNTED;
-    if (slot>=0) {
+    if (slot>=0 && keeps_title(slot)) r=0;
+    else if (slot>=0) {
         char path[700]; snprintf(path,sizeof(path),"%s/icon0.png",slots[slot].meta);
         FILE *f=fopen(path,"wb");
         int written=f && fwrite(icon->buffer,1,icon->data_size,f)==icon->data_size;
