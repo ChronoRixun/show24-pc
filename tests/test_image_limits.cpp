@@ -8,6 +8,7 @@
 #include "shader_recompiler/resource.h"
 #include "video_core/amdgpu/resource.h"
 #include "video_core/texture_cache/image_info.h"
+#include "video_core/texture_cache/image_view.h"
 
 using VideoCore::ImageInfo;
 
@@ -165,6 +166,62 @@ int main() {
     CHECK(plain.guest_size == 1024 * 512 / 2 && plain.size.width == 1024 && plain.resources.layers == 1);
     const auto large = Info(Texture(4096, 4096, 4096, 1, 64, 63));
     CHECK(!Refused(large) && large.guest_size == 512 * MiB && large.resources.layers == 64);
+
+    // 2026-12-27, a player's card with 8 GB: BC7 with the number format Uint (which it doesn't have)
+    // in a macro tiled layout. The engine before this fix ends here with exit code 23.
+    auto broken = Texture(1024, 1024, 1024, 1, 1, 0, Color2D, DataFormat::FormatBc7, TileMode::Thin2DThin);
+    broken.num_format = u64(AmdGpu::NumberFormat::Uint);
+    CHECK(broken.data_format == 41 && broken.num_format == 4);
+    const auto refused = Info(broken);
+    CHECK(Refused(refused) && !Bound(refused) && refused.guest_size != 0 && refused.guest_size <= MiB);
+    CHECK(refused.guest_address == broken.Address() && Consistent(refused));
+    // The same as an array the layer clamp looks at first.
+    broken.type = u64(Color2DArray);
+    broken.depth = 8191;
+    broken.last_array = 133;
+    CHECK(Refused(Info(broken)));
+    // The same format in the layout games use stays a texture.
+    broken.tiling_index = u64(TileMode::Thin1DThin);
+    broken.depth = broken.last_array = 0;
+    CHECK(Bound(Info(broken)));
+
+    // No value of a T# stops the game: every tile mode with every format and number format, as a plain
+    // texture, a volume and with 1 to 32,768 samples, read as colour and as depth.
+    unsigned kept = 0, left_out = 0;
+    for (u32 tiling = 0; tiling < 32; ++tiling) {
+        for (u32 format = 0; format < 64; ++format) {
+            for (u32 number = 0; number < 16; ++number) {
+                for (const auto [type, last_level] : {std::pair{Color2D, 0u}, std::pair{Color3D, 3u}, std::pair{Color2DMsaa, 1u},
+                                                      std::pair{Color2DMsaa, 3u}, std::pair{Color2DMsaa, 15u}}) {
+                    auto any = Texture(256, 256, 256, 1, 8, 0, type);
+                    any.data_format = format;
+                    any.num_format = number;
+                    any.tiling_index = tiling;
+                    any.last_level = last_level;
+                    for (const bool depth : {false, true}) {
+                        Shader::ImageResource desc{};
+                        desc.is_depth = depth;
+                        const ImageInfo info{any, desc};
+                        const VideoCore::ImageViewInfo view{any, desc};
+                        (void)any.GetNumberConversion();
+                        CHECK(info.guest_size != 0 && info.guest_address == any.Address());
+                        CHECK(view.format != vk::Format::eUndefined);
+                        ++(Bound(info) ? kept : left_out);
+                    }
+                }
+            }
+        }
+    }
+    std::printf("Every kind of T#: %u kept, %u left out, none stopped\n", kept, left_out);
+    // What games use is never left out by this: each colour format in the three usual layouts.
+    for (const auto tiling : {TileMode::Thin1DThin, TileMode::Thin2DThin, TileMode::DisplayLinearAligned}) {
+        for (u32 format = 1; format <= 41; ++format) {
+            if (format == 15 || (format >= 23 && format <= 31) || (format >= 35 && tiling == TileMode::Thin2DThin)) {
+                continue;
+            }
+            CHECK(Bound(Info(Texture(256, 256, 256, 1, 1, 0, Color2D, DataFormat(format), tiling))));
+        }
+    }
 
     std::printf("Image limits: %u of %u checks passed\n", checks - failed, checks);
     return failed ? 1 : 0;

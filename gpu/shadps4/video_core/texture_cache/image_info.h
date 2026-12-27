@@ -26,6 +26,11 @@ struct ImageResource;
 
 namespace VideoCore {
 
+/// The T# itself, or a small stand-in at the same address when its values can't be a texture (a
+/// stale entry). The reason, or null, goes to *reason.
+AmdGpu::Image PossibleTexture(const AmdGpu::Image& image, bool is_depth,
+                              const char** reason = nullptr);
+
 struct ImageProperties {
     u32 is_volume : 1;
     u32 is_tiled : 1;
@@ -97,7 +102,8 @@ struct ImageInfo {
     u32 guest_size{};
     u8 bank_swizzle{};
     bool alt_tile{};
-    /// The T# described more than can be real; what is left is a small part of it.
+    /// The T# described more than can be real, or something that can't be; what is left is a small
+    /// part of it or a stand-in.
     bool oversized{};
 
     VAddr stencil_addr{};

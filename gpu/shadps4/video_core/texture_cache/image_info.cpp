@@ -115,7 +115,65 @@ ImageInfo::ImageInfo(const AmdGpu::DepthBuffer& buffer, u32 num_slices, VAddr ht
     }
 }
 
-ImageInfo::ImageInfo(const AmdGpu::Image& image, const Shader::ImageResource& desc) noexcept {
+/// Why the size and layout of a T# cannot be worked out, or null. Everything after this counts on
+/// these values and used to stop the game with an ASSERT when a stale T# broke one of them.
+static const char* WhyImpossible(const AmdGpu::Image& image, bool is_depth) {
+    using enum AmdGpu::TileMode;
+    const auto tiling = image.GetTileMode();
+    if (tiling > Thick3DXThick && tiling != DisplayLinearGeneral) {
+        return "unknown tile mode";
+    }
+    if (tiling == DisplayLinearGeneral) {
+        return "general linear layout, not supported";
+    }
+    const u32 format = static_cast<u32>(image.GetDataFmt());
+    if (format == 0 || format == 15 || (format >= 23 && format <= 31) ||
+        format > static_cast<u32>(AmdGpu::DataFormat::FormatBc7)) {
+        return "not a texture format";
+    }
+    const u32 samples = image.NumSamples();
+    if (samples > 8) {
+        return "too many samples";
+    }
+    if (AmdGpu::IsMacroTiled(AmdGpu::GetArrayMode(tiling))) {
+        // A player's Show 24 stopped here (2026-12-27): BC7 with the number format Uint.
+        if (AmdGpu::IsBlockCoded(image.GetDataFmt())) {
+            return "BC format in a macro tiled layout, not supported";
+        }
+        const bool alt = Libraries::Kernel::sceKernelIsNeoMode() && image.alt_tile_mode;
+        const auto [width, height] =
+            GetMacroTileExtents(tiling, NumBitsPerBlock(image.GetDataFmt()), samples, alt);
+        if (width == 0 || height == 0) {
+            return "no macro tile of this kind";
+        }
+    }
+    if (is_depth) {
+        const auto host = LiverpoolToVK::SurfaceFormat(image.GetDataFmt(), image.GetNumberFmt());
+        if (host != vk::Format::eR32Sfloat && host != vk::Format::eR32Uint &&
+            host != vk::Format::eR16Unorm) {
+            return "not a depth format";
+        }
+    }
+    return nullptr;
+}
+
+AmdGpu::Image PossibleTexture(const AmdGpu::Image& image, bool is_depth, const char** reason) {
+    const char* const why = WhyImpossible(image, is_depth);
+    if (reason) {
+        *reason = why;
+    }
+    if (!why) {
+        return image;
+    }
+    auto stand_in = AmdGpu::Image::Null(is_depth);
+    stand_in.base_address = image.base_address;
+    return stand_in;
+}
+
+ImageInfo::ImageInfo(const AmdGpu::Image& declared_image,
+                     const Shader::ImageResource& desc) noexcept {
+    const char* impossible = nullptr;
+    const AmdGpu::Image image = PossibleTexture(declared_image, desc.is_depth, &impossible);
     tile_mode = image.GetTileMode();
     array_mode = AmdGpu::GetArrayMode(tile_mode);
     pixel_format = LiverpoolToVK::SurfaceFormat(image.GetDataFmt(), image.GetNumberFmt());
@@ -191,6 +249,19 @@ ImageInfo::ImageInfo(const AmdGpu::Image& image, const Shader::ImageResource& de
         }
     }
     UpdateSizeWithinLimits(image.IsCube());
+    if (impossible) {
+        oversized = true; // the binding stays empty
+        static std::atomic<int> logged{0};
+        if (logged.fetch_add(1, std::memory_order_relaxed) < 32) {
+            std::printf("Texture cache: texture at 0x%llx can't be real (%s): data format %u, number "
+                        "format %u, tile mode %u, type %u, %ux%u, last level %u\n",
+                        static_cast<unsigned long long>(guest_address), impossible,
+                        u32(declared_image.data_format), u32(declared_image.num_format),
+                        u32(declared_image.tiling_index), u32(declared_image.type),
+                        u32(declared_image.width + 1), u32(declared_image.height + 1),
+                        u32(declared_image.last_level));
+        }
+    }
 }
 
 bool ImageInfo::IsCompatible(const ImageInfo& info) const {

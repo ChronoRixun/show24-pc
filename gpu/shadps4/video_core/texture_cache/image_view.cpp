@@ -54,8 +54,9 @@ bool IsViewTypeCompatible(AmdGpu::ImageType view_type, AmdGpu::ImageType image_t
     }
 }
 
-ImageViewInfo::ImageViewInfo(const AmdGpu::Image& image, const Shader::ImageResource& desc) noexcept
+ImageViewInfo::ImageViewInfo(const AmdGpu::Image& declared, const Shader::ImageResource& desc) noexcept
     : is_storage{desc.is_written} {
+    const AmdGpu::Image image = PossibleTexture(declared, desc.is_depth);
     const auto dfmt = image.GetDataFmt();
     auto nfmt = image.GetNumberFmt();
     if (is_storage && nfmt == AmdGpu::NumberFormat::Srgb) {
