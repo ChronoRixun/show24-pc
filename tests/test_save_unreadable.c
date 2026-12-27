@@ -182,8 +182,9 @@ int main(int argc, char **argv) {
         OVERLAPPED all = {0};
         held = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
         CHECK(held != INVALID_HANDLE_VALUE && LockFileEx(held, LOCKFILE_EXCLUSIVE_LOCK, 0, 100, 0, &all));
+        CHECK(mount_save("SETT01", MODE_CREATE2, &mounted) == 0 && !save_umount(&mounted.point)); /* it is written beside the old one */
         CHECK(!_putenv("BB_SAVE_REPLACE=0") && mount_save("SETT01", MODE_CREATE2, &mounted) == ERR_INTERNAL);
-        CHECK(!_putenv("BB_SAVE_REPLACE=") && mount_save("SETT01", MODE_CREATE2, &mounted) == 0 && !save_umount(&mounted.point)); /* it is written beside the old one */
+        CHECK(!_putenv("BB_SAVE_REPLACE=") && mount_save("SETT01", MODE_CREATE2, &mounted) == ERR_INTERNAL); /* refused once: not surely good any more */
         CloseHandle(held);
         CHECK(game_reads("SETT01"));
     }
