@@ -1205,6 +1205,8 @@ static int64_t close_now(int fd) {
     char plain[sizeof(f->path)],guest[sizeof(f->path)],path[1024];
     SaveReplace *replace=f->replace;
     const int h=f->host, failed=f->failed;
+    HostStat about;
+    const int whole=h>=0 && f->in_save && !f->writes && !f->gap && !host_fstat(h,&about) && about.st_size>0 && host_lseek(h,0,SEEK_CUR)>=about.st_size;
     strcpy(guest,f->path);
     snprintf(plain,sizeof(plain),"%s",f->host>=0 && f->in_save && !f->not_read ? f->path : "");
     if (f->host>=0 && !replace) close(f->host);
@@ -1215,6 +1217,7 @@ static int64_t close_now(int fd) {
     if (end) printf(end>0 ? "Runtime: another program holds %s; the new one is complete and is put in place later\n"
                           : "Runtime: %s could NOT be saved; the old one stays\n",guest);
     if (replace) save_event(guest,end<0 ? SAVE_FILE_FAILED : SAVE_FILE_SAVED);
+    if (whole && !plain_file(guest)) save_event(guest,SAVE_FILE_READ);
     /* Read or made by the game without an error. */
     if (plain_file(plain) && !translate(plain,path,sizeof(path)) && plain_state(path,-1)==PLAIN_NEW) plain_state(path,PLAIN_GOOD);
     return 0;

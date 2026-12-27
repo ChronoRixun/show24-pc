@@ -532,6 +532,36 @@ static void held_completely(void) {
         CHECK(is(save, 'a', "first"));
     }
 }
+/* Refused once in this session, so it is not surely the player's any more. Read to its end since, or saved whole: it is
+ * again, and is saved although it is held. Only looked into: not. */
+static void good_again(void) {
+    for (int way = 0; way < 3; ++way) { /* 0: only a byte is read; 1: read whole; 2: saved whole */
+        char save[16];
+        snprintf(save, sizeof(save), "CARR8%d", way);
+        NEED(!game_saves(save, 'a', "first"));
+        HANDLE held = hold(save, FIRST_FILE, 0);
+        NEED(held != INVALID_HANDLE_VALUE);
+        write_in_place(1); /* the way to be refused once */
+        CHECK(game_saves(save, 'x', "refused") == ERR_INTERNAL);
+        write_in_place(old_way);
+        CHECK(game_saves(save, 'x', "refused") == ERR_INTERNAL);
+        let_go(held);
+        if (way == 0) {
+            MountResult mounted;
+            char byte;
+            NEED(!mount_save(save, MODE_RDONLY, &mounted));
+            const int64_t fd = game_opens_to_read(&mounted);
+            CHECK(runtime_file_read((int)fd, &byte, 1) == 1 && !runtime_file_close((int)fd) && !save_umount(&mounted.point));
+        } else if (way == 1) CHECK(game_reads(save) == 'a');
+        else CHECK(!game_saves(save, 'a', "first"));
+        held = hold(save, FIRST_FILE, 0);
+        NEED(held != INVALID_HANDLE_VALUE);
+        if (way) CHECK(!game_saves(save, 'b', "second") && waits(save, 'b'));
+        else CHECK(game_saves(save, 'b', "second") == ERR_INTERNAL && !left(save, ".ready"));
+        let_go(held);
+        CHECK(game_reads(save) == (way ? 'b' : 'a') && is(save, way ? 'b' : 'a', way ? "second" : "first") && !left(save, ".ready"));
+    }
+}
 /* The new one that waits is longer than the old file: asked by name, the game hears about the new one. The old one is
  * write-protected meanwhile, so that the answers to access differ, too. */
 static void other_size_waits(void) {
@@ -829,7 +859,7 @@ static const struct { const char *name; void (*run)(void); int shows; } tests[] 
 #ifdef _WIN32
     {"other size waits", other_size_waits, SWITCH}, {"hard end while one waits", hard_end_while_one_waits, SWITCH},
     {"next one fails", next_one_fails, SWITCH}, {"closing, new one held", closing_while_new_one_held, SWITCH},
-    {"held shortly", held_shortly, SWITCH}, {"held long", held_long, SWITCH}, {"held completely", held_completely, SWITCH}, {"holder shares writing", holder_shares_writing, DAMAGE},
+    {"held shortly", held_shortly, SWITCH}, {"held long", held_long, SWITCH}, {"held completely", held_completely, SWITCH}, {"good again", good_again, SWITCH}, {"holder shares writing", holder_shares_writing, DAMAGE},
     {"new one held shortly", new_one_held_shortly, SWITCH}, {"new one held", new_one_held, SWITCH},
     {"old one gone", old_one_gone, SWITCH}, {"backup restored", backup_restored, SWITCH}, {"two kinds", two_kinds, SWITCH},
     {"left-over locked", left_over_locked, DAMAGE}, {"write-protected", write_protected, DAMAGE}, {"long path", long_path, SWITCH},

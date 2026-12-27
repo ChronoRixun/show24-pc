@@ -63,7 +63,7 @@ _Static_assert(sizeof(SearchCond)==64 && sizeof(SearchResult)==56,"dir name sear
 static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
 static int initialized;
 static char title_id[16]="UNKNOWN";
-static struct { int used, writable, existing; uint64_t failed[8]; char host[700], meta[700]; } slots[SLOTS]; /* failed: files that could not be written to their end */
+static struct { int used, writable, existing, whole; uint64_t failed[8]; char host[700], meta[700]; } slots[SLOTS]; /* failed: files that could not be written to their end */
 static char memory_path[720];
 static uint64_t memory_size;
 static size_t mounts_done, memory_writes;
@@ -325,6 +325,7 @@ static int32_t mount_now(int32_t user, const char *title, const DirName *dir, ui
     slots[slot].used=1;
     slots[slot].writable=!(mode & MODE_RDONLY);
     slots[slot].existing=exists;
+    slots[slot].whole=0;
     memset(slots[slot].failed,0,sizeof(slots[slot].failed));
     snprintf(slots[slot].host,sizeof(slots[slot].host),"%s",host);
     snprintf(slots[slot].meta,sizeof(slots[slot].meta),"%s",meta);
@@ -376,7 +377,9 @@ static int save_file_told(const char *guest, int what) {
     pthread_mutex_lock(&lock);
     int slot=slot_of((const MountPoint *)point);
     if (slot>=0) snprintf(host,sizeof(host),"%s",slots[slot].host);
-    if (slot>=0 && what>=SAVE_FILE_FAILED) note_written(slots[slot].failed,guest,what==SAVE_FILE_FAILED);
+    if (slot>=0 && (what==SAVE_FILE_FAILED || what==SAVE_FILE_SAVED)) note_written(slots[slot].failed,guest,what==SAVE_FILE_FAILED);
+    /* 1: the game has had a file of it to its end, or has written one; -1: something failed, whatever else went well. */
+    if (slot>=0 && what!=SAVE_FILE_ASK) slots[slot].whole=what==SAVE_FILE_NOT_READ || what==SAVE_FILE_FAILED || slots[slot].whole<0 ? -1 : 1;
     pthread_mutex_unlock(&lock);
     if (slot<0 || what>=SAVE_FILE_FAILED) return 0;
     if (what==SAVE_FILE_ASK) return save_state(host,-1)==SAVE_CLOSED;
@@ -390,9 +393,11 @@ static ABI int32_t save_umount(const MountPoint *point) {
     int slot=slot_of(point);
     if (slot>=0) {
         if (slots[slot].writable) runtime_change_end();
-        if (runtime_file_gap(point->data)) save_not_read(slots[slot].host,1);
+        if (runtime_file_gap(point->data)) { save_not_read(slots[slot].host,1); slots[slot].whole=-1; }
         runtime_file_unmount(point->data); slots[slot].used=slots[slot].writable=0;
         if (save_state(slots[slot].host,-1)==SAVE_NEW) save_state(slots[slot].host,SAVE_GOOD); /* opened and closed without a failed read */
+        /* Missed once, but whole again since: what the game writes now is the player's own again. */
+        if (save_state(slots[slot].host,-1)==SAVE_MISSED && slots[slot].whole>0) save_state(slots[slot].host,SAVE_GOOD);
     }
     pthread_mutex_unlock(&lock);
     return slot>=0 ? 0 : ERR_NOT_FOUND;

@@ -63,8 +63,8 @@ void runtime_file_unmount(const char *guest);
 int runtime_file_gap(const char *guest); /* only when the game leaves this save: a file of it is open, and a failed read is still missing. They are
                                           * marked then, so that the next save in this place has nothing to do with them. */
 /* The save data library is asked before a file in a mounted save is opened, written or deleted (1 refuses), and hears
- * when one could not be read, could not be written to its end, or was. */
-enum { SAVE_FILE_ASK, SAVE_FILE_NOT_READ, SAVE_FILE_FAILED, SAVE_FILE_SAVED };
+ * when one could not be read, could not be written to its end, or was, and when one was read from it to its end. */
+enum { SAVE_FILE_ASK, SAVE_FILE_NOT_READ, SAVE_FILE_FAILED, SAVE_FILE_SAVED, SAVE_FILE_READ };
 typedef int (*RuntimeSaveWatch)(const char *guest, int what); /* 0: go on */
 void runtime_file_watch_saves(RuntimeSaveWatch watch);
 int runtime_file_translate(const char *guest, char *out, size_t size);
