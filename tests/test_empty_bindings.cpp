@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Bindings that have to stay empty: entries of a texture table over memory that isn't mapped.
+// Bindings that have to stay empty: entries of a texture table over memory that isn't mapped, and the
+// kind of an empty binding.
 #include <cstdio>
 
+#include "shader_recompiler/resource.h"
 #include "video_core/renderer_vulkan/bb_mapped_window.h"
+#include "video_core/texture_cache/texture_cache.h"
 
 using Vulkan::MappedWindow;
+using Desc = VideoCore::TextureCache::ImageDesc;
+using Type = VideoCore::TextureCache::BindingType;
 
 static unsigned checks, failed;
 #define CHECK(...) do {                                                              \
@@ -57,6 +62,12 @@ int main() {
     ranges -= Range::right_open(0x8010000000, 0x8020000000);
     CHECK(!MappedWindow{}.Holds(0x8010000000, 65536, around) && !MappedWindow{}.Holds(0x800ffff000, 0x2000, around));
     CHECK(MappedWindow{}.Holds(0x8020000000, 65536, around));
+
+    // An empty binding has the kind the shader's layout has.
+    Shader::ImageResource read{}, written{};
+    written.is_written = true;
+    CHECK(Desc{}.type == Type::Texture);
+    CHECK(Desc::Empty(read).type == Type::Texture && Desc::Empty(written).type == Type::Storage);
 
     std::printf("Empty bindings: %u of %u checks passed\n", checks - failed, checks);
     return failed ? 1 : 0;

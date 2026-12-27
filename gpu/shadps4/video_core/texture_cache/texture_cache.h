@@ -72,6 +72,14 @@ public:
         ImageDesc(const AmdGpu::Image& image, const Shader::ImageResource& desc)
             : info{image, desc}, view_info{image, desc},
               type{desc.is_written ? BindingType::Storage : BindingType::Texture} {}
+        /// For a binding that stays empty. The kind has to be the shader's: an empty texture in the
+        /// place of an image the shader writes to isn't valid, and what a write does then isn't
+        /// defined.
+        static ImageDesc Empty(const Shader::ImageResource& desc) {
+            ImageDesc empty{};
+            empty.type = desc.is_written ? BindingType::Storage : BindingType::Texture;
+            return empty;
+        }
         ImageDesc(const AmdGpu::ColorBuffer& buffer, AmdGpu::CbDbExtent hint)
             : info{buffer, hint}, view_info{buffer}, type{BindingType::RenderTarget} {}
         ImageDesc(const AmdGpu::DepthBuffer& buffer, AmdGpu::DepthView view,
