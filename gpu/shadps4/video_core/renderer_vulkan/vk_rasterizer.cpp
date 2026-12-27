@@ -7,6 +7,7 @@
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <set>
 #include "core/libraries/videoout/driver.h"
 #include <xxhash.h>
 #include "video_core/renderer_vulkan/bb_mapped_window.h"
@@ -4241,9 +4242,14 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
                 // IsValidGpuMapping only looks at the 40 bits of an address: entries at 0x100 or
                 // 0x3f80000000 (a float 1.0) passed it and became images nothing is behind.
                 auto& desc = image_desc_storage.emplace_back(entry_sharp, image_desc);
-                if (!desc.info.Plausible() ||
-                    !mapped.Holds(desc.info.guest_address, desc.info.guest_size,
-                                  [this](VAddr address) { return MappedAround(address); })) {
+                const bool plausible = desc.info.Plausible();
+                const bool in_memory =
+                    plausible && mapped.Holds(desc.info.guest_address, desc.info.guest_size,
+                                              [this](VAddr address) { return MappedAround(address); });
+                if (plausible && !in_memory) {
+                    ReportUnmappedEntry(desc.info);
+                }
+                if (!in_memory) {
                     image_bindings.emplace_back(VideoCore::ImageId{}, &desc);
                     image_binding_entries.push_back(nullptr);
                     binding_proxy_ok.push_back(false);
@@ -5332,10 +5338,32 @@ std::pair<VAddr, VAddr> Rasterizer::MappedAround(VAddr addr) {
     return RangeAround(mapped_ranges, addr);
 }
 
+void Rasterizer::ReportUnmappedEntry(const VideoCore::ImageInfo& info) {
+    static std::mutex mutex;
+    static std::set<std::pair<VAddr, u32>> seen;
+    std::scoped_lock lk{mutex};
+    if (seen.size() >= 64 || !seen.emplace(info.guest_address, info.guest_size).second) {
+        return;
+    }
+    const VAddr high = MappedAround(info.guest_address).second;
+    bool before;
+    {
+        Common::RecursiveSharedLock lock{mapped_ranges_mutex};
+        before = boost::icl::contains(ever_mapped_ranges,
+                                      decltype(mapped_ranges)::interval_type::right_open(
+                                          info.guest_address, info.guest_address + info.guest_size));
+    }
+    std::printf("Texture table: %ux%u with %u layers at 0x%llx (%u bytes) left out, its memory is %s\n",
+                info.size.width, info.size.height, info.resources.layers,
+                static_cast<unsigned long long>(info.guest_address), info.guest_size,
+                before ? "no longer mapped" : high != 0 ? "only partly mapped" : "not mapped");
+}
+
 void Rasterizer::MapMemory(VAddr addr, u64 size) {
     {
         std::scoped_lock lock{mapped_ranges_mutex};
         mapped_ranges += decltype(mapped_ranges)::interval_type::right_open(addr, addr + size);
+        ever_mapped_ranges += decltype(mapped_ranges)::interval_type::right_open(addr, addr + size);
     }
 }
 

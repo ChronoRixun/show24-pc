@@ -163,6 +163,8 @@ public:
     bool IsMapped(VAddr addr, u64 size);
     /// The mapped range [low, high) that holds the address, {0, 0} if none does.
     std::pair<VAddr, VAddr> MappedAround(VAddr addr);
+    /// Names a table's texture that is left out because its memory isn't mapped, each one once.
+    void ReportUnmappedEntry(const VideoCore::ImageInfo& info);
     void MapMemory(VAddr addr, u64 size);
     void RegisterMemory(VAddr addr, u64 size);
     void UnmapMemory(VAddr addr, u64 size);
@@ -354,6 +356,7 @@ private:
     AmdGpu::Liverpool* liverpool;
     Core::MemoryManager* memory;
     boost::icl::interval_set<VAddr> mapped_ranges;
+    boost::icl::interval_set<VAddr> ever_mapped_ranges; ///< for ReportUnmappedEntry only
     Common::SharedFirstMutex mapped_ranges_mutex;
     PipelineCache pipeline_cache;
     std::unique_ptr<DrawPreparation> draw_prep;
