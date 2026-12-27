@@ -378,7 +378,8 @@ static int save_file_told(const char *guest, int what) {
     int slot=slot_of((const MountPoint *)point);
     if (slot>=0) snprintf(host,sizeof(host),"%s",slots[slot].host);
     if (slot>=0 && (what==SAVE_FILE_FAILED || what==SAVE_FILE_SAVED)) note_written(slots[slot].failed,guest,what==SAVE_FILE_FAILED);
-    /* 1: the game has had a file of it to its end, or has written one; -1: something failed, whatever else went well. */
+    /* 1: the game has had a file of it from beginning to end, or has written one; -1: something failed, whatever else went
+     * well. One file stands for the whole save: these games keep everything in SAVE_000.dat. */
     if (slot>=0 && what!=SAVE_FILE_ASK) slots[slot].whole=what==SAVE_FILE_NOT_READ || what==SAVE_FILE_FAILED || slots[slot].whole<0 ? -1 : 1;
     pthread_mutex_unlock(&lock);
     if (slot<0 || what>=SAVE_FILE_FAILED) return 0;

@@ -63,7 +63,7 @@ typedef struct {
 typedef struct { int used, host; Listing *dir; size_t position; char path[512]; int commentary, trace_shard; int in_save, emptied, not_read, writes, failed; SaveReplace *replace;
     /* gap: 1 + the place from where a failed read of a save is still missing; 0: nothing is; -1: it was, and the game has left the save since.
      * gap_size: how long the file was then. */
-    int to_end; /* a read of it really delivered the last byte */
+    int64_t seen; /* really read from its beginning up to here, without a gap */
     int64_t gap, gap_size; } File; /* replace: written beside the old file (save_replace.h); failed: a part of it is missing; writes: guarded and open for writing; not_read: a read of it failed; in_save: a file of a save, or a guarded plain file: decided once, when it is opened */
 typedef struct { char guest[64]; char host[512]; } Mount;
 static File files[MAX_FILES];
@@ -1206,7 +1206,8 @@ static int64_t close_now(int fd) {
     char plain[sizeof(f->path)],guest[sizeof(f->path)],path[1024];
     SaveReplace *replace=f->replace;
     const int h=f->host, failed=f->failed;
-    const int whole=f->to_end && !f->writes && !f->gap;
+    HostStat about;
+    const int whole=h>=0 && f->seen>0 && !f->writes && !f->gap && !host_fstat(h,&about) && about.st_size<=f->seen;
     strcpy(guest,f->path);
     snprintf(plain,sizeof(plain),"%s",f->host>=0 && f->in_save && !f->not_read ? f->path : "");
     if (f->host>=0 && !replace) close(f->host);
@@ -1308,7 +1309,10 @@ static ssize_t read_full(int h,void *buffer,uint64_t size,int64_t offset) {
 static void save_check(File *f, int h, ssize_t n, int64_t offset) {
     const int broke = n < 0 || read_broke, error = errno;
     HostStat s;
-    if (n > 0 && !f->to_end && !host_fstat(h, &s)) f->to_end = (offset >= 0 ? offset + n : host_lseek(h, 0, SEEK_CUR)) >= s.st_size;
+    if (n > 0) {
+        const int64_t upto = offset >= 0 ? offset + n : host_lseek(h, 0, SEEK_CUR);
+        if (upto - n <= f->seen && upto > f->seen) f->seen = upto;
+    }
     if (f->gap < 0 || (!f->gap && !broke)) return;
     if (plain_file(f->path)) {
         f->not_read = 1;
