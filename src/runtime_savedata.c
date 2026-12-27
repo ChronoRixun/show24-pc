@@ -243,8 +243,9 @@ static int content_unreadable(char *host) {
  * be read, not even after a second, stays closed until the next start: for writing, and for reading, too, or somebody
  * plays for hours in a career that can't be saved. New names are not affected. */
 enum { SAVE_NEW, SAVE_GOOD, SAVE_MISSED, SAVE_CLOSED }; /* MISSED: was good, a later read failed, but it stays open */
-static struct { uint64_t key; int state; } known_saves[512];
-static size_t known_count;
+typedef struct { uint64_t key; int state; } KnownSave;
+static KnownSave *known_saves; /* grows: one that is forgotten would count as new, and not as closed */
+static size_t known_count, known_room;
 static int search_failed; /* the save folder itself could not be read: the game has missed every save it had not opened */
 static int save_state(const char *host, int set) {
     uint64_t key=UINT64_C(14695981039346656037);
@@ -254,7 +255,13 @@ static int save_state(const char *host, int set) {
     while (i<known_count && known_saves[i].key!=key) ++i;
     int state=i<known_count ? known_saves[i].state : search_failed ? SAVE_CLOSED : SAVE_NEW;
     if (set>=0) {
-        if (i==known_count && known_count<sizeof(known_saves)/sizeof(*known_saves)) known_saves[known_count++].key=key;
+        if (i==known_count && known_count==known_room) {
+            const size_t room=known_room ? known_room*2 : 512;
+            KnownSave *more=realloc(known_saves,room*sizeof(*more));
+            if (more) { known_saves=more; known_room=room; }
+            else search_failed=1; /* can't be remembered: every save that isn't known counts as closed */
+        }
+        if (i==known_count && known_count<known_room) known_saves[known_count++].key=key;
         if (i<known_count) known_saves[i].state=set;
     }
     pthread_mutex_unlock(&given_up_lock);
