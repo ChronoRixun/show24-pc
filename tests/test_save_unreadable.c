@@ -16,6 +16,8 @@ void runtime_file_watch_saves(RuntimeSaveWatch watch) { (void)watch; }
 static int changes;
 void runtime_change_begin(void) { ++changes; }
 void runtime_change_end(void) { --changes; }
+void runtime_file_saves_finish(void) {}
+int runtime_file_save_waits(const char *path) { (void)path; return 0; }
 int runtime_file_unmount(const char *guest) { (void)guest; return 0; }
 static int file_gap;
 int runtime_file_gap(const char *guest) { (void)guest; return file_gap; }

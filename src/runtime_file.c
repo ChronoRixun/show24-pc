@@ -104,6 +104,8 @@ static int drop_open(const char *guest) {
     }
     return unfinished;
 }
+void runtime_file_saves_finish(void) { save_waiting_finish(); }
+int runtime_file_save_waits(const char *path) { return save_waiting_new(path); }
 int runtime_file_unmount(const char *guest) {
     const int unfinished=drop_open(guest);
     save_waiting_finish();

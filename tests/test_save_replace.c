@@ -245,7 +245,7 @@ static int opens_for_reading(const char *save) {
     return !mount_save(save, MODE_RDONLY, &mounted) && !save_umount(&mounted.point);
 }
 /* The game is started again: the save library has not seen any save yet. */
-static void restart(void) { known_count = 0; search_failed = 0; memset(given_up, 0, sizeof(given_up)); }
+static void restart(void) { atomic_store(&save_waiting.count, 0); known_count = 0; search_failed = 0; memset(given_up, 0, sizeof(given_up)); }
 static void write_in_place(int on) {
 #ifdef _WIN32
     NEED(!_putenv(on ? "BB_SAVE_REPLACE=0" : "BB_SAVE_REPLACE="));
@@ -835,7 +835,37 @@ static void new_one_held(void) {
         CHECK(old_free || holds("CPLY01", NEW_FILE, 'd')); /* a finished save is never thrown away */
         game_ends(&mounted, old_free ? "fourth" : "lost");
         CHECK(save_told == (old_free ? 0 : ERR_INTERNAL));
-        CHECK(is("CPLY01", old_free ? 'd' : 'c', old_free ? "fourth" : "third") && !left("CPLY01", ".ready"));
+        /* Both let go before the save is left: the new content comes in then, under the old title. */
+        CHECK(is("CPLY01", 'd', old_free ? "fourth" : "third") && !left("CPLY01", ".ready") && !left("CPLY01", ".new"));
+    }
+}
+/* Old and new file held while the game saves and leaves the save. Let go after that: 0 the same session opens it, 1 the
+ * engine ends, 2 a new session: a .new may be half there and is not used, 3 the game saves once more while both are held. */
+static void both_held(void) {
+    for (int way = 0; way < 4; ++way) {
+        char save[16];
+        snprintf(save, sizeof(save), "BOTH0%d", way);
+        NEED(!game_saves(save, 'a', "first"));
+        MountResult mounted;
+        NEED(!mount_save(save, 2, &mounted));
+        const int64_t fd = game_opens(&mounted, FIRST_FILE);
+        CHECK(!game_writes(fd, 'b', PARTS));
+        HANDLE held = hold(save, NEW_FILE, FILE_SHARE_READ | FILE_SHARE_WRITE), old = hold(save, FIRST_FILE, FILE_SHARE_READ);
+        NEED(held != INVALID_HANDLE_VALUE && old != INVALID_HANDLE_VALUE);
+        ready_ms = 500;
+        CHECK(!runtime_file_close((int)fd));
+        game_ends(&mounted, "second");
+        CHECK(save_told == ERR_INTERNAL && holds(save, FIRST_FILE, 'a') && holds(save, NEW_FILE, 'b'));
+        /* That one gets a name of its own beside it, and it is the newer one: the first must never come after it. */
+        if (way == 3) CHECK(!game_saves(save, 'c', "third") && holds(save, NEW_FILE, 'b') && left(save, ".ready") == 1);
+        ready_ms = 7000;
+        let_go(held);
+        let_go(old);
+        if (way == 1) CHECK(runtime_finish_writing(2000, NULL) >= 0 && holds(save, FIRST_FILE, 'b'));
+        if (way == 2) restart();
+        CHECK(game_reads(save) == (way == 2 ? 'a' : way == 3 ? 'c' : 'b'));
+        CHECK(!left(save, ".ready") && left(save, ".new") == (way >= 2) && !left(save, ".unused")); /* what is out of date goes with the next save */
+        CHECK(!game_saves(save, 'd', "fourth") && is(save, 'd', "fourth") && !left(save, ".new") && !left(save, ".ready"));
     }
 }
 /* The player has put back a backup before the next start: it stays, even one of the same size. What waited gets a name
@@ -999,7 +1029,7 @@ static const struct { const char *name; void (*run)(void); int shows; } tests[] 
     {"other size waits", other_size_waits, SWITCH}, {"hard end while one waits", hard_end_while_one_waits, SWITCH},
     {"next one fails", next_one_fails, SWITCH}, {"closing, new one held", closing_while_new_one_held, SWITCH},
     {"held shortly", held_shortly, SWITCH}, {"held long", held_long, SWITCH}, {"held completely", held_completely, SWITCH}, {"good again", good_again, SWITCH}, {"deleted while one waits", deleted_while_one_waits, SWITCH}, {"holder shares writing", holder_shares_writing, DAMAGE},
-    {"new one held shortly", new_one_held_shortly, SWITCH}, {"new one held", new_one_held, SWITCH}, {"other sizes", other_sizes, NEITHER}, {"short name waits", short_name_waits, NEITHER},
+    {"new one held shortly", new_one_held_shortly, SWITCH}, {"new one held", new_one_held, SWITCH}, {"both held", both_held, NEITHER}, {"other sizes", other_sizes, NEITHER}, {"short name waits", short_name_waits, NEITHER},
     {"old one gone", old_one_gone, SWITCH}, {"backup restored", backup_restored, SWITCH}, {"two kinds", two_kinds, SWITCH},
     {"left-over locked", left_over_locked, DAMAGE}, {"write-protected", write_protected, DAMAGE}, {"long path", long_path, SWITCH},
 #endif

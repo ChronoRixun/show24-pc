@@ -281,6 +281,12 @@ static int32_t save_not_read(const char *host, int reading) {
     if (save_state(host,SAVE_CLOSED)!=SAVE_CLOSED) printf("Runtime: save data '%s' stays closed until the next start\n",name);
     return ERR_INTERNAL;
 }
+/* A complete one that waits stays; the file layer knows them. */
+static int remove_new(void *folder, const char *name, unsigned char type) {
+    char path[1400];
+    snprintf(path,sizeof(path),"%s/%s",(const char *)folder,name);
+    return save_ends(name,".new") && runtime_file_save_waits(path) ? 0 : save_new_remove(folder,name,type);
+}
 static int32_t mount_now(int32_t user, const char *title, const DirName *dir, uint32_t mode, MountResult *result) {
     if (!initialized) return ERR_NOT_INITIALIZED;
     if (user<0) return ERR_INVALID_USER;
@@ -289,6 +295,7 @@ static int32_t mount_now(int32_t user, const char *title, const DirName *dir, ui
     root(user,title,base,sizeof(base));
     snprintf(host,sizeof(host),"%s/%s",base,dir->data);
     snprintf(meta,sizeof(meta),"%s/%s.sce_sys",base,dir->data);
+    runtime_file_saves_finish();
     struct stat st;
     /* A save that can't be looked at is not a new one: nothing is created or written over it. */
     int presence=host_presence(host);
@@ -342,7 +349,7 @@ static int32_t mount_now(int32_t user, const char *title, const DirName *dir, ui
     ++mounts_done;
     pthread_mutex_unlock(&lock);
     if (!exists) save_state(host,SAVE_GOOD); /* the game's own from the start */
-    else if (!(mode & MODE_RDONLY)) dir_list(host,save_new_remove,host);
+    else if (!(mode & MODE_RDONLY)) dir_list(host,remove_new,host);
     printf("Runtime: save data '%s' mounted at %s (%s%s)\n",dir->data,result->point.data,
            exists ? "existing" : "created",(mode & MODE_RDONLY) ? ", read-only" : "");
     return 0;

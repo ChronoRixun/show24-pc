@@ -14,6 +14,8 @@ int runtime_file_mount(const char *guest, const char *host) { (void)guest; (void
 void runtime_file_watch_saves(RuntimeSaveWatch watch) { (void)watch; }
 void runtime_change_begin(void) {}
 void runtime_change_end(void) {}
+void runtime_file_saves_finish(void) {}
+int runtime_file_save_waits(const char *path) { (void)path; return 0; }
 int runtime_file_unmount(const char *guest) { (void)guest; return 0; }
 int runtime_file_gap(const char *guest) { (void)guest; return 0; }
 uintptr_t runtime_lookup(const RuntimeExport *table, size_t count, const char *name) {
