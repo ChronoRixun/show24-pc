@@ -535,9 +535,9 @@ static void held_completely(void) {
 /* Refused once in this session, so it is not surely the player's any more. Read to its end since, or saved whole: it is
  * again, and is saved although it is held. Only looked into: not. */
 static void good_again(void) {
-    for (int way = 0; way < 3; ++way) { /* 0: only a byte is read; 1: read whole; 2: saved whole */
+    for (int way = -1; way < 4; ++way) { /* -1: only asked for its size, at its end; 0: only a byte is read; 1: read whole; 2: saved whole; 3: read whole with a place given */
         char save[16];
-        snprintf(save, sizeof(save), "CARR8%d", way);
+        snprintf(save, sizeof(save), "CARR8%d", way + 1);
         NEED(!game_saves(save, 'a', "first"));
         HANDLE held = hold(save, FIRST_FILE, 0);
         NEED(held != INVALID_HANDLE_VALUE);
@@ -546,20 +546,23 @@ static void good_again(void) {
         write_in_place(old_way);
         CHECK(game_saves(save, 'x', "refused") == ERR_INTERNAL);
         let_go(held);
-        if (way == 0) {
+        if (way < 1 || way == 3) {
             MountResult mounted;
-            char byte;
+            char all[PART * PARTS];
             NEED(!mount_save(save, MODE_RDONLY, &mounted));
             const int64_t fd = game_opens_to_read(&mounted);
-            CHECK(runtime_file_read((int)fd, &byte, 1) == 1 && !runtime_file_close((int)fd) && !save_umount(&mounted.point));
+            if (way < 0) CHECK(runtime_file_lseek((int)fd, 0, 2) == PART * PARTS);
+            else CHECK(way ? do_pread((int)fd, all, sizeof(all), 0) == PART * PARTS : runtime_file_read((int)fd, all, 1) == 1);
+            CHECK(!runtime_file_close((int)fd) && !save_umount(&mounted.point));
         } else if (way == 1) CHECK(game_reads(save) == 'a');
         else CHECK(!game_saves(save, 'a', "first"));
         held = hold(save, FIRST_FILE, 0);
         NEED(held != INVALID_HANDLE_VALUE);
-        if (way) CHECK(!game_saves(save, 'b', "second") && waits(save, 'b'));
+        const int good = way > 0;
+        if (good) CHECK(!game_saves(save, 'b', "second") && waits(save, 'b'));
         else CHECK(game_saves(save, 'b', "second") == ERR_INTERNAL && !left(save, ".ready"));
         let_go(held);
-        CHECK(game_reads(save) == (way ? 'b' : 'a') && is(save, way ? 'b' : 'a', way ? "second" : "first") && !left(save, ".ready"));
+        CHECK(game_reads(save) == (good ? 'b' : 'a') && is(save, good ? 'b' : 'a', good ? "second" : "first") && !left(save, ".ready"));
     }
 }
 /* The new one that waits is longer than the old file: asked by name, the game hears about the new one. The old one is
