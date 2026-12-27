@@ -181,8 +181,9 @@ static inline int save_keep(const char *temp, const char *ready) {
 }
 /* The last way, when the new file can't be given another name at all: its content goes into the old one, as it always did.
  * First the room for it, then the content, so that a full drive changes nothing. 0: done. 1: nothing was changed. -1: it broke
- * off in the middle. */
-#ifdef _WIN32
+ * off in the middle. If there was no old one, nothing empty or half is left in its place. */
+#ifdef save_resize
+#elif defined(_WIN32)
 #define save_resize(h, size) _chsize_s(h, size)
 #else
 #define save_resize(h, size) ftruncate(h, size)
@@ -192,6 +193,7 @@ static inline int save_keep(const char *temp, const char *ready) {
 #endif
 static inline int save_write_over(const char *temp, const char *target) {
     struct stat now, before;
+    const int had = !access(target, 0);
     const int from = open(temp, O_RDONLY | O_BINARY), to = from < 0 ? -1 : open(target, O_RDWR | O_CREAT | O_BINARY, 0666);
     int result = 1;
     if (to >= 0 && !fstat(from, &now) && !fstat(to, &before)) {
@@ -210,6 +212,7 @@ static inline int save_write_over(const char *temp, const char *target) {
     }
     if (to >= 0 && close(to) && !result) result = -1;
     if (from >= 0) close(from);
+    if (to >= 0 && result && !had) remove(target);
     return result;
 }
 /* The saves that wait in this session. They are tried again whenever a save is left and when the engine ends, so that a file

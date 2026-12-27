@@ -79,6 +79,17 @@ static int faulty_flush(int h) {
 enum { FLUSH_BROKEN = EIO, FLUSH_UNKNOWN = EINVAL, FLUSH_UNKNOWN_TOO = ENOTSUP };
 #endif
 static int write_ms = 300, ready_ms = 7000; /* the test does not wait as long as a game */
+static int no_room; /* the drive can't make a file longer */
+static int faulty_resize(int h, long long size) {
+    struct stat now;
+    if (no_room && !fstat(h, &now) && size > now.st_size) return ENOSPC;
+#ifdef _WIN32
+    return _chsize_s(h, size);
+#else
+    return ftruncate(h, size);
+#endif
+}
+#define save_resize faulty_resize
 #define SAVE_READY_MS ready_ms
 #define SAVE_WRITE_MS write_ms
 #define SAVE_STEP(step) reached(step)
@@ -714,6 +725,47 @@ static void old_one_gone(void) {
     CHECK(opens_for_reading("CARR21") && is("CARR21", 'b', "second") && !left("CARR21", ".ready"));
 }
 /* The new file itself is held for too long: it can get neither name, so the save has failed. */
+/* Written over the old one when the new one is longer, shorter, and when there is no old one; with room and without. */
+static void put_file(const char *path, char letter, long size) {
+    FILE *f = fopen(path, "wb");
+    NEED(f);
+    for (long i = 0; i < size; ++i) fputc(letter + (char)(i % 7), f);
+    NEED(!fclose(f));
+}
+static int same_file(const char *path, char letter, long size) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    long n = 0;
+    int c, right = 1;
+    while ((c = fgetc(f)) != EOF) { right &= c == letter + (char)(n % 7); ++n; }
+    fclose(f);
+    return right && n == size;
+}
+static void other_sizes(void) {
+    static const struct { long before, now; int room; } cases[] = {
+        {40, 200000, 1}, {200000, 40, 1}, {200000, 200000, 1}, {-1, 200000, 1}, {0, 5, 1},
+        {40, 200000, 0}, {200000, 40, 0}, {-1, 200000, 0}};
+    char from[1000], to[1000];
+    NEED(!game_saves("CPLY03", 'a', "first"));
+    at_file(from, sizeof(from), "CPLY03", "over.new");
+    at_file(to, sizeof(to), "CPLY03", "over");
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
+        const long before = cases[i].before, now = cases[i].now;
+        const int fits = cases[i].room || now <= before;
+        remove(to);
+        if (before >= 0) put_file(to, 'A', before);
+        put_file(from, 'a', now);
+        no_room = !cases[i].room;
+        const int result = save_write_over(from, to);
+        no_room = 0;
+        CHECK(result == (fits ? 0 : 1) && same_file(from, 'a', now));
+        if (fits) WHOLE(same_file(to, 'a', now));
+        else if (before >= 0) WHOLE(same_file(to, 'A', before));
+        else CHECK(access(to, 0)); /* no empty file in its place */
+    }
+    remove(from);
+    remove(to);
+}
 static void new_one_held(void) {
     NEED(!game_saves("CPLY01", 'a', "first"));
     MountResult mounted;
@@ -904,7 +956,7 @@ static const struct { const char *name; void (*run)(void); int shows; } tests[] 
     {"other size waits", other_size_waits, SWITCH}, {"hard end while one waits", hard_end_while_one_waits, SWITCH},
     {"next one fails", next_one_fails, SWITCH}, {"closing, new one held", closing_while_new_one_held, SWITCH},
     {"held shortly", held_shortly, SWITCH}, {"held long", held_long, SWITCH}, {"held completely", held_completely, SWITCH}, {"good again", good_again, SWITCH}, {"deleted while one waits", deleted_while_one_waits, SWITCH}, {"holder shares writing", holder_shares_writing, DAMAGE},
-    {"new one held shortly", new_one_held_shortly, SWITCH}, {"new one held", new_one_held, SWITCH},
+    {"new one held shortly", new_one_held_shortly, SWITCH}, {"new one held", new_one_held, SWITCH}, {"other sizes", other_sizes, SWITCH},
     {"old one gone", old_one_gone, SWITCH}, {"backup restored", backup_restored, SWITCH}, {"two kinds", two_kinds, SWITCH},
     {"left-over locked", left_over_locked, DAMAGE}, {"write-protected", write_protected, DAMAGE}, {"long path", long_path, SWITCH},
 #endif
