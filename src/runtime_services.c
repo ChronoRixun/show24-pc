@@ -330,7 +330,7 @@ static void save_list(const unsigned char *param) {
     memcpy(&count,items+24,4); memcpy(&new_item,items+32,8); memcpy(&focus_pos,items+40,4);
     memcpy(&focus,items+48,8);
     int offer_new=type==1 && new_item;
-    if (focus_pos==0 && offer_new) {
+    if (offer_new) { /* wherever its cursor is: a new save takes nothing away, and nobody was asked about an old one */
         save_dialog.pick=0;
     } else {
         uint32_t found;
@@ -349,8 +349,6 @@ static void save_list(const unsigned char *param) {
             puts("Runtime: SaveDataDialog chooser unavailable; cancelled");
         } else if (selected>=0 && type!=3) {
             save_list_choose(&entries[selected]);
-        } else if (offer_new) {
-            save_dialog.pick=0;
         }
         free(entries);
     }
