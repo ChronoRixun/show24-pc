@@ -209,12 +209,13 @@ static int64_t game_writes(int64_t fd, char letter, int parts) {
     }
     return 0;
 }
+static int save_told; /* what the game heard at the end of its last save: 0 or an error */
 static void game_ends(const MountResult *mounted, const char *title) {
     Icon icon = {0};
     icon.buffer = title; icon.data_size = strlen(title);
     CHECK(!save_set_param(&mounted->point, 1, title, strlen(title) + 1));
     CHECK(!save_icon(&mounted->point, &icon));
-    CHECK(!save_umount(&mounted->point));
+    save_told = save_umount(&mounted->point);
 }
 /* 0 if the game was told that everything went well. */
 static int64_t game_saves(const char *save, char letter, const char *title) {
@@ -224,6 +225,7 @@ static int64_t game_saves(const char *save, char letter, const char *title) {
     const int64_t fd = game_opens(&mounted, FIRST_FILE), result = fd < 0 ? fd : game_writes(fd, letter, PARTS);
     if (fd >= 0) runtime_file_close((int)fd);
     game_ends(&mounted, title);
+    CHECK((save_told != 0) == (result != 0)); /* these games ask at the end, not at close() */
     return result;
 }
 static int opens_for_reading(const char *save) {
@@ -353,7 +355,8 @@ static void left_open(void) {
         CHECK(game_writes(fd, 'b', 2) == (failing ? -ENOSPC : 0));
         set_fault(0, 0, 0, 0);
         if (failing) game_ends(&mounted, "second");
-        else CHECK(!save_umount(&mounted.point));
+        else save_told = save_umount(&mounted.point);
+        CHECK(save_told == ERR_INTERNAL); /* half of it or all of it: nobody can know, so the old one stays and the game hears it */
         WHOLE(is(save, 'a', "first"));
         CHECK(!left(save, ".new"));
         CHECK(runtime_file_lseek((int)fd, 0, 0) == -EBADF && runtime_file_write((int)fd, "x", 1) == -EBADF);
@@ -722,7 +725,7 @@ static void new_one_held(void) {
     ready_ms = 7000;
     let_go(held);
     game_ends(&mounted, "second");
-    CHECK(is("CPLY01", 'a', "first") && !left("CPLY01", ".ready"));
+    CHECK(is("CPLY01", 'a', "first") && !left("CPLY01", ".ready") && save_told == ERR_INTERNAL);
     CHECK(!game_saves("CPLY01", 'c', "third") && is("CPLY01", 'c', "third") && !left("CPLY01", ".new"));
 }
 /* The player has put back a backup before the next start: it stays, even one of the same size. What waited gets a name

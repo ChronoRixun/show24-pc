@@ -391,17 +391,21 @@ static int save_file_told(const char *guest, int what) {
 static ABI int32_t save_umount(const MountPoint *point) {
     if (!initialized) return ERR_NOT_INITIALIZED;
     pthread_mutex_lock(&lock);
-    int slot=slot_of(point);
+    int slot=slot_of(point), failed=0;
     if (slot>=0) {
         if (slots[slot].writable) runtime_change_end();
         if (runtime_file_gap(point->data)) { save_not_read(slots[slot].host,1); slots[slot].whole=-1; }
-        runtime_file_unmount(point->data); slots[slot].used=slots[slot].writable=0;
+        failed=runtime_file_unmount(point->data); slots[slot].used=slots[slot].writable=0;
+        for (int i=0;i<8;++i) failed|=slots[slot].failed[i]!=0;
         if (save_state(slots[slot].host,-1)==SAVE_NEW) save_state(slots[slot].host,SAVE_GOOD); /* opened and closed without a failed read */
         /* Missed once, but whole again since: what the game writes now is the player's own again. */
         if (save_state(slots[slot].host,-1)==SAVE_MISSED && slots[slot].whole>0) save_state(slots[slot].host,SAVE_GOOD);
     }
     pthread_mutex_unlock(&lock);
-    return slot>=0 ? 0 : ERR_NOT_FOUND;
+    /* A file that failed when it was closed, or that was never closed: the game doesn't look at what close() says, but this
+     * is what it takes for the result of the whole save (0xea61d1), and then it does not say "saved". Nothing is mounted
+     * any more all the same. */
+    return slot<0 ? ERR_NOT_FOUND : failed ? ERR_INTERNAL : 0;
 }
 /* The game gives a failed save its new title and picture all the same: old content would look like the newest save. */
 static int keeps_title(int slot) {

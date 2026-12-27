@@ -87,7 +87,8 @@ int runtime_file_mount(const char *guest,const char *host) {
 }
 /* The game leaves a save with files still open. One being written is not complete, and any other would stand in the way
  * of the next save: Windows replaces no file that somebody has open. */
-static void drop_open(const char *guest) {
+static int drop_open(const char *guest) {
+    int unfinished=0;
     const size_t n=strlen(guest);
     for (int fd=3;fd<MAX_FILES;++fd) {
         pthread_mutex_lock(&lock);
@@ -97,17 +98,19 @@ static void drop_open(const char *guest) {
         if (h>=0) { f->replace=NULL; f->host=-1; } /* the number stays taken until the game closes it */
         pthread_mutex_unlock(&lock);
         if (h<0) continue;
-        if (replace) save_replace_end(replace,h,1); else close(h);
+        if (replace) { save_replace_end(replace,h,1); ++unfinished; } else close(h);
         printf("Runtime: a file in %s was still open when the game closed the save%s\n",guest,replace ? "; the old one stays" : "");
     }
+    return unfinished;
 }
-void runtime_file_unmount(const char *guest) {
-    drop_open(guest);
+int runtime_file_unmount(const char *guest) {
+    const int unfinished=drop_open(guest);
     pthread_mutex_lock(&lock);
     for (size_t i=0;i<mount_count;++i) if (!strcmp(mounts[i].guest,guest)) {
         mounts[i]=mounts[--mount_count]; break;
     }
     pthread_mutex_unlock(&lock);
+    return unfinished;
 }
 static char user_root[512]="user";
 const char *runtime_file_user_dir(void) { return user_root; }
