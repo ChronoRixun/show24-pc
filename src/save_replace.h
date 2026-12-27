@@ -81,8 +81,6 @@ static inline int save_waits(const char *path, char *ready, size_t size) {
     return save_mark(path, mark) && (size_t)snprintf(ready, size, "%s.%s.ready", path, mark) < size && host_presence(ready) > 0;
 }
 enum { SAVE_WAITS = -1 }; /* no errno value */
-/* Something that is left over in the folder of a save. A complete one is put in place. 0: nothing is in the way.
- * SAVE_WAITS: the old file still can't be replaced, save_waits() finds the new one. EACCES: it would not. */
 /* The first versions wrote eight digits instead, made from the same size and time: a save of theirs may still be waiting. */
 static inline uint32_t save_mark_short(const char *mark) {
     char time[17];
@@ -92,6 +90,8 @@ static inline uint32_t save_mark_short(const char *mark) {
     for (int i = 0; i < 16; ++i) key = (key ^ (about[i / 8] >> (i % 8 * 8) & 255)) * UINT64_C(1099511628211);
     return (uint32_t)(key >> 32) | 1;
 }
+/* Something that is left over in the folder of a save. A complete one is put in place. 0: nothing is in the way.
+ * SAVE_WAITS: the old file still can't be replaced, save_waits() finds the new one. EACCES: it would not. */
 static inline int save_ready_finish(const char *folder, const char *name) {
     const size_t n = strlen(name), full = 1 + SAVE_MARK + sizeof(".ready") - 1, eight = sizeof(".12345678.ready") - 1;
     const int is_full = n > full && name[n - full] == '.';
@@ -232,7 +232,9 @@ static struct { char path[16][1080]; atomic_int count; atomic_flag busy; } save_
 static inline void save_waiting_note(const char *ready) {
     while (atomic_flag_test_and_set(&save_waiting.busy)) ;
     const int n = atomic_load(&save_waiting.count);
-    if (n < 16) { /* more than that are put in place when they are opened, as ever */
+    int i = 0;
+    while (i < n && strcmp(save_waiting.path[i], ready)) ++i;
+    if (i == n && n < 16) { /* more than that are put in place when they are opened, as ever */
         snprintf(save_waiting.path[n], sizeof(save_waiting.path[n]), "%s", ready);
         atomic_store(&save_waiting.count, n + 1);
     }

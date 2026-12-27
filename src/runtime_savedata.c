@@ -369,6 +369,7 @@ static int slot_of(const MountPoint *point) {
     return slot>=0 && slot<SLOTS && slots[slot].used ? slot : -1;
 }
 /* A file that is written well after all has not failed any more; that says nothing about the others in the save. */
+/* Only failed WRITES count here, never a failed read: one place that loads does look at what the unmount answers (0xea7b5d). */
 static void note_written(uint64_t failed[8], const char *guest, int bad) {
     uint64_t key; given_up_slot(guest,&key);
     for (int i=0;i<8;++i) if (failed[i]==key) failed[i]=0;
