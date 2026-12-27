@@ -154,20 +154,46 @@ static void waits_until_the_session_ends(void) {
          "after it saved, the last save of the new engine is .unused: that progress is gone without a word");
 }
 
-/* 6. The game leaves the save with the file still open, every write having gone well. The console refuses that unmount
- * (BUSY, from the console's documentation, not tried); writing in place kept the complete content. Now the unmount answers
- * 0 and the complete new file is deleted. Right for a game that is in the middle of a write, wrong for a game that
- * simply never closes: each of the four other games has to be looked at for this line in its log before it gets this code. */
+/* 6. The game leaves the save with the file still open. The review expected the new content in place. Turned round after
+ * reading the game (Show 24, 1.00: 0xea6020 to 0xea602d): it closes a file as soon as its last byte is written, so one that
+ * is still open is empty, half written or failed. The old save has to stay whole then, and the log has to say so. For a
+ * game that simply never closes its file this would be wrong: look for that line in its log first. */
+static int logged_while_leaving(const MountPoint *point, const char *text) {
+    char path[1000], bytes[4096] = {0};
+    snprintf(path, sizeof(path), "%s/leaving.log", folder);
+    fflush(stdout);
+    const int out = dup(1), log = open(path, O_RDWR | O_CREAT | O_TRUNC, 0666);
+    if (out < 0 || log < 0 || dup2(log, 1) < 0) return -1;
+    save_umount(point);
+    fflush(stdout);
+    const int back = dup2(out, 1);
+    close(out);
+    close(log);
+    FILE *f = fopen(path, "rb");
+    if (back < 0 || !f) return -1;
+    (void)!fread(bytes, 1, sizeof(bytes) - 1, f);
+    fclose(f);
+    fputs(bytes, stdout);
+    return strstr(bytes, text) != NULL;
+}
 static void unmounted_with_the_file_open(void) {
-    NEED(!game_saves("RVW06", 'a', "first"));
-    MountResult mounted;
-    NEED(!mount_save("RVW06", 2, &mounted));
-    const int64_t fd = game_opens(&mounted, FIRST_FILE);
-    NEED(fd >= 0 && !game_writes(fd, 'b', PARTS));
-    const int32_t unmounted = save_umount(&mounted.point);
-    LOSS(unmounted || holds("RVW06", FIRST_FILE, 'b'),
-         "all writes went well, the file was not closed before the unmount: the new content is deleted and the unmount says 0");
-    runtime_file_close((int)fd);
+    static const int written[] = {0, 2, PARTS};
+    for (int i = 0; i < 3; ++i) {
+        char save[16];
+        snprintf(save, sizeof(save), "RVW06%d", i);
+        NEED(!game_saves(save, 'a', "first"));
+        MountResult mounted;
+        NEED(!mount_save(save, 2, &mounted));
+        const int64_t fd = game_opens(&mounted, FIRST_FILE);
+        NEED(fd >= 0 && !game_writes(fd, 'b', written[i]));
+        const int said = logged_while_leaving(&mounted.point, "was still open when the game closed the save; the old one stays");
+        LOSS(holds(save, FIRST_FILE, 'a') && !left(save, ".new"), "a save the game never finished has taken the old one's place");
+        LOSS(said == 1, "the old save stays and the log does not say so");
+        runtime_file_close((int)fd);
+        restart();
+        LOSS(game_reads(save) == 'a', "the next start does not load the old save");
+        LOSS(!game_saves(save, 'c', "third") && is(save, 'c', "third"), "the next save does not work");
+    }
 }
 
 static const struct { const char *name; void (*run)(void); } reviews[] = {
