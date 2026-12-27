@@ -72,8 +72,7 @@ Their layout follows the retail game; the cards, packs and rewards come from you
 Head-to-head play over the internet is in the **Beta** channel only: Show 24 Beta 0.1.8-beta.1 or later with the
 show-pc launcher 1.8.0 or later. The stable release stays single-player. Matches start from the game's own menus.
 
-1. In the launcher, open **Settings > Updates**, select the **Beta** channel for MLB The Show 24 and choose
-   **Update engine and server** on the Show 24 page.
+1. On the MLB The Show 24 page in the launcher, choose **Manage updates** and set the game to **Beta**. Then choose **Check for updates**, **Download** and **Update engine and server**.
 2. Turn on **Play online**, confirm your online name and press **Play**. Both players need the same Beta version
    and matching roster mods.
 3. Open **Diamond Dynasty** and choose a mode.
