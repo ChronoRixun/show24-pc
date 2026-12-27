@@ -1,8 +1,10 @@
 /* A file of a save is written beside the old one and takes its place only when it is complete. A power cut, a crash or a
  * full drive in the middle leaves the old one as it was. Both kinds of file lie in the save's own folder:
  *   NAME.new            being written, or left over from an end in the middle. Never read; the next save throws it away.
- *   NAME.<mark>.ready   complete, but another program did not let go of the old file. It is put in place when the save is
- *                       opened again. Until that works the game reads this one, and its next save replaces it. The mark
+ *   NAME.<mark>.ready   complete. Every new file gets this name first and then its place: drives without a journal (exFAT,
+ *                       FAT32) take the old name away before they give it again, and a power cut there leaves this one. It
+ *                       also waits here while another program does not let go of the old file. It is put in place when the
+ *                       save is opened again. Until that works the game reads this one, and its next save replaces it. The mark
  *                       stands for the old file's size and time. If the old file is gone, this one is all there is.
  *   NAME.<mark>.unused  was .ready, but the old file has changed since: the player has put back a backup. Never touched.
  * BB_SAVE_REPLACE=0 empties the file and writes in place, as before; what is left over is still looked after. */
@@ -96,8 +98,12 @@ static inline int save_ready_finish(const char *folder, const char *name) {
 /* For dir_list(), when a save is opened for writing. */
 static inline int save_new_remove(void *folder, const char *name, unsigned char type) {
     (void)type;
-    char path[1400];
-    if (save_ends(name, ".new") && (size_t)snprintf(path, sizeof(path), "%s/%s", (const char *)folder, name) < sizeof(path)) remove(path);
+    char path[1400], target[1400];
+    if (!save_ends(name, ".new") || (size_t)snprintf(path, sizeof(path), "%s/%s", (const char *)folder, name) >= sizeof(path)) return 0;
+    snprintf(target, sizeof(target), "%.*s", (int)(strlen(path) - strlen(".new")), path);
+    size_t n = strlen(target);
+    if (n > 2 && target[n - 2] == '.' && target[n - 1] >= '1' && target[n - 1] <= '9') target[n - 2] = 0; /* NAME.1.new */
+    if (host_presence(target) > 0) remove(path); /* without the file itself this may be all there is */
     return 0;
 }
 
@@ -116,7 +122,7 @@ static inline int save_replace_begin(const char *path, int flags, SaveReplace **
     for (int n = 0; n < 10; ++n) { /* what is left over can be held by another program, too */
         if (n) snprintf(r->temp, sizeof(r->temp), "%s.%d.new", path, n);
         else snprintf(r->temp, sizeof(r->temp), "%s.new", path);
-        remove(r->temp);
+        if (there > 0) remove(r->temp);
         if (!host_presence(r->temp)) break;
     }
     *out = r;
@@ -164,12 +170,12 @@ static inline int save_replace_end(SaveReplace *r, int h, int failed) {
     char ready[1060];
     snprintf(ready, sizeof(ready), "%s.%08x.ready", r->target, (unsigned)mark);
     int result = -1;
-    if (!failed && !host_rename(r->temp, r->target, HOST_TRIES)) {
-        SAVE_STEP("renamed");
-        remove(ready); /* an earlier one that waited for the same old file */
-        result = 0;
-    } else if (mark && !save_keep(r->temp, ready)) result = 1;
+    if (mark && !save_keep(r->temp, ready)) { /* an earlier one that waited for the same old file goes with that */
+        SAVE_STEP("ready");
+        result = host_rename(ready, r->target, HOST_TRIES) ? 1 : 0;
+    } else if (!failed && !host_rename(r->temp, r->target, HOST_TRIES)) result = 0; /* the path is too long for that name */
     else remove(r->temp);
+    if (!result) SAVE_STEP("renamed");
     free(r);
     return result;
 }

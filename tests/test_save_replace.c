@@ -331,15 +331,16 @@ static void failed_writes(void) {
 }
 /* The process ends hard after the opening, in the middle, after the flush and after the renaming. */
 static void hard_ends(void) {
-    const char *const steps[] = {"opened", "half", "flushed", "renamed"};
-    for (int i = 0; i < 4; ++i) {
+    const char *const steps[] = {"opened", "half", "flushed", "ready", "renamed"};
+    for (int i = 0; i < 5; ++i) {
         char save[16];
         snprintf(save, sizeof(save), "CARR0%d", i);
         NEED(!game_saves(save, 'a', "first"));
         CHECK(child("save", steps[i], save) == 9);
         restart();
-        WHOLE(holds(save, FIRST_FILE, i == 3 ? 'b' : 'a') && title_is(save, "first"));
-        CHECK(left(save, ".new") == (i < 3) && opens_for_reading(save));
+        WHOLE(holds(save, FIRST_FILE, i == 4 ? 'b' : 'a') && title_is(save, "first"));
+        CHECK(left(save, ".new") == (i < 3) && left(save, ".ready") == (i == 3) && opens_for_reading(save));
+        CHECK(holds(save, FIRST_FILE, i < 3 ? 'a' : 'b') && !left(save, ".ready")); /* complete and named: it is the save now */
         CHECK(!game_saves(save, 'c', "third") && is(save, 'c', "third") && !left(save, ".new"));
     }
 }
