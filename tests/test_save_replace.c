@@ -930,11 +930,13 @@ static void long_path(void) {
     NEED(!game_saves("LONG01", 'a', "first") && is("LONG01", 'a', "first"));
     HANDLE held = hold("LONG01", FIRST_FILE, FILE_SHARE_READ);
     NEED(held != INVALID_HANDLE_VALUE);
-    CHECK(!game_saves("LONG01", 'b', "second") && holds("LONG01", FIRST_FILE, 'a') && !left("LONG01", ".new"));
+    CHECK(!game_saves("LONG01", 'b', "second") && holds("LONG01", FIRST_FILE, 'a'));
+    /* The path is too long for a waiting one: the finished one stays under its first name. It is never thrown away. */
+    CHECK(left("LONG01", ".ready") + left("LONG01", ".new") == 1 && (left("LONG01", ".ready") || holds("LONG01", NEW_FILE, 'b')));
     CHECK(title_is("LONG01", left("LONG01", ".ready") ? "second" : "first"));
     let_go(held);
     restart();
-    CHECK(!game_saves("LONG01", 'c', "third") && is("LONG01", 'c', "third"));
+    CHECK(!game_saves("LONG01", 'c', "third") && is("LONG01", 'c', "third") && !left("LONG01", ".new"));
     runtime_file_configure(app0, user);
 }
 #endif
