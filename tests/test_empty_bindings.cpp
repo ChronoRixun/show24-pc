@@ -5,6 +5,7 @@
 
 #include "shader_recompiler/resource.h"
 #include "video_core/renderer_vulkan/bb_mapped_window.h"
+#include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/texture_cache/texture_cache.h"
 
 using Vulkan::MappedWindow;
