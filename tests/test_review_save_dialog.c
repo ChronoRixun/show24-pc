@@ -1,4 +1,4 @@
-/* Review 2026-12-27: the save dialog's list. Meant to FAIL with the code as it is.
+/* Review 2026-12-27: the save dialog's list. It failed with the code at 9a0098f.
  *     review-save-dialog-test <new folder with savedata/1/CUSA35521 in it>
  * Uses the harness of test_saved_load.c as it is. */
 #define main saved_load_main

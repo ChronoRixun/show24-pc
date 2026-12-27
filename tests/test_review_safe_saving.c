@@ -1,5 +1,5 @@
 /* Review 2026-12-27 of ccd6eeb..9a0098f: ways in which a save is lost, set aside or not kept without the player or the
- * game being told. Every test here is meant to FAIL with the code as it is; "LOSS" lines say what the player loses.
+ * game being told. Every test here failed with the code at 9a0098f; "LOSS" lines say what the player loses.
  *     review-safe-saving-test <new folder>
  * It uses the harness of test_save_replace.c as it is (the engine's file and save layers are compiled into it). */
 #define main save_replace_main
