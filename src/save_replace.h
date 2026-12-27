@@ -204,7 +204,7 @@ static inline int save_keep(const char *temp, const char *ready) {
 #endif
 static inline int save_write_over(const char *temp, const char *target) {
     struct stat now, before;
-    const int had = !access(target, 0);
+    const int had = host_presence(target) != 0; /* can't tell: then it counts as there, and nothing is deleted */
     const int from = open(temp, O_RDONLY | O_BINARY), to = from < 0 ? -1 : open(target, O_RDWR | O_CREAT | O_BINARY, 0666);
     int result = 1;
     if (to >= 0 && !fstat(from, &now) && !fstat(to, &before)) {
