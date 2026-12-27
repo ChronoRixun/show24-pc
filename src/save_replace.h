@@ -181,7 +181,7 @@ static inline int save_keep(const char *temp, const char *ready) {
 }
 /* The last way, when the new file can't be given another name at all: its content goes into the old one, as it always did.
  * First the room for it, then the content, so that a full drive changes nothing. 0: done. 1: nothing was changed. -1: it broke
- * off in the middle; the new file is kept then. */
+ * off in the middle. */
 #ifdef _WIN32
 #define save_resize(h, size) _chsize_s(h, size)
 #else
@@ -255,8 +255,8 @@ static inline int save_replace_end(SaveReplace *r, int h, int failed) {
     } else if (!failed && !host_rename(r->temp, r->target, HOST_TRIES)) result = 0; /* the path is too long for that name */
     else {
         const int over = failed ? 1 : save_write_over(r->temp, r->target);
-        if (over >= 0) remove(r->temp);
-        else printf("Runtime: a save broke off in the middle; the new one is kept beside it (%s)\n", r->temp);
+        if (failed || !over) remove(r->temp);
+        else printf("Runtime: a finished save could not be put in place; it stays beside the old one (%s)\n", r->temp);
         if (!over) {
             if (named) remove(ready);
             printf("Runtime: the new file is held by another program; its content was written over the old one\n");

@@ -409,9 +409,9 @@ static ABI int32_t save_umount(const MountPoint *point) {
         if (save_state(slots[slot].host,-1)==SAVE_MISSED && slots[slot].whole>0) save_state(slots[slot].host,SAVE_GOOD);
     }
     pthread_mutex_unlock(&lock);
-    /* A file that failed when it was closed, or that was never closed: the game doesn't look at what close() says, but this
-     * is what it takes for the result of the whole save (0xea61d1), and then it does not say "saved". Nothing is mounted
-     * any more all the same. */
+    /* A file that failed when it was closed, or that was never closed. True, but it helps nobody yet: Show 24 looks neither
+     * at what close() says nor at this (0xea64cb: "done" is written right behind the call). Only a message of our own can
+     * tell the player. Nothing is mounted any more all the same. */
     return slot<0 ? ERR_NOT_FOUND : failed ? ERR_INTERNAL : 0;
 }
 /* The game gives a failed save its new title and picture all the same: old content would look like the newest save. */

@@ -353,12 +353,12 @@ static void left_open(void) {
         NEED(!mount_save(save, 2, &mounted));
         const int64_t fd = game_opens(&mounted, FIRST_FILE);
         if (failing) set_fault(EACCES, 0, 1, 1000000);
-        CHECK(game_writes(fd, 'b', PARTS) == (failing ? -ENOSPC : 0));
+        CHECK(game_writes(fd, 'b', 2) == (failing ? -ENOSPC : 0));
         set_fault(0, 0, 0, 0);
         if (failing) game_ends(&mounted, "second");
         else save_told = save_umount(&mounted.point);
-        CHECK(save_told == (failing ? ERR_INTERNAL : 0));
-        WHOLE(holds(save, FIRST_FILE, failing ? 'a' : 'b') && title_is(save, "first")); /* without an error it counts as closed */
+        CHECK(save_told == ERR_INTERNAL); /* what is still open is not whole: the old one stays */
+        WHOLE(is(save, 'a', "first"));
         CHECK(!left(save, ".new"));
         CHECK(runtime_file_lseek((int)fd, 0, 0) == -EBADF && runtime_file_write((int)fd, "x", 1) == -EBADF);
         CHECK(!runtime_file_close((int)fd));
@@ -741,6 +741,7 @@ static void new_one_held(void) {
         let_go(both);
         CHECK(holds("CPLY01", FIRST_FILE, old_free ? 'd' : 'c'));
         let_go(held);
+        CHECK(old_free || holds("CPLY01", NEW_FILE, 'd')); /* a finished save is never thrown away */
         game_ends(&mounted, old_free ? "fourth" : "lost");
         CHECK(save_told == (old_free ? 0 : ERR_INTERNAL));
         CHECK(is("CPLY01", old_free ? 'd' : 'c', old_free ? "fourth" : "third") && !left("CPLY01", ".ready"));
