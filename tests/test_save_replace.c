@@ -221,6 +221,7 @@ static int64_t game_writes(int64_t fd, char letter, int parts) {
     return 0;
 }
 static int save_told; /* what the game heard at the end of its last save: 0 or an error */
+static int fails_at_end; /* every write goes well, but the file can't be finished or put in place: the end has to say so */
 static void game_ends(const MountResult *mounted, const char *title) {
     Icon icon = {0};
     icon.buffer = title; icon.data_size = strlen(title);
@@ -236,7 +237,7 @@ static int64_t game_saves(const char *save, char letter, const char *title) {
     const int64_t fd = game_opens(&mounted, FIRST_FILE), result = fd < 0 ? fd : game_writes(fd, letter, PARTS);
     if (fd >= 0) runtime_file_close((int)fd);
     game_ends(&mounted, title);
-    CHECK((save_told != 0) == (result != 0)); /* these games ask at the end, not at close() */
+    CHECK((save_told != 0) == (result != 0 || fails_at_end)); /* what the unmount answers, never more and never less */
     return result;
 }
 static int opens_for_reading(const char *save) {
@@ -454,7 +455,9 @@ static void flushing(void) {
     flush_save = NULL;
     CHECK(atomic_load(&flushes) == 1 && atomic_load(&flushes_in_time) == 1);
     flush_error = FLUSH_BROKEN;
+    fails_at_end = 1;
     CHECK(!game_saves("SETT03", 'c', "third") && is("SETT03", 'b', "second") && !left("SETT03", ".new") && !left("SETT03", ".ready"));
+    fails_at_end = 0;
     flush_error = FLUSH_UNKNOWN;
     CHECK(!game_saves("SETT03", 'd', "fourth") && is("SETT03", 'd', "fourth"));
     flush_error = FLUSH_UNKNOWN_TOO;
@@ -696,7 +699,8 @@ static void new_one_held_shortly(void) {
     atomic_store(&released, 0);
     release_ms = 2500;
     NEED(!pthread_create(&releaser, NULL, release_soon, held));
-    CHECK(!runtime_file_close((int)fd) && atomic_load(&released) && waits("CPLY02", 'b'));
+    /* As soon as it is let go it gets its two names, one after the other: in place at once, nothing waits. */
+    CHECK(!runtime_file_close((int)fd) && atomic_load(&released) && holds("CPLY02", FIRST_FILE, 'b') && !left("CPLY02", ".ready") && !left("CPLY02", ".new"));
     NEED(!pthread_join(releaser, NULL));
     release_ms = 500;
     game_ends(&mounted, "second");
@@ -776,8 +780,8 @@ static void short_name_waits(void) {
         CHECK(!left(save, ".ready") && left(save, ".unused") == (way == 2) && holds(save, FIRST_FILE, way == 2 ? 'c' : 'b'));
     }
 }
-static void other_sizes(void) {
-    static const struct { long before, now; int room; } cases[] = {
+static void other_sizes(void) { /* not "before": WHOLE() has one of its own */
+    static const struct { long old, now; int room; } cases[] = {
         {40, 200000, 1}, {200000, 40, 1}, {200000, 200000, 1}, {-1, 200000, 1}, {0, 5, 1},
         {40, 200000, 0}, {200000, 40, 0}, {-1, 200000, 0}};
     char from[1000], to[1000];
@@ -785,17 +789,17 @@ static void other_sizes(void) {
     at_file(from, sizeof(from), "CPLY03", "over.new");
     at_file(to, sizeof(to), "CPLY03", "over");
     for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
-        const long before = cases[i].before, now = cases[i].now;
-        const int fits = cases[i].room || now <= before;
+        const long old = cases[i].old, now = cases[i].now;
+        const int fits = cases[i].room || now <= old;
         remove(to);
-        if (before >= 0) put_file(to, 'A', before);
+        if (old >= 0) put_file(to, 'A', old);
         put_file(from, 'a', now);
         no_room = !cases[i].room;
         const int result = save_write_over(from, to);
         no_room = 0;
         CHECK(result == (fits ? 0 : 1) && same_file(from, 'a', now));
         if (fits) WHOLE(same_file(to, 'a', now));
-        else if (before >= 0) WHOLE(same_file(to, 'A', before));
+        else if (old >= 0) WHOLE(same_file(to, 'A', old));
         else CHECK(access(to, 0)); /* no empty file in its place */
     }
     remove(from);
@@ -930,7 +934,9 @@ static void long_path(void) {
     NEED(!game_saves("LONG01", 'a', "first") && is("LONG01", 'a', "first"));
     HANDLE held = hold("LONG01", FIRST_FILE, FILE_SHARE_READ);
     NEED(held != INVALID_HANDLE_VALUE);
+    fails_at_end = 1;
     CHECK(!game_saves("LONG01", 'b', "second") && holds("LONG01", FIRST_FILE, 'a'));
+    fails_at_end = 0;
     /* The path is too long for a waiting one: the finished one stays under its first name. It is never thrown away. */
     CHECK(left("LONG01", ".ready") + left("LONG01", ".new") == 1 && (left("LONG01", ".ready") || holds("LONG01", NEW_FILE, 'b')));
     CHECK(title_is("LONG01", left("LONG01", ".ready") ? "second" : "first"));
@@ -993,7 +999,7 @@ static const struct { const char *name; void (*run)(void); int shows; } tests[] 
     {"other size waits", other_size_waits, SWITCH}, {"hard end while one waits", hard_end_while_one_waits, SWITCH},
     {"next one fails", next_one_fails, SWITCH}, {"closing, new one held", closing_while_new_one_held, SWITCH},
     {"held shortly", held_shortly, SWITCH}, {"held long", held_long, SWITCH}, {"held completely", held_completely, SWITCH}, {"good again", good_again, SWITCH}, {"deleted while one waits", deleted_while_one_waits, SWITCH}, {"holder shares writing", holder_shares_writing, DAMAGE},
-    {"new one held shortly", new_one_held_shortly, SWITCH}, {"new one held", new_one_held, SWITCH}, {"other sizes", other_sizes, SWITCH}, {"short name waits", short_name_waits, SWITCH},
+    {"new one held shortly", new_one_held_shortly, SWITCH}, {"new one held", new_one_held, SWITCH}, {"other sizes", other_sizes, NEITHER}, {"short name waits", short_name_waits, NEITHER},
     {"old one gone", old_one_gone, SWITCH}, {"backup restored", backup_restored, SWITCH}, {"two kinds", two_kinds, SWITCH},
     {"left-over locked", left_over_locked, DAMAGE}, {"write-protected", write_protected, DAMAGE}, {"long path", long_path, SWITCH},
 #endif
