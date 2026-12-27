@@ -310,6 +310,10 @@ add_executable(fsr4-guard-test EXCLUDE_FROM_ALL ../tests/test_fsr4_guard.cpp
 target_include_directories(fsr4-guard-test PRIVATE shim)
 target_compile_options(fsr4-guard-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 
+add_executable(save-choice-test EXCLUDE_FROM_ALL ../tests/test_save_choice.cpp)
+target_include_directories(save-choice-test PRIVATE shim)
+target_compile_options(save-choice-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+
 add_executable(accumulate-settings-test EXCLUDE_FROM_ALL ../tests/test_accumulate_settings.cpp
     shim/bbport_settings.cpp)
 target_include_directories(accumulate-settings-test PRIVATE shim)

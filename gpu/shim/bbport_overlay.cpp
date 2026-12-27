@@ -16,6 +16,7 @@
 #include <thread>
 
 #include <SDL3/SDL.h>
+#include "bbport_save_choice.h"
 #include "bbport_settings.h"
 #include <miniz.h>
 #include "imgui.h"
@@ -68,52 +69,16 @@ struct SaveRow {
     std::string title, date;
 };
 std::atomic<bool> save_list_active{false};
-bool save_replaces = false; // no free slot: the chosen save is replaced, after a second question
-bool save_deletes = false;  // the chosen save is deleted, after a second question
-bool save_asks_again = false;
-std::chrono::steady_clock::time_point save_asked{};
+BbSaveChoice save_choice;
 std::vector<SaveRow> save_rows;
-int save_cursor, save_result;
-bool save_scroll_to_cursor;
 
 void SaveListInput(uint32_t pressed) {
-    if (save_result != BBGPU_SAVE_PENDING) {
-        return;
-    }
-    if (save_asks_again) {
-        // One press can arrive twice, from the window and from the game's controller.
-        if (std::chrono::steady_clock::now() - save_asked < std::chrono::milliseconds(500)) {
-            return;
-        }
-        if (pressed & BBGPU_SAVE_CANCEL) {
-            save_asks_again = false;
-            save_scroll_to_cursor = true;
-            save_asked = std::chrono::steady_clock::now();
-        } else if (pressed & BBGPU_SAVE_CONFIRM) {
-            save_result = save_cursor;
-        }
-        return;
-    }
-    const bool gone_for_good = save_replaces || save_deletes;
-    if (gone_for_good && std::chrono::steady_clock::now() - save_asked < std::chrono::milliseconds(500)) {
-        return; // the press that went back must not cancel as well
-    }
-    if (pressed & BBGPU_SAVE_CANCEL) {
-        save_result = BBGPU_SAVE_CANCELLED;
-        return;
-    }
-    const int move = bool(pressed & BBGPU_SAVE_DOWN) - bool(pressed & BBGPU_SAVE_UP);
-    const int next = std::clamp(save_cursor + move, 0, static_cast<int>(save_rows.size()) - 1);
-    save_scroll_to_cursor |= next != save_cursor;
-    save_cursor = next;
-    if (pressed & BBGPU_SAVE_CONFIRM) {
-        if (gone_for_good) {
-            save_asks_again = true;
-            save_asked = std::chrono::steady_clock::now();
-        } else {
-            save_result = save_cursor;
-        }
-    }
+    save_choice.Input(pressed, static_cast<int64_t>(SDL_GetTicks()));
+}
+
+/// A press the window hands over late, because it stood still, belongs to what was on the screen then.
+bool SaveListLate(const SDL_Event& event) {
+    return SDL_GetTicksNS() - event.common.timestamp > 300 * SDL_NS_PER_MS;
 }
 
 uint32_t SaveListKey(SDL_Keycode key) {
@@ -736,12 +701,14 @@ void SaveListBox() {
     ImGui::SetNextWindowBgAlpha(0.96f);
     ImGui::Begin("##saved_data", nullptr, ImGuiWindowFlags_NoDecoration |
         ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav);
-    if (save_asks_again) {
+    const bool save_deletes = save_choice.use == BBGPU_SAVE_TO_DELETE;
+    const bool save_replaces = save_choice.use == BBGPU_SAVE_TO_REPLACE;
+    if (save_choice.asks_again) {
         ImGui::TextUnformatted(save_deletes ? "Delete this save? It will be gone for good."
                                             : "Replace this save? It will be gone for good.");
         ImGui::Separator();
-        ImGui::TextUnformatted(save_rows[save_cursor].title.c_str());
-        ImGui::TextDisabled("%s", save_rows[save_cursor].date.c_str());
+        ImGui::TextUnformatted(save_rows[save_choice.cursor].title.c_str());
+        ImGui::TextDisabled("%s", save_rows[save_choice.cursor].date.c_str());
         ImGui::Separator();
         if (ImGui::Button(save_deletes ? "Delete" : "Replace")) {
             SaveListInput(BBGPU_SAVE_CONFIRM);
@@ -771,12 +738,12 @@ void SaveListBox() {
     ImGui::BeginChild("##files", ImVec2(0.0f, std::min(rows_height, viewport->WorkSize.y * 0.56f)));
     for (int i = 0; i < static_cast<int>(save_rows.size()); ++i) {
         ImGui::PushID(i);
-        if (ImGui::Selectable("##file", i == save_cursor, 0, ImVec2(0.0f, row_height))) {
-            save_cursor = i;
+        if (ImGui::Selectable("##file", i == save_choice.cursor, 0, ImVec2(0.0f, row_height))) {
+            save_choice.cursor = i;
         }
-        if (save_scroll_to_cursor && i == save_cursor) {
+        if (save_choice.scroll && i == save_choice.cursor) {
             ImGui::SetScrollHereY();
-            save_scroll_to_cursor = false;
+            save_choice.scroll = false;
         }
         const ImVec2 row = ImGui::GetItemRectMin();
         const float x = row.x + ImGui::GetStyle().FramePadding.x;
@@ -1111,7 +1078,8 @@ bool HandleEvent(const SDL_Event& event) {
         const bool down = event.type == SDL_EVENT_KEY_DOWN;
         if (save_list_active) {
             const uint32_t action = SaveListKey(event.key.key);
-            if (down && (!event.key.repeat || (action & (BBGPU_SAVE_UP | BBGPU_SAVE_DOWN)))) {
+            if (down && !SaveListLate(event) &&
+                (!event.key.repeat || (action & (BBGPU_SAVE_UP | BBGPU_SAVE_DOWN)))) {
                 SaveListInput(action);
             }
             return true;
@@ -1149,7 +1117,7 @@ bool HandleEvent(const SDL_Event& event) {
         const bool down = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
         const u8 button = event.gbutton.button;
         if (save_list_active) {
-            if (down) {
+            if (down && !SaveListLate(event)) {
                 SaveListInput(SaveListButton(button));
             }
             return true;
@@ -1233,13 +1201,7 @@ extern "C" int bbgpu_save_list_begin(const BbGpuSaveRow* rows, uint32_t count, u
         }
         save_rows.push_back({rows[i].title, date});
     }
-    save_cursor = static_cast<int>(selected);
-    save_scroll_to_cursor = true;
-    save_replaces = use == BBGPU_SAVE_TO_REPLACE;
-    save_deletes = use == BBGPU_SAVE_TO_DELETE;
-    save_asks_again = false;
-    save_asked = std::chrono::steady_clock::now(); // the press that confirmed the name comes first
-    save_result = BBGPU_SAVE_PENDING;
+    save_choice.Begin(static_cast<int>(count), static_cast<int>(selected), use, static_cast<int64_t>(SDL_GetTicks()));
     save_list_active = true;
     return 1;
 }
@@ -1250,7 +1212,7 @@ extern "C" int bbgpu_save_list_poll(uint32_t pressed) {
         return BBGPU_SAVE_CANCELLED;
     }
     SaveListInput(pressed);
-    return save_result;
+    return save_choice.result;
 }
 
 extern "C" void bbgpu_save_list_end(void) {

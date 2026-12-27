@@ -386,7 +386,7 @@ static ABI int32_t save_status(void) {
     if (dialogs[2].status!=2 || save_dialog.waits) return dialogs[2].status;
     if (save_dialog.entries) {
         uint32_t buttons=runtime_pad_savedata_buttons();
-        int selected=bbgpu_save_list_poll(buttons & ~save_dialog.buttons);
+        int selected=bbgpu_save_list_poll((buttons & ~save_dialog.buttons) | (buttons ? 0 : BBGPU_SAVE_RELEASED));
         save_dialog.buttons=buttons;
         if (selected==BBGPU_SAVE_PENDING) return 2;
         if (selected>=0 && (uint32_t)selected<save_dialog.count) {

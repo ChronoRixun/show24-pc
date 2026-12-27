@@ -566,6 +566,24 @@ static void good_again(void) {
         CHECK(game_reads(save) == (good ? 'b' : 'a') && is(save, good ? 'b' : 'a', good ? "second" : "first") && !left(save, ".ready"));
     }
 }
+/* Deleted by the player while a new content waits: that one goes as well, or the save would be back after the next start. */
+static void deleted_while_one_waits(void) {
+    NEED(!game_saves("CARR90", 'a', "first"));
+    HANDLE held = hold("CARR90", FIRST_FILE, FILE_SHARE_READ);
+    NEED(held != INVALID_HANDLE_VALUE);
+    CHECK(!game_saves("CARR90", 'b', "second") && waits("CARR90", 'b'));
+    DirName dir = {"CARR90"};
+    const Delete order = {.user = 1, .title = &(TitleId){.data = "CUSA35521", .pad = {0}}, .dir = &dir};
+    save_delete(&order);
+    CHECK(waits("CARR90", 'b')); /* held: all of it stays */
+    let_go(held);
+    char path[1000], meta[1000];
+    at(path, sizeof(path), "CARR90", "");
+    at(meta, sizeof(meta), "CARR90", ".sce_sys");
+    CHECK(!save_delete(&order) && !host_presence(path) && !host_presence(meta));
+    restart();
+    CHECK(!game_reads("CARR90"));
+}
 /* The new one that waits is longer than the old file: asked by name, the game hears about the new one. The old one is
  * write-protected meanwhile, so that the answers to access differ, too. */
 static void other_size_waits(void) {
@@ -863,7 +881,7 @@ static const struct { const char *name; void (*run)(void); int shows; } tests[] 
 #ifdef _WIN32
     {"other size waits", other_size_waits, SWITCH}, {"hard end while one waits", hard_end_while_one_waits, SWITCH},
     {"next one fails", next_one_fails, SWITCH}, {"closing, new one held", closing_while_new_one_held, SWITCH},
-    {"held shortly", held_shortly, SWITCH}, {"held long", held_long, SWITCH}, {"held completely", held_completely, SWITCH}, {"good again", good_again, SWITCH}, {"holder shares writing", holder_shares_writing, DAMAGE},
+    {"held shortly", held_shortly, SWITCH}, {"held long", held_long, SWITCH}, {"held completely", held_completely, SWITCH}, {"good again", good_again, SWITCH}, {"deleted while one waits", deleted_while_one_waits, SWITCH}, {"holder shares writing", holder_shares_writing, DAMAGE},
     {"new one held shortly", new_one_held_shortly, SWITCH}, {"new one held", new_one_held, SWITCH},
     {"old one gone", old_one_gone, SWITCH}, {"backup restored", backup_restored, SWITCH}, {"two kinds", two_kinds, SWITCH},
     {"left-over locked", left_over_locked, DAMAGE}, {"write-protected", write_protected, DAMAGE}, {"long path", long_path, SWITCH},

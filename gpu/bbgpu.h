@@ -37,6 +37,7 @@ typedef struct {
 } BbGpuSaveRow;
 enum {
     BBGPU_SAVE_UP = 1, BBGPU_SAVE_DOWN = 2, BBGPU_SAVE_CONFIRM = 4, BBGPU_SAVE_CANCEL = 8,
+    BBGPU_SAVE_RELEASED = 16, /* no button is held */
     BBGPU_SAVE_PENDING = -2, BBGPU_SAVE_CANCELLED = -1
 };
 /* What the chosen save is for: loading, being replaced when all places are taken, or being deleted. The last two ask once
