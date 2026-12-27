@@ -13,6 +13,7 @@
 #include "runtime.h"
 #include "host_path.h"
 #include <errno.h>
+#include <fcntl.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -178,6 +179,39 @@ static inline int save_keep(const char *temp, const char *ready) {
     return host_rename(temp, ready, 1);
 #endif
 }
+/* The last way, when the new file can't be given another name at all: its content goes into the old one, as it always did.
+ * First the room for it, then the content, so that a full drive changes nothing. 0: done. 1: nothing was changed. -1: it broke
+ * off in the middle; the new file is kept then. */
+#ifdef _WIN32
+#define save_resize(h, size) _chsize_s(h, size)
+#else
+#define save_resize(h, size) ftruncate(h, size)
+#endif
+#ifndef O_BINARY
+#define O_BINARY 0
+#endif
+static inline int save_write_over(const char *temp, const char *target) {
+    struct stat now, before;
+    const int from = open(temp, O_RDONLY | O_BINARY), to = from < 0 ? -1 : open(target, O_RDWR | O_CREAT | O_BINARY, 0666);
+    int result = 1;
+    if (to >= 0 && !fstat(from, &now) && !fstat(to, &before)) {
+        if (now.st_size > before.st_size && save_resize(to, now.st_size)) (void)!save_resize(to, before.st_size);
+        else {
+            static _Thread_local char part[65536];
+            long long left = now.st_size;
+            result = -1;
+            while (left > 0) {
+                const int n = (int)read(from, part, sizeof(part));
+                if (n <= 0 || write(to, part, (unsigned)n) != n) break;
+                left -= n;
+            }
+            if (!left && !save_resize(to, now.st_size) && !save_flush(to)) result = 0;
+        }
+    }
+    if (to >= 0 && close(to) && !result) result = -1;
+    if (from >= 0) close(from);
+    return result;
+}
 /* The saves that wait in this session. They are tried again whenever a save is left and when the engine ends, so that a file
  * held for a moment only does not stay behind for a program that doesn't know these names. */
 static struct { char path[16][1080]; atomic_int count; atomic_flag busy; } save_waiting = {.busy = ATOMIC_FLAG_INIT};
@@ -219,7 +253,16 @@ static inline int save_replace_end(SaveReplace *r, int h, int failed) {
         result = host_rename(ready, r->target, HOST_TRIES) ? 1 : 0;
         if (result) save_waiting_note(ready);
     } else if (!failed && !host_rename(r->temp, r->target, HOST_TRIES)) result = 0; /* the path is too long for that name */
-    else remove(r->temp);
+    else {
+        const int over = failed ? 1 : save_write_over(r->temp, r->target);
+        if (over >= 0) remove(r->temp);
+        else printf("Runtime: a save broke off in the middle; the new one is kept beside it (%s)\n", r->temp);
+        if (!over) {
+            if (named) remove(ready);
+            printf("Runtime: the new file is held by another program; its content was written over the old one\n");
+            result = 0;
+        }
+    }
     if (!result) SAVE_STEP("renamed");
     free(r);
     return result;

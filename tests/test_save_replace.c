@@ -353,12 +353,12 @@ static void left_open(void) {
         NEED(!mount_save(save, 2, &mounted));
         const int64_t fd = game_opens(&mounted, FIRST_FILE);
         if (failing) set_fault(EACCES, 0, 1, 1000000);
-        CHECK(game_writes(fd, 'b', 2) == (failing ? -ENOSPC : 0));
+        CHECK(game_writes(fd, 'b', PARTS) == (failing ? -ENOSPC : 0));
         set_fault(0, 0, 0, 0);
         if (failing) game_ends(&mounted, "second");
         else save_told = save_umount(&mounted.point);
-        CHECK(save_told == ERR_INTERNAL); /* half of it or all of it: nobody can know, so the old one stays and the game hears it */
-        WHOLE(is(save, 'a', "first"));
+        CHECK(save_told == (failing ? ERR_INTERNAL : 0));
+        WHOLE(holds(save, FIRST_FILE, failing ? 'a' : 'b') && title_is(save, "first")); /* without an error it counts as closed */
         CHECK(!left(save, ".new"));
         CHECK(runtime_file_lseek((int)fd, 0, 0) == -EBADF && runtime_file_write((int)fd, "x", 1) == -EBADF);
         CHECK(!runtime_file_close((int)fd));
@@ -726,8 +726,25 @@ static void new_one_held(void) {
     ready_ms = 7000;
     let_go(held);
     game_ends(&mounted, "second");
-    CHECK(is("CPLY01", 'a', "first") && !left("CPLY01", ".ready") && save_told == ERR_INTERNAL);
+    CHECK(is("CPLY01", 'b', "second") && !left("CPLY01", ".ready")); /* no name to be had: written into the old one, as it always was */
     CHECK(!game_saves("CPLY01", 'c', "third") && is("CPLY01", 'c', "third") && !left("CPLY01", ".new"));
+    /* Both held: nothing can be done, the old one stays whole. The new one is held for the whole time, the old one is free. */
+    for (int old_free = 0; old_free < 2; ++old_free) {
+        NEED(!mount_save("CPLY01", 2, &mounted));
+        const int64_t again = game_opens(&mounted, FIRST_FILE);
+        CHECK(!game_writes(again, 'd', PARTS));
+        held = hold("CPLY01", NEW_FILE, FILE_SHARE_READ | FILE_SHARE_WRITE);
+        HANDLE both = old_free ? INVALID_HANDLE_VALUE : hold("CPLY01", FIRST_FILE, FILE_SHARE_READ);
+        ready_ms = 500;
+        CHECK(held != INVALID_HANDLE_VALUE && !runtime_file_close((int)again));
+        ready_ms = 7000;
+        let_go(both);
+        CHECK(holds("CPLY01", FIRST_FILE, old_free ? 'd' : 'c'));
+        let_go(held);
+        game_ends(&mounted, old_free ? "fourth" : "lost");
+        CHECK(save_told == (old_free ? 0 : ERR_INTERNAL));
+        CHECK(is("CPLY01", old_free ? 'd' : 'c', old_free ? "fourth" : "third") && !left("CPLY01", ".ready"));
+    }
 }
 /* The player has put back a backup before the next start: it stays, even one of the same size. What waited gets a name
  * that nobody looks at any more, and does not close the save if it is held. */

@@ -95,11 +95,14 @@ static int drop_open(const char *guest) {
         File *f=&files[fd];
         const int h=f->used && !strncmp(f->path,guest,n) && f->path[n]=='/' ? f->host : -1;
         SaveReplace *replace=f->replace;
+        const int failed=f->failed;
         if (h>=0) { f->replace=NULL; f->host=-1; } /* the number stays taken until the game closes it */
         pthread_mutex_unlock(&lock);
         if (h<0) continue;
-        if (replace) { save_replace_end(replace,h,1); ++unfinished; } else close(h);
-        printf("Runtime: a file in %s was still open when the game closed the save%s\n",guest,replace ? "; the old one stays" : "");
+        /* Written without an error and never closed: that counts as closed, as when a file was written in place. */
+        const int end=replace ? save_replace_end(replace,h,failed) : 0;
+        if (!replace) close(h); else if (end<0) ++unfinished;
+        printf("Runtime: a file in %s was still open when the game closed the save%s\n",guest,end<0 ? "; the old one stays" : replace ? "; it counts as closed" : "");
     }
     return unfinished;
 }

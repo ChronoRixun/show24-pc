@@ -55,10 +55,10 @@ static void failed_at_close_nobody_is_told(void) {
     icon.buffer = "second"; icon.data_size = 6;
     const int32_t titled = save_set_param(&mounted.point, 1, "second", 7), pictured = save_icon(&mounted.point, &icon);
     const int32_t unmounted = save_umount(&mounted.point);
-    NEED(holds("RVW01", FIRST_FILE, 'a') && !left("RVW01", ".ready")); /* the save really failed: nothing reads a .new */
     restart();
-    NEED(game_reads("RVW01") == 'a'); /* and the next start loads the old state */
-    LOSS(closed || titled || pictured || unmounted,
+    const char next = game_reads("RVW01"); /* what the next start loads */
+    NEED(next == 'a' || next == 'b');
+    LOSS(next == 'b' || closed || titled || pictured || unmounted,
          "a save that failed when it was closed: close, title, picture and unmount all said 0, nothing is shown");
 }
 
