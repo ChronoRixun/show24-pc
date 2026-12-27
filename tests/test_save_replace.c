@@ -741,6 +741,41 @@ static int same_file(const char *path, char letter, long size) {
     fclose(f);
     return right && n == size;
 }
+/* A save of the first versions waits, with eight digits in its name: free again, still held, and overtaken by a backup. */
+static void short_name_waits(void) {
+    for (int way = 0; way < 3; ++way) {
+        char save[16], from[1000], to[1000], file[64], old[1000], mark[SAVE_MARK + 1];
+        snprintf(save, sizeof(save), "SHRT0%d", way);
+        NEED(!game_saves(save, 'a', "first"));
+        HANDLE held = hold(save, FIRST_FILE, FILE_SHARE_READ);
+        NEED(held != INVALID_HANDLE_VALUE);
+        CHECK(!game_saves(save, 'b', "second"));
+        const Left ready = left_overs(save, ".ready");
+        NEED(ready.count == 1);
+        at_file(old, sizeof(old), save, FIRST_FILE);
+        NEED(save_mark(old, mark));
+        snprintf(file, sizeof(file), "%s.%08x.ready", FIRST_FILE, (unsigned)save_mark_short(mark));
+        at_file(from, sizeof(from), save, ready.name);
+        at_file(to, sizeof(to), save, file);
+        NEED(!rename(from, to));
+        if (way != 1) let_go(held);
+        if (way == 2) {
+            char bytes[PART * PARTS];
+            memset(bytes, 'c', sizeof(bytes));
+            FILE *f = fopen(old, "wb");
+            NEED(f && fwrite(bytes, 1, sizeof(bytes), f) == sizeof(bytes) && !fclose(f));
+        }
+        restart();
+        CHECK(game_reads(save) == (way == 2 ? 'c' : 'b'));
+        if (way == 1) {
+            CHECK(left(save, ".ready") == 1 && holds(save, FIRST_FILE, 'a'));
+            let_go(held);
+            restart();
+            CHECK(game_reads(save) == 'b');
+        }
+        CHECK(!left(save, ".ready") && left(save, ".unused") == (way == 2) && holds(save, FIRST_FILE, way == 2 ? 'c' : 'b'));
+    }
+}
 static void other_sizes(void) {
     static const struct { long before, now; int room; } cases[] = {
         {40, 200000, 1}, {200000, 40, 1}, {200000, 200000, 1}, {-1, 200000, 1}, {0, 5, 1},
@@ -956,7 +991,7 @@ static const struct { const char *name; void (*run)(void); int shows; } tests[] 
     {"other size waits", other_size_waits, SWITCH}, {"hard end while one waits", hard_end_while_one_waits, SWITCH},
     {"next one fails", next_one_fails, SWITCH}, {"closing, new one held", closing_while_new_one_held, SWITCH},
     {"held shortly", held_shortly, SWITCH}, {"held long", held_long, SWITCH}, {"held completely", held_completely, SWITCH}, {"good again", good_again, SWITCH}, {"deleted while one waits", deleted_while_one_waits, SWITCH}, {"holder shares writing", holder_shares_writing, DAMAGE},
-    {"new one held shortly", new_one_held_shortly, SWITCH}, {"new one held", new_one_held, SWITCH}, {"other sizes", other_sizes, SWITCH},
+    {"new one held shortly", new_one_held_shortly, SWITCH}, {"new one held", new_one_held, SWITCH}, {"other sizes", other_sizes, SWITCH}, {"short name waits", short_name_waits, SWITCH},
     {"old one gone", old_one_gone, SWITCH}, {"backup restored", backup_restored, SWITCH}, {"two kinds", two_kinds, SWITCH},
     {"left-over locked", left_over_locked, DAMAGE}, {"write-protected", write_protected, DAMAGE}, {"long path", long_path, SWITCH},
 #endif

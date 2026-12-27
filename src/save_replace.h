@@ -83,8 +83,19 @@ static inline int save_waits(const char *path, char *ready, size_t size) {
 enum { SAVE_WAITS = -1 }; /* no errno value */
 /* Something that is left over in the folder of a save. A complete one is put in place. 0: nothing is in the way.
  * SAVE_WAITS: the old file still can't be replaced, save_waits() finds the new one. EACCES: it would not. */
+/* The first versions wrote eight digits instead, made from the same size and time: a save of theirs may still be waiting. */
+static inline uint32_t save_mark_short(const char *mark) {
+    char time[17];
+    snprintf(time, sizeof(time), "%.16s", mark);
+    const uint64_t about[2] = {strtoull(mark + 16, NULL, 16), strtoull(time, NULL, 16)};
+    uint64_t key = UINT64_C(14695981039346656037);
+    for (int i = 0; i < 16; ++i) key = (key ^ (about[i / 8] >> (i % 8 * 8) & 255)) * UINT64_C(1099511628211);
+    return (uint32_t)(key >> 32) | 1;
+}
 static inline int save_ready_finish(const char *folder, const char *name) {
-    const size_t n = strlen(name), tail = 1 + SAVE_MARK + sizeof(".ready") - 1;
+    const size_t n = strlen(name), full = 1 + SAVE_MARK + sizeof(".ready") - 1, eight = sizeof(".12345678.ready") - 1;
+    const int is_full = n > full && name[n - full] == '.';
+    const size_t tail = is_full ? full : eight;
     if (n <= tail || !save_ends(name, ".ready") || name[n - tail] != '.') return 0;
     char ready[1400], target[1400];
     if ((size_t)snprintf(ready, sizeof(ready), "%s/%s", folder, name) >= sizeof(ready)) return 0;
@@ -94,7 +105,7 @@ static inline int save_ready_finish(const char *folder, const char *name) {
     if (there < 0 || !save_mark(target, mark)) return EACCES;
     const char *slash = strrchr(folder, '/'), *save = slash ? slash + 1 : folder;
     const char *was = name + n - tail + 1;
-    const int same = save_same(was, mark);
+    const int same = is_full ? save_same(was, mark) : (uint32_t)strtoul(was, NULL, 16) == save_mark_short(mark);
     if (there && !same) {
         char unused[1410];
         snprintf(unused, sizeof(unused), "%.*s.unused", (int)(strlen(ready) - strlen(".ready")), ready);
@@ -105,8 +116,8 @@ static inline int save_ready_finish(const char *folder, const char *name) {
     /* Not there any more: put in place by another thread just now. */
     if (host_rename(ready, target, 1) && host_presence(ready)) {
         if (!same) return EACCES;
-        if (!strncmp(was, mark, SAVE_MARK)) return SAVE_WAITS;
-        /* Still waiting, and the old file's time has been rounded: save_waits() looks for the time it has now. */
+        if (is_full && !strncmp(was, mark, SAVE_MARK)) return SAVE_WAITS;
+        /* Still waiting, and the old file's time has been rounded or the name is a short one: save_waits() looks for the time it has now. */
         char now[1400];
         snprintf(now, sizeof(now), "%s.%s.ready", target, mark);
         return host_rename(ready, now, 1) ? EACCES : SAVE_WAITS;
