@@ -9,6 +9,7 @@
 #include <mutex>
 #include "core/libraries/videoout/driver.h"
 #include <xxhash.h>
+#include "video_core/renderer_vulkan/bb_mapped_window.h"
 #include "video_core/renderer_vulkan/ui_composition.h"
 #include "bbport_settings.h"
 #include "bbport_toggles.h"
@@ -4211,6 +4212,7 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
             const bool table_ok =
                 vsharp.base_address != 0 && memory->IsValidGpuMapping(table, stride * held);
             u32 bound = 0;
+            MappedWindow mapped;
             for (u32 entry = 0; entry < count; ++entry) {
                 AmdGpu::Image entry_sharp{};
                 bool valid = false;
@@ -4236,9 +4238,12 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
                 }
                 // The whole texture must be mapped and of a plausible size: a stale entry can
                 // look valid and span unmapped memory (an upload from it lost the device).
+                // IsValidGpuMapping only looks at the 40 bits of an address: entries at 0x100 or
+                // 0x3f80000000 (a float 1.0) passed it and became images nothing is behind.
                 auto& desc = image_desc_storage.emplace_back(entry_sharp, image_desc);
                 if (!desc.info.Plausible() ||
-                    !memory->IsValidGpuMapping(desc.info.guest_address, desc.info.guest_size)) {
+                    !mapped.Holds(desc.info.guest_address, desc.info.guest_size,
+                                  [this](VAddr address) { return MappedAround(address); })) {
                     image_bindings.emplace_back(VideoCore::ImageId{}, &desc);
                     image_binding_entries.push_back(nullptr);
                     binding_proxy_ok.push_back(false);
@@ -5311,6 +5316,11 @@ bool Rasterizer::IsMapped(VAddr addr, u64 size) {
 
     Common::RecursiveSharedLock lock{mapped_ranges_mutex};
     return boost::icl::contains(mapped_ranges, range);
+}
+
+std::pair<VAddr, VAddr> Rasterizer::MappedAround(VAddr addr) {
+    Common::RecursiveSharedLock lock{mapped_ranges_mutex};
+    return RangeAround(mapped_ranges, addr);
 }
 
 void Rasterizer::MapMemory(VAddr addr, u64 size) {

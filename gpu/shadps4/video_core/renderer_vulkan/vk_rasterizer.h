@@ -161,6 +161,8 @@ public:
     void CheckConstants();
     u32 current_vs_hash{}; ///< bbport diagnosis: the draw being bound (BB_FORCE_UPLOAD_VS)
     bool IsMapped(VAddr addr, u64 size);
+    /// The mapped range [low, high) that holds the address, {0, 0} if none does.
+    std::pair<VAddr, VAddr> MappedAround(VAddr addr);
     void MapMemory(VAddr addr, u64 size);
     void RegisterMemory(VAddr addr, u64 size);
     void UnmapMemory(VAddr addr, u64 size);

@@ -508,13 +508,17 @@ add_executable(image-limits-test EXCLUDE_FROM_ALL ../tests/test_image_limits.cpp
 target_include_directories(image-limits-test PRIVATE shim shadps4 third_party/gcn/include)
 target_link_libraries(image-limits-test PRIVATE bbgpu)
 
+add_executable(empty-bindings-test EXCLUDE_FROM_ALL ../tests/test_empty_bindings.cpp ../tests/test_gpu_runtime_stubs.cpp)
+target_include_directories(empty-bindings-test PRIVATE shim shadps4 third_party/gcn/include)
+target_link_libraries(empty-bindings-test PRIVATE bbgpu)
+
 add_executable(pascal-interp-test EXCLUDE_FROM_ALL ../tests/test_pascal_interpolation.cpp
     ../tests/test_gpu_runtime_stubs.cpp)
 target_include_directories(pascal-interp-test PRIVATE shim shadps4 third_party/gcn/include)
 target_link_libraries(pascal-interp-test PRIVATE bbgpu)
 
 if (WIN32)
-    foreach(renderer_test motion-shader-test scene-resolution-test taa-shader-test camera-motion-test pascal-interp-test image-limits-test show23-skinning-test)
+    foreach(renderer_test motion-shader-test scene-resolution-test taa-shader-test camera-motion-test pascal-interp-test image-limits-test empty-bindings-test show23-skinning-test)
         target_link_libraries(${renderer_test} PRIVATE onecore)
     endforeach()
 endif()
