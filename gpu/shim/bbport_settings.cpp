@@ -17,6 +17,7 @@ namespace BbSettings {
 namespace {
 
 constexpr unsigned Nvidia = 0x10de;
+constexpr unsigned Amd = 0x1002;
 
 constexpr struct {
     PresentMode mode;
@@ -148,6 +149,8 @@ void Set(Values& v, const std::string& key, const std::string& value) {
         }
     } else if (key == "accumulate_runs") {
         v.accumulate_runs = value == "1" ? 1 : value == "0" ? 0 : -1;
+    } else if (key == "amd_simple_inputs") {
+        v.amd_simple_inputs = value == "1" ? 1 : value == "0" ? 0 : -1;
     } else if (key == "light_spread") {
         v.light_spread = value == "1";
     } else if (key == "output_res") {
@@ -177,6 +180,7 @@ void Load() {
     v.upscaler = UpscalerFsr3;
     v.present_mode = PresentAuto;
     v.accumulate_runs = -1;
+    v.amd_simple_inputs = -1;
     v.light_spread = false;
     saved_upscaler.reset();
     upscaler_override = false;
@@ -231,6 +235,7 @@ void Load() {
     v.startup_present_mode = v.present_mode;
     v.startup_live_resolution = v.live_resolution;
     v.startup_accumulate_runs = v.accumulate_runs;
+    v.startup_amd_simple_inputs = v.amd_simple_inputs;
     v.startup_light_spread = v.light_spread;
 }
 
@@ -264,6 +269,17 @@ AccumulateDecision ResolveAccumulateRuns(unsigned vendor, int ini, std::string_v
     return {vendor == Nvidia, "default"};
 }
 
+SimpleInputsDecision ResolveSimpleInputs(unsigned vendor, int ini, std::string_view env) {
+    // Tests can take this way on any card; the saved choice is for AMD cards only.
+    if (env == "1") {
+        return {true, "BB_FORCE_PASCAL_INTERP"};
+    }
+    if (vendor == Amd && (ini == 1 || ini == 0)) {
+        return {ini == 1, "bbport.ini"};
+    }
+    return {false, "default"};
+}
+
 bool NeedsFsr4Guard(unsigned vendor, std::string_view device_name, bool accelerated_int8,
                     std::uint64_t device_local_bytes) {
     if (device_local_bytes && device_local_bytes < GuardMemoryBytes) {
@@ -288,6 +304,7 @@ void ConfigureFsr4Guard(unsigned vendor, std::string_view device_name, bool acce
                         std::uint64_t device_local_bytes, bool fsr4_supported,
                         bool fsr411_supported) {
     Get().nvidia_gpu = vendor == Nvidia;
+    Get().amd_gpu = vendor == Amd;
     const bool slow = NeedsFsr4Guard(vendor, device_name, accelerated_int8, device_local_bytes);
     std::printf("GPU memory: %llu MiB device-local (FSR 4 guard: %s)\n",
                 static_cast<unsigned long long>(device_local_bytes >> 20), slow ? "on" : "off");
@@ -433,6 +450,8 @@ void Save() {
     std::fprintf(file, "present_mode=%s\n", present_key);
     const int runs = v.accumulate_runs;
     std::fprintf(file, "accumulate_runs=%s\n", runs == 1 ? "1" : runs == 0 ? "0" : "auto");
+    const int inputs = v.amd_simple_inputs;
+    std::fprintf(file, "amd_simple_inputs=%s\n", inputs == 1 ? "1" : inputs == 0 ? "0" : "auto");
     std::fprintf(file, "light_spread=%d\n", int(v.light_spread.load()));
     std::fclose(file);
 }

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cstdio>
 #include <cstdlib>
 #include <boost/container/static_vector.hpp>
 #include <fmt/format.h>
@@ -336,9 +337,13 @@ bool Instance::CreateDevice() {
                  list_restart_features.primitiveTopologyPatchListRestart);
     }
     // Exercise the no-per-vertex-input shader path even on a GPU that supports it.
+    // On AMD the menu can choose it too: small black spots on dirt and walls were reported there.
     const char* force_pascal_interp = std::getenv("BB_FORCE_PASCAL_INTERP");
-    if (force_pascal_interp && std::string_view{force_pascal_interp} == "1") {
-        LOG_INFO(Render_Vulkan, "BB_FORCE_PASCAL_INTERP=1: per-vertex fragment inputs disabled");
+    const auto simple_inputs = BbSettings::ResolveSimpleInputs(
+        GetVendorID(), BbSettings::Get().startup_amd_simple_inputs,
+        force_pascal_interp ? force_pascal_interp : "");
+    if (simple_inputs.enabled) {
+        std::printf("Pixel inputs: per-vertex inputs left out (%s)\n", simple_inputs.source);
     } else {
         amd_shader_explicit_vertex_parameter =
             add_extension(VK_AMD_SHADER_EXPLICIT_VERTEX_PARAMETER_EXTENSION_NAME);
