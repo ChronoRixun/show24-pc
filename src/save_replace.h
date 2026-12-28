@@ -201,7 +201,17 @@ static inline void save_waiting_finish(int wait_ms) {
                 from[0] = 0;
                 if (strcmp(mark, save_waiting.save[i].mark)) printf("Runtime: %s has changed while a newer save was waiting for it; the newer one takes its place\n", target);
                 /* Straight on: this is the newest, whatever another thread has put there since the mark was taken. */
-                if (!host_rename(ready, target, 1)) ready[0] = 0;
+                if (!host_rename(ready, target, 1)) {
+                    printf("Runtime: %s: the content that was waiting is in place now\n", target);
+                    ready[0] = 0;
+                } else { /* held, perhaps by that thread, which reads it: this one waits under the mark the old file has now */
+                    char now[SAVE_MARK + 1], again[sizeof(save_waiting.save[i].ready)];
+                    if (save_mark(target, now) && strcmp(now, mark)) {
+                        snprintf(again, sizeof(again), "%s.%s.ready", target, now);
+                        if (!host_rename(ready, again, 1)) strcpy(ready, again);
+                    }
+                    waits = 1;
+                }
             }
         }
         if (!waits && (slash = strrchr(ready, '/')) && host_presence(ready) > 0) {
