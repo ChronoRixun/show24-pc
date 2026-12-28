@@ -116,6 +116,7 @@ int runtime_file_unmount(const char *guest) {
     pthread_mutex_unlock(&lock);
     return unfinished;
 }
+#include "account_files.h"
 static char user_root[512]="user";
 const char *runtime_file_user_dir(void) { return user_root; }
 static void configure_mods(const char *app0);
@@ -134,6 +135,8 @@ void runtime_file_configure(const char *app0,const char *user) {
         char guest[32]; snprintf(guest,sizeof(guest),"/%s",writable[i]);
         runtime_file_mount(guest,path);
     }
+    snprintf(path,sizeof(path),"%s/download0",user);
+    account_files_configure(user,path);
 }
 #ifndef _WIN32
 /* The caller has already terminated the component at its next slash. */
@@ -184,6 +187,7 @@ static int translate(const char *guest,char *out,size_t size) {
     else snprintf(buffer,sizeof(buffer),"%s",guest);
     for (const char *p=buffer;(p=strstr(p,".."));p+=2)
         if ((p==buffer || p[-1]=='/') && (p[2]==0 || p[2]=='/')) return EACCES;
+    account_redirect(buffer,sizeof(buffer));
     pthread_mutex_lock(&lock);
     size_t best=0; const Mount *m=NULL;
     for (size_t i=0;i<mount_count;++i) {
