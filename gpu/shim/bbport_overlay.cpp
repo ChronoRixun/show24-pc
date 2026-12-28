@@ -576,6 +576,16 @@ void Menu() {
     ImGui::TextWrapped("%s", nvidia ? "Already on for NVIDIA cards."
                                    : "Off by default on AMD and Intel graphics cards, which haven't "
                                      "been checked yet. Already on for NVIDIA.");
+    if (s.amd_gpu) {
+        bool simple_inputs = s.amd_simple_inputs == 1;
+        if (ImGui::Checkbox("AMD test: other way to draw dirt and walls (restart needed)",
+                            &simple_inputs)) {
+            Store(s.amd_simple_inputs, simple_inputs ? 1 : -1, true);
+        }
+        ImGui::TextWrapped("Try this if you see small black spots on the dirt or the stadium walls. "
+                           "The first start afterwards can stutter more, because the game prepares "
+                           "its graphics again.");
+    }
     Checkbox("Fix the short freeze before a pitch (restart needed)", s.light_spread);
     ImGui::TextWrapped("The game prepares the stadium light bit by bit instead of all at once. At a new "
                        "batter, shadows can move a little after the first pitch. Not used in online games.");
@@ -586,6 +596,7 @@ void Menu() {
                    s.live_resolution != s.startup_live_resolution ||
                    s.present_mode != s.startup_present_mode ||
                    s.accumulate_runs != s.startup_accumulate_runs ||
+                   s.amd_simple_inputs != s.startup_amd_simple_inputs ||
                    s.light_spread != s.startup_light_spread ||
                    BbSettings::ResolutionNeedsRestart();
     if (restart) {

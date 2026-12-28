@@ -315,6 +315,11 @@ add_executable(accumulate-settings-test EXCLUDE_FROM_ALL ../tests/test_accumulat
 target_include_directories(accumulate-settings-test PRIVATE shim)
 target_compile_options(accumulate-settings-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 
+add_executable(amd-simple-inputs-test EXCLUDE_FROM_ALL ../tests/test_amd_simple_inputs.cpp
+    shim/bbport_settings.cpp)
+target_include_directories(amd-simple-inputs-test PRIVATE shim)
+target_compile_options(amd-simple-inputs-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+
 add_executable(light-spread-settings-test EXCLUDE_FROM_ALL ../tests/test_light_spread_settings.cpp
     shim/bbport_settings.cpp)
 target_include_directories(light-spread-settings-test PRIVATE shim)
