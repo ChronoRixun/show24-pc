@@ -20,7 +20,7 @@ uintptr_t runtime_lookup(const RuntimeExport *table, size_t count, const char *n
 #ifdef _WIN32
 static void *release_soon(void *held) { Sleep(300); CloseHandle(held); return NULL; }
 #endif
-static int heard[2], refuse;
+static int heard[SAVE_FILE_READ + 1], refuse;
 static int watch(const char *guest, int what) {
     CHECK(!strncmp(guest, "/savedata0/", 11));
     ++heard[what];
@@ -160,11 +160,13 @@ int main(int argc, char **argv) {
         CHECK(!pthread_join(releaser, NULL) && file >= 0 && do_write((int)file, "good", 4) == 4 && heard[SAVE_FILE_NOT_READ] == 2);
         runtime_file_close((int)file);
     }
-    /* Emptied already, and another program holds the content for a moment: the new save arrives all the same. */
+    /* Open already, and another program holds the content for a moment: the new save arrives all the same. */
+    char beside[1010];
+    snprintf(beside, sizeof(beside), "%s.new", path);
     for (int i = 0; i < 2; ++i) {
         OVERLAPPED start = {0};
         CHECK((file = do_open("/savedata0/SAVE_000.dat", ways[0], 0644)) >= 0);
-        held = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+        held = CreateFileA(beside, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
         CHECK(held != INVALID_HANDLE_VALUE && LockFileEx(held, LOCKFILE_EXCLUSIVE_LOCK, 0, 100, 0, &start));
         CHECK(!pthread_create(&releaser, NULL, release_soon, held));
         CHECK((i ? do_pwrite((int)file, "good", 4, 0) : do_write((int)file, "good", 4)) == 4 && !pthread_join(releaser, NULL));
@@ -180,20 +182,90 @@ int main(int argc, char **argv) {
     CloseHandle(held);
     CHECK(do_write((int)file, "good", 4) == 4);
     runtime_file_close((int)file);
-    /* For longer: an error after about a second, and the old save is whole. */
+    /* For longer: closing gives up after about a second, and the old save is whole (see test_save_replace.c). */
     held = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
     const long long began = host_clock_ms();
-    CHECK(held != INVALID_HANDLE_VALUE && do_open("/savedata0/SAVE_000.dat", ways[0], 0644) == -EACCES && host_clock_ms() - began < 3000);
+    CHECK(held != INVALID_HANDLE_VALUE && (file = do_open("/savedata0/SAVE_000.dat", ways[0], 0644)) >= 0 && do_write((int)file, "new!", 4) == 4);
+    runtime_file_close((int)file);
+    CHECK(host_clock_ms() - began < 3000);
     CloseHandle(held);
     CHECK((content = fopen(path, "rb")) && fread(bytes, 1, 8, content) == 4 && !memcmp(bytes, "good", 4) && !fclose(content));
+    /* The game reads the new one, which waits beside it; the next save puts everything in order. */
+    CHECK((file = do_open("/savedata0/SAVE_000.dat", 0, 0)) >= 0 && do_read((int)file, bytes, 8) == 4 && !memcmp(bytes, "new!", 4));
+    runtime_file_close((int)file);
+    CHECK((file = do_open("/savedata0/SAVE_000.dat", ways[0], 0644)) >= 0 && do_write((int)file, "good", 4) == 4);
+    runtime_file_close((int)file);
     CHECK((file = do_open("/savedata0/SAVE_000.dat", 0, 0)) >= 0);
     OVERLAPPED all = {0};
     held = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
     CHECK(held != INVALID_HANDLE_VALUE && LockFileEx(held, LOCKFILE_EXCLUSIVE_LOCK, 0, 100, 0, &all));
-    CHECK(do_read((int)file, bytes, 8) < 0 && heard[SAVE_FILE_NOT_READ] == 3);
+    /* A read that fails is no miss yet: the game tries it again, and reads on when the lock is gone. */
+    for (int i = 0; i < 3; ++i) CHECK(do_read((int)file, bytes, 8) < 0);
+    CHECK(heard[SAVE_FILE_NOT_READ] == 2 && save_gap("/savedata0", 0) && !save_gap("/savedata", 0) && !save_gap("/savedata01", 0));
     CloseHandle(held);
-    CHECK(do_read((int)file, bytes, 8) == 4 && heard[SAVE_FILE_NOT_READ] == 3);
+    CHECK(do_read((int)file, bytes, 8) == 4 && !save_gap("/savedata0", 0));
     runtime_file_close((int)file);
+    CHECK(heard[SAVE_FILE_NOT_READ] == 2);
+    /* 0: closed without another try. 1: read again, but not to the end. 2: only what comes after the gap. 3: in pieces, to
+     * the end. 4: the first half was read before the lock, then the rest. 5: with a place given, the end first. */
+    for (int way = 0; way < 6; ++way) {
+        CHECK((file = do_open("/savedata0/SAVE_000.dat", 0, 0)) >= 0);
+        if (way == 4) CHECK(do_read((int)file, bytes, 2) == 2);
+        OVERLAPPED again = {0};
+        held = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+        CHECK(held != INVALID_HANDLE_VALUE && LockFileEx(held, LOCKFILE_EXCLUSIVE_LOCK, 0, 100, 0, &again));
+        CHECK((way == 5 ? do_pread((int)file, bytes, 4, 0) : do_read((int)file, bytes, 8)) < 0);
+        CloseHandle(held);
+        if (way == 1) CHECK(do_read((int)file, bytes, 3) == 3);
+        if (way == 2) CHECK(do_pread((int)file, bytes, 8, 1) == 3);
+        if (way == 3) CHECK(do_read((int)file, bytes, 1) == 1 && do_read((int)file, bytes, 2) == 2 && do_read((int)file, bytes, 8) == 1);
+        if (way == 4) CHECK(do_read((int)file, bytes, 8) == 2);
+        if (way == 5) CHECK(do_pread((int)file, bytes, 2, 2) == 2 && save_gap("/savedata0", 0) && do_pread((int)file, bytes, 4, 0) == 4);
+        CHECK(save_gap("/savedata0", 0) == (way < 3));
+        const int before = heard[SAVE_FILE_NOT_READ];
+        runtime_file_close((int)file);
+        CHECK(heard[SAVE_FILE_NOT_READ] == before + (way < 3) && !save_gap("/savedata0", 0));
+    }
+    /* Nothing is written through a file while something of it is missing. */
+    CHECK((file = do_open("/savedata0/SAVE_000.dat", 2, 0)) >= 0);
+    OVERLAPPED once = {0};
+    held = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    CHECK(held != INVALID_HANDLE_VALUE && LockFileEx(held, LOCKFILE_EXCLUSIVE_LOCK, 0, 100, 0, &once) && do_read((int)file, bytes, 8) < 0);
+    CloseHandle(held);
+    /* ... and not through another one either, by its name, or by one that was open before. */
+    CHECK(do_pwrite((int)file, "bad!", 4, 0) < 0 && do_open("/savedata0/SAVE_000.dat", 1 | 0x200 | 0x400, 0644) == -EACCES);
+    int64_t other = do_open("/savedata0/OTHER", 1 | 0x200, 0644); /* opening leaves no trace, so it may; writing not */
+    CHECK(other >= 0 && do_write((int)other, "x", 1) < 0 && !do_close((int)other) && path_op("/savedata0/SAVE_000.dat", 2, 0) == -EACCES);
+    CHECK(do_pread((int)file, bytes, 4, 0) == 4 && !memcmp(bytes, "good", 4) && do_pwrite((int)file, "good", 4, 0) == 4);
+    runtime_file_close((int)file);
+    /* 0: a second handle that was open for writing before. 1: the game leaves the save with the file open, and the next
+     * save gets its place: that one has nothing to do with it. 2: somebody empties the file before it is read again. 3: like
+     * 1, but the place is really taken away, which closes the file on the host; the game closes its number later. */
+    for (int way = 0; way < 4; ++way) {
+        int64_t second = -1;
+        CHECK((content = fopen(path, "wb")) && fwrite("good", 1, 4, content) == 4 && !fclose(content));
+        if (!way) CHECK((second = do_open("/savedata0/SAVE_000.dat", 2, 0)) >= 0);
+        CHECK((file = do_open("/savedata0/SAVE_000.dat", 0, 0)) >= 0);
+        OVERLAPPED third = {0};
+        held = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+        CHECK(held != INVALID_HANDLE_VALUE && LockFileEx(held, LOCKFILE_EXCLUSIVE_LOCK, 0, 100, 0, &third) && do_read((int)file, bytes, 8) < 0);
+        const int before = heard[SAVE_FILE_NOT_READ];
+        if (way == 2) CHECK(UnlockFileEx(held, 0, 100, 0, &third) && !SetFilePointer(held, 0, NULL, FILE_BEGIN) && SetEndOfFile(held));
+        CloseHandle(held);
+        if (!way) CHECK(do_pwrite((int)second, "bad!", 4, 0) < 0 && do_read((int)file, bytes, 8) == 4 && do_pwrite((int)second, "new!", 4, 0) == 4 && !do_close((int)second));
+        if (way == 1) CHECK((second = do_open("/savedata0/SAVE_000.dat", 0, 0)) >= 0 && do_read((int)second, bytes, 8) == 4 && !do_close((int)second)); /* the game gets the other file */
+        if (way == 1) CHECK(runtime_file_gap("/savedata0") && !runtime_file_gap("/savedata0") && !save_event("/savedata0/SAVE_000.dat", SAVE_FILE_ASK) && do_read((int)file, bytes, 8) == 4);
+        if (way == 2) CHECK(do_read((int)file, bytes, 8) == 0 && save_gap("/savedata0", 0));
+        if (way == 3) {
+            char again[1024];
+            CHECK(!translate("/savedata0", again, sizeof(again)) && runtime_file_gap("/savedata0"));
+            runtime_file_unmount("/savedata0");
+            CHECK(!runtime_file_mount("/savedata0", again) && do_read((int)file, bytes, 8) == -EBADF && !save_gap("/savedata0", 0));
+            CHECK((second = do_open("/savedata0/SAVE_000.dat", 1 | 0x200 | 0x400, 0644)) >= 0 && do_write((int)second, "good", 4) == 4 && !do_close((int)second));
+        }
+        runtime_file_close((int)file);
+        CHECK(heard[SAVE_FILE_NOT_READ] == before + (way == 2) && !save_gap("/savedata0", 0));
+    }
 #endif
     runtime_file_watch_saves(NULL);
 #ifdef _WIN32

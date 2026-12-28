@@ -298,7 +298,7 @@ static void save_list_choose(const RuntimeSaveDataEntry *entry) {
     save_dialog.param=entry->param;
 }
 
-static int open_load_list(RuntimeSaveDataEntry *entries, uint32_t count, uint32_t selected, int replace) {
+static int open_load_list(RuntimeSaveDataEntry *entries, uint32_t count, uint32_t selected, int use) {
     BbGpuSaveRow *rows=calloc(count,sizeof(*rows));
     if (!rows) return 0;
     for (uint32_t i=0;i<count;++i) {
@@ -306,7 +306,7 @@ static int open_load_list(RuntimeSaveDataEntry *entries, uint32_t count, uint32_
         rows[i].modified=entries[i].param.mtime;
     }
     save_dialog.buttons=runtime_pad_savedata_buttons();
-    int opened=bbgpu_save_list_begin(rows,count,selected,replace);
+    int opened=bbgpu_save_list_begin(rows,count,selected,use);
     free(rows);
     if (opened) {
         save_dialog.entries=entries;
@@ -323,35 +323,36 @@ static void save_list(const unsigned char *param) {
     memcpy(&type,param+56,4); memcpy(&items,param+72,8);
     save_dialog.pick=-1;
     memset(save_dialog.dir,0,sizeof(save_dialog.dir));
-    if (!items || type==3) return;
+    if (!items) return;
     int32_t user; const char *title, *focus; const char (*names)[32]; uint32_t count, focus_pos;
     const void *new_item;
     memcpy(&user,items,4); memcpy(&title,items+8,8); memcpy(&names,items+16,8);
     memcpy(&count,items+24,4); memcpy(&new_item,items+32,8); memcpy(&focus_pos,items+40,4);
     memcpy(&focus,items+48,8);
     int offer_new=type==1 && new_item;
-    if (focus_pos==0 && offer_new) {
+    if (offer_new) { /* wherever its cursor is: a new save takes nothing away, and nobody was asked about an old one */
         save_dialog.pick=0;
     } else {
         uint32_t found;
         RuntimeSaveDataEntry *entries=runtime_savedata_list(user,title,names,count,&found);
         int selected=save_list_focus(entries,found,focus_pos,focus);
-        /* Saving without a new save on offer: all places are taken. The player chooses which one goes, not we. */
-        if (found>1 && (type==2 || (type==1 && !offer_new))) {
-            if (open_load_list(entries,found,selected<0 ? 0 : (uint32_t)selected,type==1)) {
+        /* Saving without a new save on offer: all places are taken. The player chooses which one goes, not we.
+         * Deleting: always the player, even if there is only one, and the list asks twice. The game's own question that
+         * follows is answered with yes, unseen, and then the game deletes the save. */
+        if ((type==3 && found) || (found>1 && (type==2 || (type==1 && !offer_new)))) {
+            if (open_load_list(entries,found,selected<0 ? 0 : (uint32_t)selected,
+                               type==3 ? BBGPU_SAVE_TO_DELETE : type==1 ? BBGPU_SAVE_TO_REPLACE : BBGPU_SAVE_TO_LOAD)) {
                 printf("Runtime: SaveDataDialog list (%s, %u slots, focus %u): awaiting selection\n",
-                       type==1 ? "save, no free slot" : "load",found,focus_pos);
+                       type==3 ? "delete" : type==1 ? "save, no free slot" : "load",found,focus_pos);
                 return;
             }
             puts("Runtime: SaveDataDialog chooser unavailable; cancelled");
-        } else if (selected>=0) {
+        } else if (selected>=0 && type!=3) {
             save_list_choose(&entries[selected]);
-        } else if (offer_new) {
-            save_dialog.pick=0;
         }
         free(entries);
     }
-    printf("Runtime: SaveDataDialog list (%s, %u slots, focus %u): %s%.32s\n",type==1 ? "save" : "load",count,focus_pos,
+    printf("Runtime: SaveDataDialog list (%s, %u slots, focus %u): %s%.32s\n",type==3 ? "delete" : type==1 ? "save" : "load",count,focus_pos,
            save_dialog.pick<0 ? "nothing to choose, cancelled" : save_dialog.pick ? "chose " : "new save data",
            save_dialog.pick>0 ? save_dialog.dir : "");
 }
@@ -383,7 +384,7 @@ static ABI int32_t save_status(void) {
     if (dialogs[2].status!=2 || save_dialog.waits) return dialogs[2].status;
     if (save_dialog.entries) {
         uint32_t buttons=runtime_pad_savedata_buttons();
-        int selected=bbgpu_save_list_poll(buttons & ~save_dialog.buttons);
+        int selected=bbgpu_save_list_poll((buttons & ~save_dialog.buttons) | (buttons ? 0 : BBGPU_SAVE_RELEASED));
         save_dialog.buttons=buttons;
         if (selected==BBGPU_SAVE_PENDING) return 2;
         if (selected>=0 && (uint32_t)selected<save_dialog.count) {

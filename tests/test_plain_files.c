@@ -154,7 +154,7 @@ int main(int argc, char **argv) {
     /* The game goes on writing a file while it reads it: a read that ends at the end is no miss. */
     CHECK(game_writes("/download0/GROWS", "12") == 2 && (in = do_open("/download0/GROWS", READ, 0)) >= 0);
     CHECK((out = do_open("/download0/GROWS", 1 | 0x8, 0)) >= 0 && do_read((int)in, bytes, 8) == 2 && do_write((int)out, "34", 2) == 2);
-    save_check(&files[in], 2);
+    save_check(&files[in], files[in].host, 2, -1);
     CHECK(!atomic_load(&plain_closed) && do_read((int)in, bytes, 8) == 2);
     runtime_file_close((int)in); runtime_file_close((int)out);
     restart();

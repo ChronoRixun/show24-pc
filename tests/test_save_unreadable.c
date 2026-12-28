@@ -16,7 +16,11 @@ void runtime_file_watch_saves(RuntimeSaveWatch watch) { (void)watch; }
 static int changes;
 void runtime_change_begin(void) { ++changes; }
 void runtime_change_end(void) { --changes; }
-void runtime_file_unmount(const char *guest) { (void)guest; }
+void runtime_file_saves_finish(void) {}
+int runtime_file_save_waits(const char *path) { (void)path; return 0; }
+int runtime_file_unmount(const char *guest) { (void)guest; return 0; }
+static int file_gap;
+int runtime_file_gap(const char *guest) { (void)guest; return file_gap; }
 uintptr_t runtime_lookup(const RuntimeExport *table, size_t count, const char *name) {
     for (size_t i = 0; i < count; ++i)
         if (!strcmp(table[i].name, name)) return (uintptr_t)table[i].function;
@@ -180,7 +184,9 @@ int main(int argc, char **argv) {
         OVERLAPPED all = {0};
         held = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
         CHECK(held != INVALID_HANDLE_VALUE && LockFileEx(held, LOCKFILE_EXCLUSIVE_LOCK, 0, 100, 0, &all));
-        CHECK(mount_save("SETT01", MODE_CREATE2, &mounted) == ERR_INTERNAL);
+        CHECK(mount_save("SETT01", MODE_CREATE2, &mounted) == 0 && !save_umount(&mounted.point)); /* it is written beside the old one */
+        CHECK(!_putenv("BB_SAVE_REPLACE=0") && mount_save("SETT01", MODE_CREATE2, &mounted) == ERR_INTERNAL);
+        CHECK(!_putenv("BB_SAVE_REPLACE=") && mount_save("SETT01", MODE_CREATE2, &mounted) == ERR_INTERNAL); /* refused once: not surely good any more */
         CloseHandle(held);
         CHECK(game_reads("SETT01"));
     }
@@ -211,6 +217,22 @@ int main(int argc, char **argv) {
     CHECK(mount_save("SETT01", 2, &mounted) == 0 && told(&mounted, SAVE_FILE_ASK) == 0);
     CHECK(told(&mounted, SAVE_FILE_NOT_READ) == 0 && told(&mounted, SAVE_FILE_ASK) == 1);
     CHECK(!save_umount(&mounted.point) && !game_reads("SETT01") && save_file_told("/savedata9/SAVE_000.dat", SAVE_FILE_ASK) == 0);
+    /* The game leaves a save with a file still open and something of it missing: that is a miss, too. */
+    restart();
+    CHECK(mount_save("CARR31", MODE_CREATE2, &mounted) == 0 && !save_umount(&mounted.point));
+    restart();
+    CHECK(mount_save("CARR31", MODE_RDONLY, &mounted) == 0);
+    file_gap = 1;
+    CHECK(!save_umount(&mounted.point) && !game_reads("CARR31"));
+    file_gap = 0;
+    CHECK(!game_reads("CARR31"));
+    restart();
+    CHECK(game_reads("CARR31") && mount_save("CARR31", MODE_RDONLY, &mounted) == 0);
+    file_gap = 1;
+    CHECK(!save_umount(&mounted.point));
+    file_gap = 0;
+    CHECK(!game_reads("CARR31")); /* no kind of save stays open in this game */
+    restart();
 
     /* Closed, and the game wants to delete it as damaged: it stays. After the next start it can be deleted. */
     restart();
@@ -275,7 +297,8 @@ int main(int argc, char **argv) {
             CHECK(game_reads(later[i].name));
             if (how < 2) {
                 held = CreateFileA(other, GENERIC_READ, FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
-                CHECK(held != INVALID_HANDLE_VALUE && mount_save(later[i].name, how ? 2 : MODE_RDONLY, &mounted) == ERR_INTERNAL);
+                CHECK(held != INVALID_HANDLE_VALUE && mount_save(later[i].name, how ? 2 : MODE_RDONLY, &mounted) == (how ? 0 : ERR_INTERNAL));
+                if (how) CHECK(!save_umount(&mounted.point));
                 CloseHandle(held);
             } else {
                 CHECK(mount_save(later[i].name, 2, &mounted) == 0 && !told(&mounted, SAVE_FILE_NOT_READ) && !save_umount(&mounted.point));

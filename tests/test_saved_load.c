@@ -16,12 +16,12 @@ enum { RUNNING = 2, FINISHED = 3, PARAM_SIZE = 1328 };
 static const char *user_dir;
 static uint32_t held;
 static unsigned row_count;
-static int cursor, overlay_result, active, overlay_available = 1, replaces;
+static int cursor, overlay_result, active, overlay_available = 1, use = -1;
 static char row_titles[3][128];
 
-int bbgpu_save_list_begin(const BbGpuSaveRow *rows, uint32_t count, uint32_t selected, int replace) {
-    replaces = replace;
-    CHECK(!active && count == 3 && selected < count);
+int bbgpu_save_list_begin(const BbGpuSaveRow *rows, uint32_t count, uint32_t selected, int purpose) {
+    use = purpose;
+    CHECK(!active && count && count <= 3 && selected < count);
     if (!overlay_available) return 0;
     active = 1;
     row_count = count;
@@ -68,7 +68,10 @@ int runtime_file_mount(const char *guest, const char *host) { (void)guest; (void
 void runtime_file_watch_saves(RuntimeSaveWatch watch) { (void)watch; }
 void runtime_change_begin(void) { abort(); }
 void runtime_change_end(void) { abort(); }
-void runtime_file_unmount(const char *guest) { (void)guest; abort(); }
+void runtime_file_saves_finish(void) {}
+int runtime_file_save_waits(const char *path) { (void)path; return 0; }
+int runtime_file_unmount(const char *guest) { (void)guest; abort(); }
+int runtime_file_gap(const char *guest) { (void)guest; return 0; }
 int64_t runtime_file_close(int fd) { (void)fd; abort(); }
 int64_t runtime_file_open(const char *path, int flags, int mode) {
     (void)path; (void)flags; (void)mode; abort();
@@ -167,7 +170,7 @@ int main(int argc, char **argv) {
     held = BBGPU_SAVE_CONFIRM;
     start(&items, 2);
     CHECK(status() == RUNNING); /* The press that opens Load must not confirm row one. */
-    CHECK(active && row_count == 3 && cursor == 0 && !replaces);
+    CHECK(active && row_count == 3 && cursor == 0 && use == BBGPU_SAVE_TO_LOAD);
     CHECK(!strcmp(row_titles[0], "First") && !strcmp(row_titles[1], "Second")
           && !strcmp(row_titles[2], "Third"));
     release_buttons();
@@ -225,7 +228,7 @@ int main(int argc, char **argv) {
     overlay_available = 1;
     held = BBGPU_SAVE_CONFIRM;
     start(&items, 1);
-    CHECK(status() == RUNNING && active && replaces && row_count == 3); /* the press that opened it replaces nothing */
+    CHECK(status() == RUNNING && active && use == BBGPU_SAVE_TO_REPLACE && row_count == 3); /* the press that opened it replaces nothing */
     release_buttons();
     held = BBGPU_SAVE_DOWN;
     CHECK(status() == RUNNING && cursor == 1);
@@ -247,6 +250,37 @@ int main(int argc, char **argv) {
     expect_result(0, slots[2], "Second"); /* a kind with one place only, like the settings */
     items.names = slots;
     items.count = 4;
-    puts("Saved load passed: 3 entries, held input, focus, cancel, close, unavailable UI, single/empty loads and new saves");
+    /* Deleting: it was always answered "cancelled", so nothing could be deleted. Now the player chooses, always in the list,
+     * which asks twice: the game's own question afterwards is answered with yes, and nobody sees it. */
+    items.new_item = &items; /* never an offer of a new save here */
+    held = BBGPU_SAVE_CONFIRM;
+    start(&items, 3);
+    CHECK(status() == RUNNING && active && use == BBGPU_SAVE_TO_DELETE && row_count == 3); /* the press that opened it deletes nothing */
+    release_buttons();
+    held = BBGPU_SAVE_DOWN;
+    CHECK(status() == RUNNING && cursor == 1);
+    release_buttons();
+    held = BBGPU_SAVE_CONFIRM;
+    expect_result(0, slots[2], "Second");
+    held = 0;
+    start(&items, 3);
+    held = BBGPU_SAVE_CANCEL;
+    expect_result(1, "untouched", "untouched");
+    held = 0;
+    items.names = slots + 2;
+    items.count = 1;
+    start(&items, 3);
+    CHECK(status() == RUNNING && active && row_count == 1 && use == BBGPU_SAVE_TO_DELETE); /* the only one: asked for all the same */
+    held = BBGPU_SAVE_CANCEL;
+    expect_result(1, "untouched", "untouched");
+    held = 0;
+    overlay_available = 0;
+    start(&items, 3);
+    expect_result(1, "untouched", "untouched"); /* nobody can be asked: nothing is deleted */
+    overlay_available = 1;
+    items.names = slots + 1; /* the one that is missing */
+    start(&items, 3);
+    expect_result(1, "untouched", "untouched");
+    puts("Saved load passed: 3 entries, held input, focus, cancel, close, unavailable UI, single/empty loads, new saves and deleting");
     return 0;
 }
