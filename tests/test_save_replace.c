@@ -893,12 +893,22 @@ static HANDLE saves_while_new_one_held(const char *save, char letter, const char
 }
 static HANDLE met;
 static void lets_go_and_another_save_is_opened(void) { let_go(met); runtime_file_saves_finish(); }
+static const char *met_save;
+static void this_save_is_opened(void) { CHECK(game_reads(met_save) == 'b'); } /* the older one gets its place */
+static atomic_int busy_now;
+static void *another_thread_is_at_it(void *unused) {
+    pthread_mutex_lock(&save_waiting.lock); atomic_store(&busy_now, 1);
+    Sleep(900); /* closing waits for half a second without a change first */
+    pthread_mutex_unlock(&save_waiting.lock);
+    return unused;
+}
 /* An older save must never come after a newer one, and the newest must get its place. 0: the older one is let go while the newer
  * one waits for the old file, and just then another save is opened. 1: the older one has its .ready name and gets its place
  * first. 2: writing over the old file broke off in the middle. 3: somebody takes the new file away. 4: as 1, but the game ends
- * hard: the older one is all the next session may use. */
+ * hard: the older one is all the next session may use. 5: as 1, both let go at once, and while the newest is being put in place
+ * another thread opens this save. 6: the game is closed while another thread is just at the list: the last chance. */
 static void newest_wins(void) {
-    for (int way = 0; way < 5; ++way) {
+    for (int way = 0; way < 7; ++way) {
         char save[16];
         snprintf(save, sizeof(save), "NEWS0%d", way);
         NEED(!game_saves(save, 'a', "first"));
@@ -909,14 +919,28 @@ static void newest_wins(void) {
             meet_at = "ready"; meet = lets_go_and_another_save_is_opened;
             CHECK(!game_saves(save, 'c', "third") && !meet_at[0] && waits(save, 'c'));
             let_go(old);
-        } else if (way == 1 || way == 4) {
+        } else if (way == 1 || way == 4 || way == 5) {
             CHECK(!game_saves(save, 'b', "second") && waits(save, 'b'));
             HANDLE held = saves_while_new_one_held(save, 'c', "third", NEW_FILE, 0);
             CHECK(waits(save, 'b'));
             if (way == 4) restart();
             let_go(old);
-            CHECK(game_reads(save) == 'b' && holds(save, FIRST_FILE, 'b')); /* the newest that can be had */
-            let_go(held);
+            if (way == 5) {
+                let_go(held);
+                met_save = save; meet_at = "marked"; meet = this_save_is_opened;
+                runtime_file_saves_finish();
+                CHECK(!meet_at[0] && holds(save, FIRST_FILE, 'c'));
+            } else CHECK(game_reads(save) == 'b' && holds(save, FIRST_FILE, 'b')); /* the newest that can be had */
+            if (way != 5) let_go(held);
+        } else if (way == 6) {
+            let_go(saves_while_new_one_held(save, 'c', "second", NEW_FILE, 0)); let_go(old);
+            pthread_t other;
+            atomic_store(&busy_now, 0);
+            NEED(!pthread_create(&other, NULL, another_thread_is_at_it, NULL));
+            while (!atomic_load(&busy_now)) usleep(1000);
+            CHECK(runtime_finish_writing(2000, NULL) >= 0 && holds(save, FIRST_FILE, 'c'));
+            atomic_store(&changes_held, 0);
+            NEED(!pthread_join(other, NULL));
         } else if (way == 2) {
             HANDLE held = saves_while_new_one_held(save, 'c', "second", NEW_FILE, 1);
             CHECK(!holds(save, FIRST_FILE, 'a') && !holds(save, FIRST_FILE, 'c')); /* half */

@@ -176,8 +176,15 @@ static inline void save_waiting_older(const char *target) {
     }
     pthread_mutex_unlock(&save_waiting.lock);
 }
-static inline void save_waiting_finish(void) {
-    if (!atomic_load(&save_waiting.count) || pthread_mutex_trylock(&save_waiting.lock)) return;
+/* wait_ms: at the end of the process this is the last chance, so it waits for another thread that is just at it; not for
+ * long, because closing must not get stuck on a drive that does not answer. */
+static inline void save_waiting_finish(int wait_ms) {
+    if (!atomic_load(&save_waiting.count)) return;
+    while (pthread_mutex_trylock(&save_waiting.lock)) {
+        if (wait_ms <= 0) return;
+        usleep(10000);
+        wait_ms -= 10;
+    }
     for (int i = atomic_load(&save_waiting.count); i-- > 0;) {
         char *target = save_waiting.save[i].target, *ready = save_waiting.save[i].ready, *from = save_waiting.save[i].from;
         char mark[SAVE_MARK + 1], *slash;
@@ -185,6 +192,7 @@ static inline void save_waiting_finish(void) {
         if (from[0] && !host_presence(from)) ready[0] = 0;
         else if (from[0]) {
             waits = !save_mark(target, mark);
+            SAVE_STEP("marked");
             if (!waits) {
                 snprintf(ready, sizeof(save_waiting.save[i].ready), "%s.%s.ready", target, mark);
                 waits = host_rename(from, ready, 1) != 0;
@@ -192,6 +200,8 @@ static inline void save_waiting_finish(void) {
             if (!waits) {
                 from[0] = 0;
                 if (strcmp(mark, save_waiting.save[i].mark)) printf("Runtime: %s has changed while a newer save was waiting for it; the newer one takes its place\n", target);
+                /* Straight on: this is the newest, whatever another thread has put there since the mark was taken. */
+                if (!host_rename(ready, target, 1)) ready[0] = 0;
             }
         }
         if (!waits && (slash = strrchr(ready, '/')) && host_presence(ready) > 0) {
@@ -324,8 +334,10 @@ static inline int save_replace_end(SaveReplace *r, int h, int failed) {
         const int over = failed ? 1 : save_write_over(r->temp, r->target);
         if (failed || !over) remove(r->temp);
         else {
-            printf("Runtime: a finished save could not be put in place; it stays beside the old one (%s)\n", r->temp);
-            save_waiting_note(r->target, "", r->temp); /* tried again when a save is opened or left, and at the end */
+            if (host_presence(r->temp)) {
+                printf("Runtime: a finished save could not be put in place; it stays beside the old one (%s)\n", r->temp);
+                save_waiting_note(r->target, "", r->temp); /* tried again when a save is opened or left, and at the end */
+            } else printf("Runtime: another program has taken a finished save away (%s)\n", r->temp);
         }
         if (!over) {
             if (named) remove(ready);

@@ -104,11 +104,11 @@ static int drop_open(const char *guest) {
     }
     return unfinished;
 }
-void runtime_file_saves_finish(void) { save_waiting_finish(); }
+void runtime_file_saves_finish(void) { save_waiting_finish(0); }
 int runtime_file_save_waits(const char *path) { return save_waiting_new(path); }
 int runtime_file_unmount(const char *guest) {
     const int unfinished=drop_open(guest);
-    save_waiting_finish();
+    save_waiting_finish(0);
     pthread_mutex_lock(&lock);
     for (size_t i=0;i<mount_count;++i) if (!strcmp(mounts[i].guest,guest)) {
         mounts[i]=mounts[--mount_count]; break;
@@ -1096,7 +1096,7 @@ int runtime_finish_writing(unsigned timeout_ms,void (*meanwhile)(void)) {
         /* In this order: a change notes its time before it stops counting. */
         const int running=atomic_load(&changes_running);
         const long long last=atomic_load(&changes_last);
-        if (!running && (!last || host_clock_ms()-last>=500)) { save_waiting_finish(); return waited; }
+        if (!running && (!last || host_clock_ms()-last>=500)) { save_waiting_finish(1000); return waited; }
         atomic_store(&changes_held,0);
         if (host_clock_ms()-began>=timeout_ms) return -1;
         if (meanwhile) meanwhile();
