@@ -1,0 +1,804 @@
+{
+ "challenges": [
+  {
+   "batter": 17131,
+   "pitcher": 18564,
+   "stadium": 10,
+   "time": 1905,
+   "clouds": 1,
+   "text": "Two left-handers, one winner. Can the big bat solve the hard fastball?",
+   "bonuses": [
+    {
+     "name": "In play",
+     "text": "Put a ball in play",
+     "within": "Session",
+     "points": 250,
+     "multiplier": 1,
+     "hits": {
+      "Put In Play": 1
+     }
+    },
+    {
+     "name": "Stay alive",
+     "text": "Two foul balls in one out",
+     "within": "Out",
+     "points": 250,
+     "multiplier": 1,
+     "hits": {
+      "Foul": 2
+     }
+    },
+    {
+     "name": "Line drive",
+     "text": "Hit a line drive",
+     "within": "Session",
+     "points": 400,
+     "multiplier": 1,
+     "hits": {
+      "Line Drive": 1
+     }
+    },
+    {
+     "name": "Home run",
+     "text": "Hit a home run",
+     "within": "Session",
+     "points": 1000,
+     "multiplier": 3,
+     "hits": {
+      "Home Run": 1
+     }
+    }
+   ]
+  },
+  {
+   "batter": 15987,
+   "pitcher": 15201,
+   "stadium": 2,
+   "time": 1905,
+   "clouds": 0,
+   "text": "Wait for your pitch and swing big. The seats are never far away here.",
+   "bonuses": [
+    {
+     "name": "In play",
+     "text": "Put a ball in play",
+     "within": "Session",
+     "points": 250,
+     "multiplier": 1,
+     "hits": {
+      "Put In Play": 1
+     }
+    },
+    {
+     "name": "Good eye",
+     "text": "Take three balls in one out",
+     "within": "Out",
+     "points": 300,
+     "multiplier": 1,
+     "hits": {
+      "Ball": 3
+     }
+    },
+    {
+     "name": "Deep fly",
+     "text": "Hit a deep fly ball",
+     "within": "Session",
+     "points": 500,
+     "multiplier": 1,
+     "hits": {
+      "Deep Fly": 1
+     }
+    },
+    {
+     "name": "Home run",
+     "text": "Hit a home run",
+     "within": "Session",
+     "points": 1000,
+     "multiplier": 3,
+     "hits": {
+      "Home Run": 1
+     }
+    }
+   ]
+  },
+  {
+   "batter": 15532,
+   "pitcher": 17254,
+   "stadium": 27,
+   "time": 1305,
+   "clouds": 0,
+   "text": "Sinkers all afternoon. Get under one and the multiplier does the rest.",
+   "bonuses": [
+    {
+     "name": "In play",
+     "text": "Put a ball in play",
+     "within": "Session",
+     "points": 250,
+     "multiplier": 1,
+     "hits": {
+      "Put In Play": 1
+     }
+    },
+    {
+     "name": "Line drive",
+     "text": "Hit a line drive",
+     "within": "Session",
+     "points": 400,
+     "multiplier": 1,
+     "hits": {
+      "Line Drive": 1
+     }
+    },
+    {
+     "name": "Left field",
+     "text": "Hit one to left field",
+     "within": "Session",
+     "points": 500,
+     "multiplier": 1,
+     "hits": {
+      "Hit LF": 1
+     }
+    },
+    {
+     "name": "Three in a row",
+     "text": "Three balls in play in one out",
+     "within": "Out",
+     "points": 750,
+     "multiplier": 2,
+     "hits": {
+      "Put In Play": 3
+     }
+    }
+   ]
+  },
+  {
+   "batter": 16735,
+   "pitcher": 19603,
+   "stadium": 15,
+   "time": 1905,
+   "clouds": 1,
+   "text": "The best eye in the game against pure speed. Balls count, too.",
+   "bonuses": [
+    {
+     "name": "Good eye",
+     "text": "Take three balls in one out",
+     "within": "Out",
+     "points": 300,
+     "multiplier": 1,
+     "hits": {
+      "Ball": 3
+     }
+    },
+    {
+     "name": "In play",
+     "text": "Put a ball in play",
+     "within": "Session",
+     "points": 250,
+     "multiplier": 1,
+     "hits": {
+      "Put In Play": 1
+     }
+    },
+    {
+     "name": "Right field",
+     "text": "Hit one to right field",
+     "within": "Session",
+     "points": 500,
+     "multiplier": 1,
+     "hits": {
+      "Hit RF": 1
+     }
+    },
+    {
+     "name": "Home run",
+     "text": "Hit a home run",
+     "within": "Session",
+     "points": 1000,
+     "multiplier": 3,
+     "hits": {
+      "Home Run": 1
+     }
+    }
+   ]
+  },
+  {
+   "batter": 14687,
+   "pitcher": 3598,
+   "stadium": 11,
+   "time": 1905,
+   "clouds": 0,
+   "text": "Two careers full of trophies meet once more under the lights.",
+   "bonuses": [
+    {
+     "name": "In play",
+     "text": "Put a ball in play",
+     "within": "Session",
+     "points": 250,
+     "multiplier": 1,
+     "hits": {
+      "Put In Play": 1
+     }
+    },
+    {
+     "name": "Deep fly",
+     "text": "Hit a deep fly ball",
+     "within": "Session",
+     "points": 500,
+     "multiplier": 1,
+     "hits": {
+      "Deep Fly": 1
+     }
+    },
+    {
+     "name": "Center field",
+     "text": "Hit one to center field",
+     "within": "Session",
+     "points": 500,
+     "multiplier": 1,
+     "hits": {
+      "Hit CF": 1
+     }
+    },
+    {
+     "name": "Home run",
+     "text": "Hit a home run",
+     "within": "Session",
+     "points": 1000,
+     "multiplier": 3,
+     "hits": {
+      "Home Run": 1
+     }
+    }
+   ]
+  },
+  {
+   "batter": 17102,
+   "pitcher": 14903,
+   "stadium": 2,
+   "time": 1305,
+   "clouds": 1,
+   "text": "No power needed. Keep the line moving and collect hit after hit.",
+   "bonuses": [
+    {
+     "name": "In play",
+     "text": "Put a ball in play",
+     "within": "Session",
+     "points": 250,
+     "multiplier": 1,
+     "hits": {
+      "Put In Play": 1
+     }
+    },
+    {
+     "name": "Line drive",
+     "text": "Hit a line drive",
+     "within": "Session",
+     "points": 400,
+     "multiplier": 1,
+     "hits": {
+      "Line Drive": 1
+     }
+    },
+    {
+     "name": "Three in a row",
+     "text": "Three balls in play in one out",
+     "within": "Out",
+     "points": 750,
+     "multiplier": 2,
+     "hits": {
+      "Put In Play": 3
+     }
+    },
+    {
+     "name": "Two line drives",
+     "text": "Two line drives in one out",
+     "within": "Out",
+     "points": 1200,
+     "multiplier": 2,
+     "hits": {
+      "Line Drive": 2
+     }
+    }
+   ]
+  },
+  {
+   "batter": 14453,
+   "pitcher": 16790,
+   "stadium": 27,
+   "time": 1905,
+   "clouds": 0,
+   "text": "A cutter that moves late, and a bat that finds every gap. Good luck.",
+   "bonuses": [
+    {
+     "name": "In play",
+     "text": "Put a ball in play",
+     "within": "Session",
+     "points": 250,
+     "multiplier": 1,
+     "hits": {
+      "Put In Play": 1
+     }
+    },
+    {
+     "name": "Right field",
+     "text": "Hit one to right field",
+     "within": "Session",
+     "points": 500,
+     "multiplier": 1,
+     "hits": {
+      "Hit RF": 1
+     }
+    },
+    {
+     "name": "Deep fly",
+     "text": "Hit a deep fly ball",
+     "within": "Session",
+     "points": 500,
+     "multiplier": 1,
+     "hits": {
+      "Deep Fly": 1
+     }
+    },
+    {
+     "name": "Home run",
+     "text": "Hit a home run",
+     "within": "Session",
+     "points": 1000,
+     "multiplier": 3,
+     "hits": {
+      "Home Run": 1
+     }
+    }
+   ]
+  },
+  {
+   "batter": 14580,
+   "pitcher": 14429,
+   "stadium": 18,
+   "time": 1905,
+   "clouds": 2,
+   "text": "Left against left with a slider that never seems to arrive.",
+   "bonuses": [
+    {
+     "name": "In play",
+     "text": "Put a ball in play",
+     "within": "Session",
+     "points": 250,
+     "multiplier": 1,
+     "hits": {
+      "Put In Play": 1
+     }
+    },
+    {
+     "name": "Stay alive",
+     "text": "Two foul balls in one out",
+     "within": "Out",
+     "points": 250,
+     "multiplier": 1,
+     "hits": {
+      "Foul": 2
+     }
+    },
+    {
+     "name": "Line drive",
+     "text": "Hit a line drive",
+     "within": "Session",
+     "points": 400,
+     "multiplier": 1,
+     "hits": {
+      "Line Drive": 1
+     }
+    },
+    {
+     "name": "Home run",
+     "text": "Hit a home run",
+     "within": "Session",
+     "points": 1000,
+     "multiplier": 3,
+     "hits": {
+      "Home Run": 1
+     }
+    }
+   ]
+  },
+  {
+   "batter": 16644,
+   "pitcher": 16520,
+   "stadium": 15,
+   "time": 1305,
+   "clouds": 0,
+   "text": "Speed doesn't help today. Use the whole field.",
+   "bonuses": [
+    {
+     "name": "In play",
+     "text": "Put a ball in play",
+     "within": "Session",
+     "points": 250,
+     "multiplier": 1,
+     "hits": {
+      "Put In Play": 1
+     }
+    },
+    {
+     "name": "Left field",
+     "text": "Hit one to left field",
+     "within": "Session",
+     "points": 500,
+     "multiplier": 1,
+     "hits": {
+      "Hit LF": 1
+     }
+    },
+    {
+     "name": "Center field",
+     "text": "Hit one to center field",
+     "within": "Session",
+     "points": 500,
+     "multiplier": 1,
+     "hits": {
+      "Hit CF": 1
+     }
+    },
+    {
+     "name": "Right field",
+     "text": "Hit one to right field",
+     "within": "Session",
+     "points": 500,
+     "multiplier": 1,
+     "hits": {
+      "Hit RF": 1
+     }
+    }
+   ]
+  },
+  {
+   "batter": 16570,
+   "pitcher": 15173,
+   "stadium": 4,
+   "time": 1905,
+   "clouds": 0,
+   "text": "Teammates for one round. He knows the splitter is coming, and so do you.",
+   "bonuses": [
+    {
+     "name": "In play",
+     "text": "Put a ball in play",
+     "within": "Session",
+     "points": 250,
+     "multiplier": 1,
+     "hits": {
+      "Put In Play": 1
+     }
+    },
+    {
+     "name": "Good eye",
+     "text": "Take three balls in one out",
+     "within": "Out",
+     "points": 300,
+     "multiplier": 1,
+     "hits": {
+      "Ball": 3
+     }
+    },
+    {
+     "name": "Two line drives",
+     "text": "Two line drives in one out",
+     "within": "Out",
+     "points": 1200,
+     "multiplier": 2,
+     "hits": {
+      "Line Drive": 2
+     }
+    },
+    {
+     "name": "Home run",
+     "text": "Hit a home run",
+     "within": "Session",
+     "points": 1000,
+     "multiplier": 3,
+     "hits": {
+      "Home Run": 1
+     }
+    }
+   ]
+  },
+  {
+   "batter": 15594,
+   "pitcher": 16920,
+   "stadium": 14,
+   "time": 1905,
+   "clouds": 0,
+   "text": "A ground ball pitcher wants grounders. Don't give him any.",
+   "bonuses": [
+    {
+     "name": "In play",
+     "text": "Put a ball in play",
+     "within": "Session",
+     "points": 250,
+     "multiplier": 1,
+     "hits": {
+      "Put In Play": 1
+     }
+    },
+    {
+     "name": "Line drive",
+     "text": "Hit a line drive",
+     "within": "Session",
+     "points": 400,
+     "multiplier": 1,
+     "hits": {
+      "Line Drive": 1
+     }
+    },
+    {
+     "name": "Deep fly",
+     "text": "Hit a deep fly ball",
+     "within": "Session",
+     "points": 500,
+     "multiplier": 1,
+     "hits": {
+      "Deep Fly": 1
+     }
+    },
+    {
+     "name": "Home run",
+     "text": "Hit a home run",
+     "within": "Session",
+     "points": 1000,
+     "multiplier": 3,
+     "hits": {
+      "Home Run": 1
+     }
+    }
+   ]
+  },
+  {
+   "batter": 15985,
+   "pitcher": 17174,
+   "stadium": 1,
+   "time": 1305,
+   "clouds": 2,
+   "text": "Aim for the tall wall in left. It's closer than it looks.",
+   "bonuses": [
+    {
+     "name": "In play",
+     "text": "Put a ball in play",
+     "within": "Session",
+     "points": 250,
+     "multiplier": 1,
+     "hits": {
+      "Put In Play": 1
+     }
+    },
+    {
+     "name": "Left field",
+     "text": "Hit one to left field",
+     "within": "Session",
+     "points": 500,
+     "multiplier": 1,
+     "hits": {
+      "Hit LF": 1
+     }
+    },
+    {
+     "name": "Three in a row",
+     "text": "Three balls in play in one out",
+     "within": "Out",
+     "points": 750,
+     "multiplier": 2,
+     "hits": {
+      "Put In Play": 3
+     }
+    },
+    {
+     "name": "Home run",
+     "text": "Hit a home run",
+     "within": "Session",
+     "points": 1000,
+     "multiplier": 3,
+     "hits": {
+      "Home Run": 1
+     }
+    }
+   ]
+  },
+  {
+   "batter": 16796,
+   "pitcher": 16488,
+   "stadium": 17,
+   "time": 1905,
+   "clouds": 1,
+   "text": "Slow curves and one big swing. Patience pays more than strength.",
+   "bonuses": [
+    {
+     "name": "Good eye",
+     "text": "Take three balls in one out",
+     "within": "Out",
+     "points": 300,
+     "multiplier": 1,
+     "hits": {
+      "Ball": 3
+     }
+    },
+    {
+     "name": "In play",
+     "text": "Put a ball in play",
+     "within": "Session",
+     "points": 250,
+     "multiplier": 1,
+     "hits": {
+      "Put In Play": 1
+     }
+    },
+    {
+     "name": "Deep fly",
+     "text": "Hit a deep fly ball",
+     "within": "Session",
+     "points": 500,
+     "multiplier": 1,
+     "hits": {
+      "Deep Fly": 1
+     }
+    },
+    {
+     "name": "Home run",
+     "text": "Hit a home run",
+     "within": "Session",
+     "points": 1000,
+     "multiplier": 3,
+     "hits": {
+      "Home Run": 1
+     }
+    }
+   ]
+  },
+  {
+   "batter": 15294,
+   "pitcher": 16784,
+   "stadium": 6,
+   "time": 1305,
+   "clouds": 1,
+   "text": "A switch hitter with an answer for everything. Find yours.",
+   "bonuses": [
+    {
+     "name": "In play",
+     "text": "Put a ball in play",
+     "within": "Session",
+     "points": 250,
+     "multiplier": 1,
+     "hits": {
+      "Put In Play": 1
+     }
+    },
+    {
+     "name": "Line drive",
+     "text": "Hit a line drive",
+     "within": "Session",
+     "points": 400,
+     "multiplier": 1,
+     "hits": {
+      "Line Drive": 1
+     }
+    },
+    {
+     "name": "Right field",
+     "text": "Hit one to right field",
+     "within": "Session",
+     "points": 500,
+     "multiplier": 1,
+     "hits": {
+      "Hit RF": 1
+     }
+    },
+    {
+     "name": "Three in a row",
+     "text": "Three balls in play in one out",
+     "within": "Out",
+     "points": 750,
+     "multiplier": 2,
+     "hits": {
+      "Put In Play": 3
+     }
+    }
+   ]
+  },
+  {
+   "batter": 16577,
+   "pitcher": 18785,
+   "stadium": 13,
+   "time": 1905,
+   "clouds": 3,
+   "text": "He walks nobody. Every pitch is a strike, so swing.",
+   "bonuses": [
+    {
+     "name": "In play",
+     "text": "Put a ball in play",
+     "within": "Session",
+     "points": 250,
+     "multiplier": 1,
+     "hits": {
+      "Put In Play": 1
+     }
+    },
+    {
+     "name": "Stay alive",
+     "text": "Two foul balls in one out",
+     "within": "Out",
+     "points": 250,
+     "multiplier": 1,
+     "hits": {
+      "Foul": 2
+     }
+    },
+    {
+     "name": "Line drive",
+     "text": "Hit a line drive",
+     "within": "Session",
+     "points": 400,
+     "multiplier": 1,
+     "hits": {
+      "Line Drive": 1
+     }
+    },
+    {
+     "name": "Three in a row",
+     "text": "Three balls in play in one out",
+     "within": "Out",
+     "points": 750,
+     "multiplier": 2,
+     "hits": {
+      "Put In Play": 3
+     }
+    }
+   ]
+  },
+  {
+   "batter": 16255,
+   "pitcher": 15716,
+   "stadium": 15,
+   "time": 1905,
+   "clouds": 0,
+   "text": "One big swing can be worth more than nine small ones.",
+   "bonuses": [
+    {
+     "name": "In play",
+     "text": "Put a ball in play",
+     "within": "Session",
+     "points": 250,
+     "multiplier": 1,
+     "hits": {
+      "Put In Play": 1
+     }
+    },
+    {
+     "name": "Deep fly",
+     "text": "Hit a deep fly ball",
+     "within": "Session",
+     "points": 500,
+     "multiplier": 1,
+     "hits": {
+      "Deep Fly": 1
+     }
+    },
+    {
+     "name": "Home run",
+     "text": "Hit a home run",
+     "within": "Session",
+     "points": 1000,
+     "multiplier": 3,
+     "hits": {
+      "Home Run": 1
+     }
+    },
+    {
+     "name": "Two home runs",
+     "text": "Two home runs in one out",
+     "within": "Out",
+     "points": 2500,
+     "multiplier": 4,
+     "hits": {
+      "Home Run": 2
+     }
+    }
+   ]
+  }
+ ]
+}

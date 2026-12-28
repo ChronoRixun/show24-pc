@@ -3609,8 +3609,11 @@ def game_create(params, game_data=None):
 
 
 def view_post_game(params, *, consume=True):
-    # 0xbfbd30 reads every threshold and the newly crossed tiers. Generic rewards
-    # stay empty so only the dedicated tier widgets see the Stubs and packs.
+    # 0xb6dd40 reads every threshold and the UPCOMING tiers: the first xp_reward row is the
+    # next level, one less is the current one, and without a row the level bar stays empty.
+    # A full ladder needs none. Cards and packs just reached go into the generic list, which the page
+    # shows as won items (0xb6dfaa, CARD_99_<n>). Stubs would be an empty frame there; the page
+    # shows them beside the XP anyway. Both seen in the game.
     state = load_state()
     p = state.setdefault('profile', {})
     # A negative queue (net XP penalties) is kept as a debt; see redeem_pending_xp.
@@ -3623,14 +3626,26 @@ def view_post_game(params, *, consume=True):
         grant_program_tiers(state, after, season)
     response = ET.Element('response')
     post = mini_node(response, 'post_game', earned_tickets=earned)
-    ET.SubElement(post, 'rewards')
+    won = ET.SubElement(post, 'rewards')
+    reached = [tier for tier in season.tiers if before < tier.threshold <= after and (tier.card or tier.pack_id)]
+    for tier in reached[:8]:
+        program_item(won, tier, tag='reward')
+        # The page's script reads these from every won item; without them its buttons could have no text.
+        role = {'SP': 0, 'RP': 1, 'CP': 2}.get(tier.card['display_position'], 7) if tier.card else 0
+        won[-1].attrib.update(source_name=f'Level {tier.level}', role=str(role), qaction_eligible='0',
+                              market_best_buy_price='0', quick_sell_value='0')
+        if tier.card is None:
+            won[-1].set('position', '0')
     total = path_layout(season)[0][-1]
     program = mini_node(post, 'program', ticket_earned=min(after, total), total_tickets=total,
                         **program_fields(p, duration_days=season.duration_days, season=season))
+    # 0xb70b80 finds a level's start by row number, so row 0 must be level 0 for the bar to fill.
+    if season.tiers and season.tiers[0].level == 1:
+        mini_node(program, 'reward_data', level=0, tickets_required=0)
     for tier in season.tiers:
         mini_node(program, 'reward_data', level=tier.level, tickets_required=tier.threshold)
-    crossed = [tier for tier in season.tiers if before < tier.threshold <= after]
-    for tier in crossed[:8]:  # 0xbfcfff and 0xbfd238 populate only eight per-row display selectors.
+    upcoming = [tier for tier in season.tiers if tier.threshold > after]
+    for tier in upcoming[:8]:  # 0xbfcfff and 0xbfd238 populate only eight per-row display selectors.
         row = mini_node(program, 'xp_reward', level=tier.level, tickets_required=tier.threshold)
         extras = ET.SubElement(row, 'extra_reward')
         if tier.pack_id or tier.card is not None:
@@ -4843,6 +4858,7 @@ SHOWDOWN_HITTER_TIERS = {
 # Locally authored score chases. Types 3 and 4 use the native Showdown outs
 # evaluator without depending on an unverified ordinary-Moments stat binder.
 SHOWDOWN_DIFFICULTIES = ('Rookie', 'Veteran', 'All-Star', 'Hall of Fame', 'Legend')
+GAME_DIFFICULTIES = ('Beginner', 'Dynamic', 'Amateur', 'Minors', *SHOWDOWN_DIFFICULTIES)  # the game's own numbers
 SHOWDOWN_LEGACY_MOMENTS = (
     ShowdownMoment(7101, 3, 'Opening Rally', 'MOM_STARTERPROGRAM_BKG', 0, 0, 3, 1,
                    difficulty='Rookie', ends_run_on_loss=True),
@@ -5575,8 +5591,10 @@ def showdown_lineup(run):
 def singles_options(opponent, user_team, situation_id, outs, difficulty_name, bases=None, *, stadium=None,
                     duration_type='outs'):
     # 0xae2699–0xae2bc9 immediately dereferences several of these lookups.
-    # 0xae27e9 to 0xae2910 maps JSON strings '0' through '4' to native values 4 through 8.
-    difficulty = str(SHOWDOWN_DIFFICULTIES.index(difficulty_name))
+    # The game takes this number as its own setting, without converting it (0xa6ab51 to 0xa6abd4, used at 0xa64d1f).
+    # Its table (0x20f1cd0): 0 Beginner, 1 Dynamic, 2 Amateur, 3 Minors, 4 Rookie, 5 Veteran, 6 All-Star, 7 Hall of Fame,
+    # 8 Legend.
+    difficulty = str(GAME_DIFFICULTIES.index(difficulty_name))
     gameplay = dict(Balks='Off', Ejections='Off', GuessPitch='Off', HittingDifficulty=difficulty,
                     PitchingDifficulty=difficulty, Injuries='Off', NumInnings=9, PresMode='Fast Play',
                     QuickCounts='Off', Stadium=str(opponent if stadium is None else stadium), Time='1100',
@@ -5723,8 +5741,11 @@ def singles_team_reply(squad, team, *, jersey_team_id=None):
     roster = response.find('arena_team')
     roster.set('use_dh', 'true')
     if jersey_team_id is not None:
-        # The Singles roster callback reads jersey_team_id (0xb68fa2, hash
-        # 0x4f3f443a) into the per-game selector at +0xe0 (0xb698e6).
+        # 01.00 reads jersey_team_id, jersey_index and jersey_index_away here (0xaa3310, into +0x18, +0x1c
+        # and +0x20 of the Moment's own team record), not home_uniform_team_id. NOT SOLVED: with only the
+        # first one sent, the team wears Baltimore's home jersey, and with all three as well, the index
+        # as the kit's own number or its place in the catalogue (both seen 2026-12-28). The addresses that
+        # stood here before (0xb68fa2, 0xb698e6) are other code in this version.
         roster.set('jersey_team_id', str(jersey_team_id))
     return mini_xml(response)
 
@@ -8291,11 +8312,13 @@ def card_art():
         if row[field] and not Path(LAYOUT.base, 'CROSS', 'LIVE', row[field] + '.WEBP').is_file()))
     program = authored_preview_art(UPDATE_DIR, program_textures, 'program', 521200)
     gear = equipment_faces()
+    weekly = active_weekly_art()
     return {'entries': (players['entries'] + packs['entries'] + affinity['entries'] + conquest['entries']
                         + showdown['entries'] + captions['entries'] + gear['entries'] + program['entries']
-                        + mini['entries']),
+                        + mini['entries'] + weekly['entries']),
             'files': ChainMap(players['files'], packs['files'], affinity['files'], conquest['files'],
-                              showdown['files'], captions['files'], gear['files'], program['files'], mini['files']),
+                              showdown['files'], captions['files'], gear['files'], program['files'], mini['files'],
+                              weekly['files']),
             'override': players['override']}
 
 
@@ -8415,9 +8438,11 @@ def team_reply(squad, team, captains=None, *, parallels=None):
     colours = ' '.join('%s="%s"' % (k, esc(v)) for k, v in team.items() if k.endswith(('_hue', '_saturation', '_brightness'))
                        or k in ('audio_comm_location', 'audio_comm_name') or (k.startswith('uniform_') and k != 'uniform_id'))
     names = RATING_NAMES
+    # onramp_step: the tutorial counts as finished when this is the number of tasks in
+    # replies/arena_tutorial.get_user_progress.xml (0x8eb800, 0x920ba2). The game takes it from every team answer.
     return ('<response><arena_team id="%d" name="%s" location="%s" abbreviation="%s" mini_cpu="%d" tier="" trophy_data="" is_logo_approved="true" '
             'draft_state="0" has_dh="1" wins="%d" losses="%d" rating="0" rating_coop="0" logo_version="0" br_wins="0" br_losses="0" '
-            'capt_pit="%d" capt_pos="%d" onramp_step="0" home_uniform_team_id="%d" away_uniform_team_id="%d" %s/>'
+            'capt_pit="%d" capt_pos="%d" onramp_step="1" home_uniform_team_id="%d" away_uniform_team_id="%d" %s/>'
             # arena_players is a SIBLING of arena_team (0x9d3fa0 looks both up under <response>);
             # nested inside the team it was ignored and the game's roster stayed empty.
             '<arena_players total="%d" appearance_names="%s" attribute_names="%s" stat_names="ENERGY">%s</arena_players>'
@@ -10394,6 +10419,103 @@ DYNAMIC = {'content_update.latest': content_update_reply, 'arena_team.create': a
            'program.all_progress': all_progress, 'program.list': program_list, 'program.view': program_view,
            'mission.view_slots': mission_slots, 'reward_game.add_bonus_xp': add_bonus_xp,
            'universal_profile.update_currency': update_currency}
+
+
+# ---------------------------------------------------------------- Challenge of the Week (weekly_challenge.py)
+WEEKLY_CONTENT = os.path.join(HERE, 'content', TITLE_ID, 'weekly', 'challenges.json')
+WEEKLY_NAMES = ('challenge.current', 'challenge.view_leaderboard', 'challenge.post_stats', 'leaderboard.view_challenge')
+
+
+def weekly_today():
+    return datetime.date.today()
+
+
+@lru_cache(maxsize=2)
+def weekly_entries(path, stamp):
+    return weekly_challenge.read_content(path, lambda text: print(text, file=sys.stderr))
+
+
+@lru_cache(maxsize=2)
+def weekly_players(path, stamp):
+    """{roster number: card} of the loaded disc roster; read once, because the game sends its numbers during play."""
+    with open(path, encoding='utf-8') as file:
+        return {card['roster_player_id']: card for card in json.load(file)}
+
+
+def weekly_matchup(day=None):
+    """The matchup of this week, or of the week of `day`, and its two players, or None."""
+    entries = weekly_entries(WEEKLY_CONTENT, os.stat(WEEKLY_CONTENT).st_mtime_ns)
+    prepare_disc_roster()
+    path = derived_roster_path('disc-cards.json')
+    return weekly_challenge.matchup(entries, day or weekly_today(), weekly_players(path, os.stat(path).st_mtime_ns))
+
+
+WEEKLY_ART_BASE = 521400
+
+
+@lru_cache(maxsize=8)
+def weekly_art(folders, requests):
+    """The pictures for the box in front of the challenge, made on this PC from the disc's own picture."""
+    registry = {'entries': [], 'files': {}, 'names': set()}
+    source = next((path for path in (Path(folder, 'CROSS', 'LIVE', 'PROFILEBANNER_COTW.WEBP') for folder in folders)
+                   if path.is_file()), None)
+    for index, (name, *texts) in enumerate(requests if source else ()):
+        data = showdown_covers_module().render_matchup(source, *texts)
+        if data and register_picture(registry, name, WEEKLY_ART_BASE + index, f'weekly-matchup-{index}', data):
+            registry['names'].add(name)
+    return registry
+
+
+def active_weekly_art():
+    """This week's picture and the next one's: the game takes its list of pictures only when it signs in."""
+    requests = []
+    try:
+        for day in (weekly_today(), weekly_today() + datetime.timedelta(days=7)):
+            chosen = weekly_matchup(day)
+            if chosen:
+                entry, batter, pitcher = chosen
+                requests.append((weekly_challenge.picture_name(day), weekly_challenge.last_name(pitcher),
+                                 weekly_challenge.last_name(batter), tuple((b['name'], b['points']) for b in entry['bonuses'])))
+    except Exception as error:
+        print(f'weekly challenge: no pictures ({type(error).__name__}: {error})', file=sys.stderr)
+        requests = []
+    return weekly_art(tuple(str(folder) for folder in (LAYOUT.update, LAYOUT.base) if folder), tuple(requests))
+
+
+def weekly_name():
+    """The name in the lists: the online name, else the one the game shows, if this server was told it."""
+    for key in ('SHOW24_PVP_NAME', 'BB_USER_NAME'):
+        name = os.environ.get(key, '').strip()
+        if 0 < len(name) <= 32 and name.isprintable():
+            return name
+    return 'Player'         # as the launcher does without a name
+
+
+def weekly_reply(name, params):
+    """The four requests of the Challenge of the Week. Without a usable matchup they stay as empty as before."""
+    if name not in WEEKLY_NAMES:
+        return None
+    try:
+        chosen, day = weekly_matchup(), weekly_today()
+        if chosen is None:
+            return None
+        state = load_state()
+        if name == 'challenge.post_stats':
+            what = weekly_challenge.take_upload(state, day, chosen[1]['roster_player_id'], params_of(params))
+            if what is None:
+                return EMPTY_XML, 'weekly challenge: not this week\'s'
+            save_state(state)
+            return EMPTY_XML, f'weekly challenge: {what}'
+        if name == 'challenge.current':
+            picture = weekly_challenge.picture_name(day)
+            return envelope(weekly_challenge.current(state, day, chosen, weekly_name(),
+                                                     picture if picture in active_weekly_art()['names'] else '')), 'weekly challenge'
+        if name == 'challenge.view_leaderboard':
+            return envelope(weekly_challenge.board(state, day, weekly_name())), 'weekly challenge'
+        return envelope(weekly_challenge.page(state, day, weekly_name(), ACCOUNT_ID)), 'weekly challenge'
+    except Exception as error:
+        print(f'weekly challenge {name} failed ({type(error).__name__}: {error})', file=sys.stderr)
+        return None
 
 
 # Replies are remade from this file whenever it changes, WITHOUT restarting the server: a restart
@@ -12931,6 +13053,9 @@ def reply_body(name, mode, params='', game_data=None):
     captain = captain_reply(name, params)
     if captain is not None:
         return captain
+    weekly = weekly_reply(name, params)
+    if weekly is not None:
+        return weekly
     if name in EMPTY_MARKET_REPLIES:
         return envelope(EMPTY_MARKET_REPLIES[name]), 'made'
     exchange = exchange_reply(name, params)
@@ -13759,6 +13884,7 @@ def settle_ranked(state, view, receipt, outcome, record):
 # and its layout is reused here; every reply layout is still to be confirmed live.
 # The event itself is a local, customizable definition: SHOW24_PVP_EVENTS_FILE or WORK/pvp-events.json,
 # else DEFAULT_EVENTS. Its rules hash keys the pairing queue, so only copies with the same rules meet.
+weekly_challenge = load_adjacent('weekly_challenge')
 from pvp_match import DD_EVENT_STADIUM_IDS, DD_STADIUM_IDS, SHIELD_WOODS_PARK
 
 EVENT_SQUAD_TYPE = 2

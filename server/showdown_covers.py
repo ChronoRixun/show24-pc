@@ -153,6 +153,53 @@ def render_mini(source, title, accent):
         return None
 
 
+# The part of the picture that the Challenge of the Week's box shows, measured in the game (12-27): the box cuts
+# it out of a 2:1 picture and enlarges it. Left, top, right, bottom in a picture of 2048 x 1024.
+MATCHUP_BOX = (372, 325, 1673, 892)
+
+
+def render_matchup(source, pitcher, batter, bonuses):
+    """The Challenge of the Week's box: both last names and the bonus tasks [(name, points)] on the disc's own
+    picture of a pitcher (left) and a batter (right)."""
+    try:
+        from PIL import Image, ImageDraw
+        left, top, right, bottom = MATCHUP_BOX
+        width, height, bleed = right - left, bottom - top, 24       # a little more on each side than is shown
+        with Image.open(source) as picture:
+            art = picture.convert('RGB')
+        shown = round(art.width * height / width)
+        box = art.crop((0, 20, art.width, 20 + shown)).resize((width + 2 * bleed, height + 2 * bleed), Image.Resampling.LANCZOS).convert('RGBA')
+        layer = Image.new('RGBA', box.size)
+        draw = ImageDraw.Draw(layer)
+        dark = bleed + round(height * .53)
+        for y in range(dark, layer.height):
+            draw.line((0, y, layer.width, y), fill=(8, 11, 25, min(225, (y - dark) * 2)))
+        faces, plain = BOLD_ITALIC_FACES + ITALIC_FACES + UPRIGHT_FACES, UPRIGHT_FACES + ITALIC_FACES
+
+        def write(x, y, text, faces, size, room, anchor, fill='white'):
+            font = _fitted(draw, text, faces, room, size)
+            if font is None:
+                raise OSError('no font')
+            x, y = bleed + round(x), bleed + round(y * height)
+            draw.text((x + 2, y + 3), text, font=font, anchor=anchor, fill=(0, 0, 0, 200))
+            draw.text((x, y), text, font=font, anchor=anchor, fill=fill)
+        write(44, .68, pitcher, faces, 68, 520, 'ls')
+        write(width - 44, .68, batter, faces, 68, 520, 'rs')
+        write(width / 2, .68, 'VS', faces, 52, 110, 'ms', (255, 200, 40))
+        for index, (name, points) in enumerate(bonuses):
+            x, room = width * (index + .5) / len(bonuses), width // len(bonuses) - 20
+            write(x, .82, name, faces, 33, room, 'ms')
+            write(x, .9, f'{points} points', plain, 28, room, 'ms', (255, 214, 90))
+        box.alpha_composite(layer)
+        whole = Image.new('RGB', (2048, 1024), (8, 11, 25))
+        whole.paste(box.convert('RGB'), (left - bleed, top - bleed))
+        out = io.BytesIO()
+        whole.save(out, 'WEBP', quality=90, method=4)
+        return out.getvalue()
+    except Exception:
+        return None
+
+
 def texture_name(raid_id):
     return f'SHOWDOWN_CAPTION_{raid_id}'
 
