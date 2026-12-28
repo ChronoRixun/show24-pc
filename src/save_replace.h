@@ -14,6 +14,7 @@
 #include "host_path.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -125,61 +126,82 @@ static inline int save_ready_finish(const char *folder, const char *name) {
     printf("Runtime: save data '%s': the content that was waiting is in place now (%.*s)\n", save, (int)(n - tail), name);
     return 0;
 }
-/* The saves that wait in this session. path: the name it waits under. from: it could not even get that one, because the new
- * file is held, too, and lies there under its first name. Only this session knows that such a .new is complete: one from an
- * earlier session may be half and is never used. Only runtime_file.c fills this list and asks it. */
-static struct { struct { char path[1080], from[1040]; } save[16]; atomic_int count; atomic_flag busy; } save_waiting = {.busy = ATOMIC_FLAG_INIT};
-static inline void save_waiting_note(const char *ready, const char *from) {
-    while (atomic_flag_test_and_set(&save_waiting.busy)) ;
+/* The saves that wait in this session, at most one for each file: always its newest. ready: the name it waits under. from:
+ * it could not even get that one, because the new file is held, too, and lies there under its first name. Only this session
+ * knows that such a .new is complete: one from an earlier session may be half and is never used. It gets its .ready name when
+ * it is let go, by the mark the old file has THEN: until then an older one that waited may have taken that place, or writing
+ * over it broke off. Only runtime_file.c fills this list and asks it. */
+static struct {
+    struct { char target[1024], ready[1080], from[1040], mark[SAVE_MARK + 1]; } save[16]; /* mark: only for the log */
+    atomic_int count;
+    pthread_mutex_t lock;
+} save_waiting = {.lock = PTHREAD_MUTEX_INITIALIZER};
+static inline void save_waiting_drop(int i) { /* under the lock */
+    const int last = atomic_load(&save_waiting.count) - 1;
+    if (i != last) save_waiting.save[i] = save_waiting.save[last];
+    atomic_store(&save_waiting.count, last);
+}
+static inline void save_waiting_note(const char *target, const char *ready, const char *from) {
+    pthread_mutex_lock(&save_waiting.lock);
     const int n = atomic_load(&save_waiting.count);
-    int i = 0;
-    while (i < n && strcmp(save_waiting.save[i].path, ready)) ++i;
-    if (i < 16) { /* more than that are put in place when they are opened, as ever */
-        snprintf(save_waiting.save[i].path, sizeof(save_waiting.save[i].path), "%s", ready);
-        snprintf(save_waiting.save[i].from, sizeof(save_waiting.save[i].from), "%s", from);
-        if (i == n) atomic_store(&save_waiting.count, n + 1);
+    if (n < 16) { /* more than that are put in place when they are opened, as ever */
+        snprintf(save_waiting.save[n].target, sizeof(save_waiting.save[n].target), "%s", target);
+        snprintf(save_waiting.save[n].ready, sizeof(save_waiting.save[n].ready), "%s", ready);
+        snprintf(save_waiting.save[n].from, sizeof(save_waiting.save[n].from), "%s", from);
+        (void)save_mark(target, save_waiting.save[n].mark);
+        atomic_store(&save_waiting.count, n + 1);
     }
-    atomic_flag_clear(&save_waiting.busy);
+    pthread_mutex_unlock(&save_waiting.lock);
 }
 /* Is this .new a complete one that waits? Then nobody may clear it away or write into it. */
 static inline int save_waiting_new(const char *path) {
     int found = 0;
-    while (atomic_flag_test_and_set(&save_waiting.busy)) ;
-    for (int i = 0; i < atomic_load(&save_waiting.count); ++i) found |= !strcmp(save_waiting.save[i].from, path);
-    atomic_flag_clear(&save_waiting.busy);
+    pthread_mutex_lock(&save_waiting.lock);
+    for (int i = atomic_load(&save_waiting.count); i-- > 0;) {
+        if (strcmp(save_waiting.save[i].from, path)) continue;
+        if (host_presence(path)) found = 1;
+        else save_waiting_drop(i); /* somebody took it away: the next file of this name is not complete */
+    }
+    pthread_mutex_unlock(&save_waiting.lock);
     return found;
 }
-/* A newer one of the same file is complete: what waited under its first name is out of date and must not come after it. */
-static inline void save_waiting_older(const char *target, const char *newer) {
-    const size_t n = strlen(target);
-    while (atomic_flag_test_and_set(&save_waiting.busy)) ;
-    for (int i = 0; i < atomic_load(&save_waiting.count); ++i) {
-        char *from = save_waiting.save[i].from;
-        if (!from[0] || !strcmp(from, newer) || strncmp(from, target, n) || (strcmp(from + n, ".new") && (from[n] != '.' || strcmp(from + n + 2, ".new")))) continue;
-        remove(from);
-        from[0] = 0; /* its .ready name, if there is one, belongs to the newer one now */
+/* A newer one of this file is complete: from now on nothing older may come after it. A .ready one stays for a crash in the
+ * next moment; the newer one gets the same name, or takes its place later. */
+static inline void save_waiting_older(const char *target) {
+    pthread_mutex_lock(&save_waiting.lock);
+    for (int i = atomic_load(&save_waiting.count); i-- > 0;) {
+        if (strcmp(save_waiting.save[i].target, target)) continue;
+        if (save_waiting.save[i].from[0]) remove(save_waiting.save[i].from);
+        save_waiting_drop(i);
     }
-    atomic_flag_clear(&save_waiting.busy);
+    pthread_mutex_unlock(&save_waiting.lock);
 }
 static inline void save_waiting_finish(void) {
-    if (!atomic_load(&save_waiting.count) || atomic_flag_test_and_set(&save_waiting.busy)) return;
-    int kept = 0;
-    for (int i = 0; i < atomic_load(&save_waiting.count); ++i) {
-        char *path = save_waiting.save[i].path, *from = save_waiting.save[i].from, *slash = strrchr(path, '/');
+    if (!atomic_load(&save_waiting.count) || pthread_mutex_trylock(&save_waiting.lock)) return;
+    for (int i = atomic_load(&save_waiting.count); i-- > 0;) {
+        char *target = save_waiting.save[i].target, *ready = save_waiting.save[i].ready, *from = save_waiting.save[i].from;
+        char mark[SAVE_MARK + 1], *slash;
         int waits = 0;
-        if (from[0] && host_presence(from)) {
-            waits = host_rename(from, path, 1) != 0;
-            if (!waits) from[0] = 0;
+        if (from[0] && !host_presence(from)) ready[0] = 0;
+        else if (from[0]) {
+            waits = !save_mark(target, mark);
+            if (!waits) {
+                snprintf(ready, sizeof(save_waiting.save[i].ready), "%s.%s.ready", target, mark);
+                waits = host_rename(from, ready, 1) != 0;
+            }
+            if (!waits) {
+                from[0] = 0;
+                if (strcmp(mark, save_waiting.save[i].mark)) printf("Runtime: %s has changed while a newer save was waiting for it; the newer one takes its place\n", target);
+            }
         }
-        if (!waits && slash && host_presence(path) > 0) {
+        if (!waits && (slash = strrchr(ready, '/')) && host_presence(ready) > 0) {
             *slash = 0;
-            waits = save_ready_finish(path, slash + 1);
+            waits = save_ready_finish(ready, slash + 1);
             *slash = '/';
         }
-        if (waits && kept++ != i) save_waiting.save[kept - 1] = save_waiting.save[i];
+        if (!waits) save_waiting_drop(i);
     }
-    atomic_store(&save_waiting.count, kept);
-    atomic_flag_clear(&save_waiting.busy);
+    pthread_mutex_unlock(&save_waiting.lock);
 }
 /* For dir_list(), when a save is opened for writing. */
 static inline int save_new_remove(void *folder, const char *name, unsigned char type) {
@@ -289,22 +311,21 @@ static inline int save_replace_end(SaveReplace *r, int h, int failed) {
     if (close(h)) failed = 1;
     SAVE_STEP("flushed");
     char ready[1080], mark[SAVE_MARK + 1];
+    if (!failed) save_waiting_older(r->target); /* before the old file is looked at, and before anything waits */
     const int named = !failed && save_mark(r->target, mark);
     if (named) snprintf(ready, sizeof(ready), "%s.%s.ready", r->target, mark);
     int result = -1;
     if (named && !save_keep(r->temp, ready)) { /* an earlier one that waited for the same old file goes with that */
         SAVE_STEP("ready");
         result = host_rename(ready, r->target, HOST_TRIES) ? 1 : 0;
-        save_waiting_older(r->target, r->temp);
-        if (result) save_waiting_note(ready, "");
+        if (result) save_waiting_note(r->target, ready, "");
     } else if (!failed && !host_rename(r->temp, r->target, HOST_TRIES)) result = 0; /* the path is too long for that name */
     else {
         const int over = failed ? 1 : save_write_over(r->temp, r->target);
         if (failed || !over) remove(r->temp);
         else {
             printf("Runtime: a finished save could not be put in place; it stays beside the old one (%s)\n", r->temp);
-            save_waiting_older(r->target, r->temp);
-            if (named) save_waiting_note(ready, r->temp); /* tried again when a save is opened or left, and at the end */
+            save_waiting_note(r->target, "", r->temp); /* tried again when a save is opened or left, and at the end */
         }
         if (!over) {
             if (named) remove(ready);
@@ -312,7 +333,6 @@ static inline int save_replace_end(SaveReplace *r, int h, int failed) {
             result = 0;
         }
     }
-    if (!result) save_waiting_older(r->target, r->temp);
     if (!result) SAVE_STEP("renamed");
     free(r);
     return result;
