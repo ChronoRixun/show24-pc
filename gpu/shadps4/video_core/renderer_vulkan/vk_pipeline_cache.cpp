@@ -402,6 +402,7 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
         .supports_shader_stencil_export = instance_.IsShaderStencilExportSupported(),
         .manual_interpolation_for_mixed_inputs = instance.UseMixedInputInterpolation(),
         .simple_inputs_for_centroid = instance.UseCentroidInputs(),
+        .input_policy_version = instance.UseCentroidInputs() ? 2u : 1u, // recompile old fallbacks
     };
     // bbport: the driver's own pipeline cache lives on disk beside the shader blobs, so a second
     // run does not have the driver compile the same pipelines again. The stored pipelines are
@@ -472,6 +473,12 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
         driver_cache_saver = std::jthread([this](std::stop_token stop) { DriverCacheSaver(stop); });
     }
     g_exit_pipeline_cache = this;
+    // A normal guest exit can bypass both the window close handler and destruction.
+    std::atexit([] {
+        if (auto* cache = g_exit_pipeline_cache) {
+            cache->ReportInputPaths();
+        }
+    });
 }
 
 bool PipelineCache::DriverCacheHeaderMatches(const std::vector<char>& data) const {
@@ -578,14 +585,22 @@ void PipelineCache::DriverCacheSaver(std::stop_token stop) {
 
 void PipelineCache::ReportInputPaths() {
     std::scoped_lock lock{input_paths_mutex};
-    if (!input_paths_reported &&
-        (profile.manual_interpolation_for_mixed_inputs || profile.simple_inputs_for_centroid)) {
-        std::printf("AMD paths: distinct programs compiled: inputs-mixed=%zu inputs-centroid=%zu "
-                    "centroid fallback=%zu\n", mixed_programs.size(), centroid_programs.size(),
-                    centroid_fallbacks.size());
-        std::fflush(stdout); // The window thread can call _Exit immediately after SaveForExit.
-        input_paths_reported = true;
+    if (input_paths_reported ||
+        !(profile.manual_interpolation_for_mixed_inputs || profile.simple_inputs_for_centroid)) {
+        return;
     }
+    // A hash can have both accepted and refused permutations. Count it once.
+    size_t candidates = centroid_programs.size();
+    std::string refused;
+    for (const auto hash : centroid_fallbacks) {
+        candidates += !centroid_programs.contains(hash);
+        refused += fmt::format(" {:016x}", hash);
+    }
+    std::printf("AMD paths: distinct programs compiled: inputs-mixed=%zu centroid candidates=%zu "
+                "inputs-centroid=%zu refused=%zu%s\n", mixed_programs.size(), candidates,
+                centroid_programs.size(), centroid_fallbacks.size(), refused.c_str());
+    std::fflush(stdout); // The window thread can call _Exit immediately after SaveForExit.
+    input_paths_reported = true;
 }
 
 void PipelineCache::SaveForExit() {
@@ -1347,11 +1362,10 @@ vk::ShaderModule PipelineCache::CompileModule(Shader::Info& info, Shader::Runtim
         if (!module_profile.supports_amd_shader_explicit_vertex_parameter &&
             !module_profile.supports_fragment_shader_barycentric) {
             centroid_programs.insert(info.pgm_hash);
-        } else if (profile.simple_inputs_for_centroid &&
-                   (ir_program.centroid_fallback ||
-                    info.loads.GetAny(Shader::IR::Attribute::BaryCoordSmoothCentroid)) &&
+        } else if (ir_program.centroid_fallback &&
                    centroid_fallbacks.insert(info.pgm_hash).second) {
-            std::printf("AMD paths: unsupported centroid in %016llx, keeping the inputs as they were\n",
+            // KHR manual P1/P2 can read centroid weights without any corner MOVs.
+            std::printf("AMD paths: refused centroid in %016llx, keeping the inputs as they were\n",
                         static_cast<unsigned long long>(info.pgm_hash));
         }
     }

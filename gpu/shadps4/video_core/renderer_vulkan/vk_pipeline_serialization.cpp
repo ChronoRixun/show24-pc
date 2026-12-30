@@ -492,8 +492,20 @@ void PipelineCache::WarmUpThread() {
             // bbport: upstream closed the cache for the session here, so it was never rewritten
             // and every later session compiled every shader again (stutters on each new area).
             // Start a fresh cache for this build and GPU instead.
-            LOG_WARNING(Render,
-                        "Pipeline cache isn't compatible with current system: rebuilding it");
+            const auto inputs = [](const Shader::Profile& p) {
+                std::string name = p.supports_amd_shader_explicit_vertex_parameter ? "AMD" :
+                                   p.supports_fragment_shader_barycentric ? "KHR" : "inputs-simple";
+                if (p.needs_manual_interpolation) name += "+manual";
+                if (p.manual_interpolation_for_mixed_inputs) name += "+inputs-mixed";
+                if (p.simple_inputs_for_centroid) {
+                    name += fmt::format("+inputs-centroid(v{})", p.input_policy_version);
+                }
+                return name;
+            };
+            const auto old = profile_data.size() == sizeof(Shader::Profile)
+                                 ? inputs(cached_profile) : std::string{"unknown"};
+            std::printf("Shader cache: rebuilding after %s change, inputs %s -> %s\n",
+                        same_device ? "profile" : "device", old.c_str(), inputs(profile).c_str());
             db.Clear();
             db.FinishPreload();
             write_profile();

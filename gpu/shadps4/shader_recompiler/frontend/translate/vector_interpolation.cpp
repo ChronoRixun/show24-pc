@@ -281,6 +281,8 @@ bool LowerManualInterpolation(IR::Program& program, const RuntimeInfo& runtime_i
             inst.SetArg(2, IR::Value{0u});
         }
     }
-    return !try_centroid || count != 0;
+    // A depth-only permutation can lose every centroid expression to DCE. With
+    // no escaping weights or corners it is just as safe as a successful rewrite.
+    return true;
 }
 } // namespace Shader::Optimization

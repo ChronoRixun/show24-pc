@@ -90,13 +90,17 @@ static void Mixed(bool mov_first) {
     assert(f.info.used_mixed_inputs);
 }
 
-enum class Case { Ordinary, Centroid, Escaped, RawCenter, RawDelta };
+enum class Case { Ordinary, Centroid, NoColor, Escaped, RawCenter, RawDelta };
 
 static std::vector<u32> Compile(Case kind, Profile startup) {
     Fragment f;
     auto& fs = f.runtime.hw.fs;
     fs.addr_flags.persp_centroid_ena = 1;
     fs.en_flags = fs.addr_flags;
+    if (kind == Case::NoColor) {
+        // The stadium shader also runs without any color exports. DCE removes both UVs.
+        fs.color_buffers[0].export_format = AmdGpu::ShaderExportFormat::Zero;
+    }
     // Center x, plus the two hand-interpolated UVs from test_pascal_interpolation.
     std::vector<u32> code{0xbeeb03ffu, 0u, 0xc8400000u, 0xc8410001u};
     if (kind == Case::Ordinary) {
@@ -112,15 +116,17 @@ static std::vector<u32> Compile(Case kind, Profile startup) {
     code.push_back(0xbf810000u);
     auto profile = startup;
     const auto program = TranslateProgram(code, f.pools, f.info, f.runtime, profile);
-    const bool selected = kind == Case::Centroid && startup.simple_inputs_for_centroid;
-    const bool unsupported = kind != Case::Centroid && kind != Case::Ordinary;
+    const bool candidate = kind == Case::Centroid || kind == Case::NoColor;
+    const bool selected = candidate && startup.simple_inputs_for_centroid;
+    const bool unsupported = !candidate && kind != Case::Ordinary;
     assert(program.centroid_fallback == (unsupported && startup.simple_inputs_for_centroid));
     assert(profile.supports_amd_shader_explicit_vertex_parameter ==
            (startup.supports_amd_shader_explicit_vertex_parameter && !selected));
     assert(profile.supports_fragment_shader_barycentric ==
            (startup.supports_fragment_shader_barycentric && !selected));
     assert(profile.needs_manual_interpolation == (startup.needs_manual_interpolation && !selected));
-    assert(profile.needs_integer_interpolation_fix == (startup.needs_manual_interpolation && selected));
+    assert(profile.needs_integer_interpolation_fix ==
+           (startup.needs_integer_interpolation_fix || (startup.needs_manual_interpolation && selected)));
     Backend::Bindings bindings{};
     auto spv = Backend::SPIRV::EmitSPIRV(profile, f.runtime, program, bindings);
     if (selected) {
@@ -143,7 +149,7 @@ static std::vector<u32> Compile(Case kind, Profile startup) {
                 ++calls;
             }
         }
-        assert(calls == 2);
+        assert(calls == (kind == Case::NoColor ? 0u : 2u));
     }
     return spv;
 }
@@ -175,6 +181,14 @@ static void Centroid() {
     auto rtx_centroid = rtx;
     rtx_centroid.simple_inputs_for_centroid = true;
     assert(Compile(Case::Centroid, rtx_centroid) != Compile(Case::Centroid, rtx));
+    for (const auto& enabled : {policies[2], policies[3], rtx_centroid}) {
+        auto simple = AmdProfile();
+        simple.supports_amd_shader_explicit_vertex_parameter = false;
+        simple.needs_integer_interpolation_fix = enabled.needs_manual_interpolation;
+        for (Case kind : {Case::NoColor, Case::Centroid}) {
+            assert(Compile(kind, enabled) == Compile(kind, simple));
+        }
+    }
     for (Case kind : {Case::Ordinary, Case::Escaped, Case::RawCenter, Case::RawDelta}) {
         assert(Compile(kind, rtx_centroid) == Compile(kind, rtx));
     }
