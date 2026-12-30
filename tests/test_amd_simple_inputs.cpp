@@ -90,7 +90,9 @@ int main(int argc, char** argv) {
     CHECK(!ResolveAmdPaths(Amd, "inputs-mixed,inputs-simple", true).inputs_mixed);
     CHECK(!ResolveAmdPaths(Amd, "", true, ResolveSimpleInputs(Amd, 1, "").enabled).inputs_mixed);
     load("show_fps=1\n", -1);
-    CHECK(!ResolveAmdPaths(Amd, "", true).inputs_mixed);
+    CHECK(ResolveAmdPaths(Amd, "", true).inputs_mixed); // on by default in this test build
+    CHECK(!ResolveAmdPaths(Nvidia, "", true).inputs_mixed && !ResolveAmdPaths(Intel, "", true).inputs_mixed);
+    CHECK(!ResolveAmdPaths(Amd, "", true, true).inputs_mixed); // the box wins
 
     load("amd_paths= inputs-centroid, inputs-mixed\namd_simple_inputs=1\n", 1);
     const auto both = ResolveAmdPaths(Amd, "", false);
@@ -102,7 +104,8 @@ int main(int argc, char** argv) {
     const auto simple = ResolveAmdPaths(Amd, "inputs-centroid,inputs-simple,inputs-mixed", false);
     CHECK(simple.inputs_simple && !simple.inputs_centroid && !simple.inputs_mixed);
     load("show_fps=1\n", -1);
-    CHECK(!ResolveAmdPaths(Amd, "", true).inputs_centroid);
+    CHECK(ResolveAmdPaths(Amd, "", true).inputs_centroid);
+    CHECK(!ResolveAmdPaths(Nvidia, "", true).inputs_centroid && !ResolveAmdPaths(Amd, "", true, true).inputs_centroid);
 
     // What the menu asks: the box is there on AMD only.
     ConfigureFsr4Guard(Amd, "AMD Radeon RX 9060 XT", true, 8144ull << 20, false, false);

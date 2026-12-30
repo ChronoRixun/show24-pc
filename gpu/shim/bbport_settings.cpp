@@ -294,6 +294,8 @@ AmdPaths ResolveAmdPaths(unsigned vendor, std::string_view env, bool khr_availab
             return paths;
         }
     }
+    // Test build: without a line, AMD cards take the two repairs. The menu's box still means simple inputs for all.
+    if (vendor == Amd && list.empty()) list = "inputs-mixed,inputs-centroid";
     while (!list.empty()) {
         const auto comma = list.find(',');
         auto word = list.substr(0, comma);
