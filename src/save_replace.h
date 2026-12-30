@@ -28,7 +28,7 @@
 #define SAVE_STEP(step) ((void)0)
 #endif
 #ifndef SAVE_READY_MS
-#define SAVE_READY_MS 7000
+#define SAVE_READY_MS 4000
 #endif
 
 typedef struct { char target[1024], temp[1040]; } SaveReplace;
@@ -278,9 +278,9 @@ static inline int save_flush(int h) {
     return unknown ? 0 : -1;
 }
 /* The new file is complete, but somebody holds it, most likely a virus scanner: this waits longer than for the old one,
- * 8 seconds with the last round. With the second before and the title after it that is less than the 12 seconds closing
- * waits, but not if writing had to be tried again for up to 10 seconds before: then the process can end first. The old
- * save stays, the new one is lost. */
+ * 5 seconds with the last round; after that a copy takes its way. With up to 4 seconds for that and the title after it this
+ * is less than the 12 seconds closing waits, but not if writing had to be tried again for up to 10 seconds before: then the
+ * process can end first. The old save stays, the new one is lost. */
 static inline int save_keep(const char *temp, const char *ready) {
 #ifdef _WIN32
     const long long began = host_clock_ms();
@@ -341,6 +341,9 @@ static inline int save_replace_end(SaveReplace *r, int h, int failed) {
     if (failed) remove(r->temp);
     else if (result < 0 && !save_copy(r->temp, r->target, copy, sizeof(copy))) {
         SAVE_STEP("copied");
+        /* That took seconds: what the old file is now may have got its place in the meantime. */
+        *ready = 0;
+        if (save_mark(r->target, mark)) snprintf(ready, sizeof(ready), "%s.%s.ready", r->target, mark);
         result = save_place(copy, r->target, ready, 0);
         if (result < 0) remove(copy);
         else {
