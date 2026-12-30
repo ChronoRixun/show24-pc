@@ -256,6 +256,11 @@ bool Instance::CreateDevice() {
     vk13_props = properties_chain.get<vk::PhysicalDeviceVulkan13Properties>();
     push_descriptor_props = properties_chain.get<vk::PhysicalDevicePushDescriptorPropertiesKHR>();
     LOG_INFO(Render_Vulkan, "Physical device subgroup size {}", vk11_props.subgroupSize);
+    if (vk13_props.maxSubgroupSize >= 64) {
+        std::printf("Shader groups: %u to %u lanes, a size can be asked for in stages %s\n",
+                    vk13_props.minSubgroupSize, vk13_props.maxSubgroupSize,
+                    vk::to_string(vk13_props.requiredSubgroupSizeStages).c_str());
+    }
 
     if (available_extensions.empty()) {
         LOG_CRITICAL(Render_Vulkan, "No extensions supported by device.");
