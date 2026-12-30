@@ -923,6 +923,32 @@ static void copy_waits(void) {
         CHECK(!game_saves(save, 'c', "third") && is(save, 'c', "third") && !left(save, ".new") && !left(save, ".ready"));
     }
 }
+/* All ten names for a new file are there and held: the game hears that it can't be written, and none of them is emptied. */
+static void ten_names_taken(void) {
+    NEED(!game_saves("NAME01", 'a', "first"));
+    char path[1000], other[1100];
+    HANDLE held[10];
+    at_file(path, sizeof(path), "NAME01", FIRST_FILE);
+    for (int n = 0; n < 10; ++n) {
+        if (n) snprintf(other, sizeof(other), "%s.%d.new", path, n);
+        else snprintf(other, sizeof(other), "%s.new", path);
+        put_file(other, 'x', 50 + n);
+        held[n] = CreateFileA(other, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+        NEED(held[n] != INVALID_HANDLE_VALUE);
+    }
+    MountResult mounted;
+    NEED(!mount_save("NAME01", 2, &mounted));
+    CHECK(game_opens(&mounted, FIRST_FILE) == -EACCES);
+    save_umount(&mounted.point);
+    WHOLE(holds("NAME01", FIRST_FILE, 'a'));
+    for (int n = 0; n < 10; ++n) {
+        if (n) snprintf(other, sizeof(other), "%s.%d.new", path, n);
+        else snprintf(other, sizeof(other), "%s.new", path);
+        CHECK(same_file(other, 'x', 50 + n));
+        let_go(held[n]);
+    }
+    CHECK(!game_saves("NAME01", 'b', "second") && is("NAME01", 'b', "second") && !left("NAME01", ".new"));
+}
 static HANDLE met;
 static void lets_go_and_another_save_is_opened(void) { let_go(met); runtime_file_saves_finish(); }
 static const char *met_save;
@@ -1170,7 +1196,7 @@ static const struct { const char *name; void (*run)(void); int shows; } tests[] 
     {"other size waits", other_size_waits, SWITCH}, {"hard end while one waits", hard_end_while_one_waits, SWITCH},
     {"next one fails", next_one_fails, SWITCH}, {"closing, new one held", closing_while_new_one_held, SWITCH},
     {"held shortly", held_shortly, SWITCH}, {"held long", held_long, SWITCH}, {"held completely", held_completely, SWITCH}, {"good again", good_again, SWITCH}, {"deleted while one waits", deleted_while_one_waits, SWITCH}, {"holder shares writing", holder_shares_writing, DAMAGE},
-    {"new one held shortly", new_one_held_shortly, SWITCH}, {"new one held", new_one_held, SWITCH}, {"both held", both_held, NEITHER}, {"copy waits", copy_waits, NEITHER}, {"newest wins", newest_wins, NEITHER}, {"other sizes", other_sizes, NEITHER}, {"short name waits", short_name_waits, NEITHER},
+    {"new one held shortly", new_one_held_shortly, SWITCH}, {"new one held", new_one_held, SWITCH}, {"both held", both_held, NEITHER}, {"copy waits", copy_waits, NEITHER}, {"ten names taken", ten_names_taken, NEITHER}, {"newest wins", newest_wins, NEITHER}, {"other sizes", other_sizes, NEITHER}, {"short name waits", short_name_waits, NEITHER},
     {"old one gone", old_one_gone, SWITCH}, {"backup restored", backup_restored, SWITCH}, {"two kinds", two_kinds, SWITCH},
     {"left-over locked", left_over_locked, DAMAGE}, {"write-protected", write_protected, DAMAGE}, {"long path", long_path, SWITCH},
 #endif
