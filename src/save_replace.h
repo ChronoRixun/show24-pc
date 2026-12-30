@@ -247,11 +247,17 @@ static inline int save_replace_begin(const char *path, int flags, SaveReplace **
     SaveReplace *r = malloc(sizeof(*r));
     if (!r) return ENOMEM;
     snprintf(r->target, sizeof(r->target), "%s", path);
-    for (int n = 0; n < 10; ++n) { /* what is left over can be held by another program, too */
+    int n = 0;
+    for (; n < 10; ++n) { /* what is left over can be held by another program, too */
         if (n) snprintf(r->temp, sizeof(r->temp), "%s.%d.new", path, n);
         else snprintf(r->temp, sizeof(r->temp), "%s.new", path);
         if (there > 0 && !save_waiting_new(r->temp)) remove(r->temp);
         if (!host_presence(r->temp)) break;
+    }
+    if (n == 10) { /* one of them may be the only copy of a finished save: none is emptied */
+        printf("Runtime: %s can't be saved, ten new ones beside it are all in use\n", path);
+        free(r);
+        return EACCES;
     }
     *out = r;
     return 0;
