@@ -57,8 +57,11 @@ struct Profile {
     bool needs_unorm_fixup{};
     bool needs_clip_distance_emulation{};
     bool supports_shader_stencil_export{};
-    /// KHR comparison: use the per-vertex declaration only for inputs with corner reads.
+    /// AMD inputs-mixed or KHR comparison: manual P1/P2 only on inputs with corner reads.
     bool manual_interpolation_for_mixed_inputs{};
+    bool simple_inputs_for_centroid{};
+    // The persistent profile is a raw struct. Force a size change even with tail padding.
+    u32 input_policy_version{1};
 
     bool operator==(const Profile&) const = default;
 };

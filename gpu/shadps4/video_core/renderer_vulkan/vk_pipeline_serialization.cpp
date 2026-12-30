@@ -34,7 +34,10 @@
 
 namespace Serialization {
 /* You should increment versions below once corresponding serialization scheme is changed. */
-static constexpr u32 ShaderBinaryVersion = 16u; // 13: table images; 14: same-offset SRT reads share a slot; 15: alpha to mask; 16: ALPHA_TO_MASK_DISABLE // bbport: motion shaders hold address stand-ins (10); scalar instructions split EXEC scopes (11); WorkgroupSplit (12)
+// 10: motion shader address stand-ins; 11: split EXEC scopes; 12: WorkgroupSplit;
+// 13: table images; 14: same-offset SRT reads share a slot; 15–16: alpha to mask;
+// 17: AMD input policy and per-program centroid lowering.
+static constexpr u32 ShaderBinaryVersion = 17u;
 static constexpr u32 ShaderMetaVersion = 8u; // bbport: InfoPersistent::cs_split_eligible
 static constexpr u32 PipelineKeyVersion = 6u; // bbport: Info layout (cs_split_eligible)
 static constexpr u32 BinaryVersionFor(u64 hash) {

@@ -401,6 +401,7 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
         .needs_clip_distance_emulation = workarounds,
         .supports_shader_stencil_export = instance_.IsShaderStencilExportSupported(),
         .manual_interpolation_for_mixed_inputs = instance.UseMixedInputInterpolation(),
+        .simple_inputs_for_centroid = instance.UseCentroidInputs(),
     };
     // bbport: the driver's own pipeline cache lives on disk beside the shader blobs, so a second
     // run does not have the driver compile the same pipelines again. The stored pipelines are
@@ -492,6 +493,7 @@ PipelineCache::~PipelineCache() {
     if (warm_thread.joinable()) {
         warm_thread.join();
     }
+    ReportInputPaths();
 }
 
 size_t PipelineCache::DriverCacheSize() {
@@ -574,7 +576,20 @@ void PipelineCache::DriverCacheSaver(std::stop_token stop) {
     }
 }
 
+void PipelineCache::ReportInputPaths() {
+    std::scoped_lock lock{input_paths_mutex};
+    if (!input_paths_reported &&
+        (profile.manual_interpolation_for_mixed_inputs || profile.simple_inputs_for_centroid)) {
+        std::printf("AMD paths: distinct programs compiled: inputs-mixed=%zu inputs-centroid=%zu "
+                    "centroid fallback=%zu\n", mixed_programs.size(), centroid_programs.size(),
+                    centroid_fallbacks.size());
+        std::fflush(stdout); // The window thread can call _Exit immediately after SaveForExit.
+        input_paths_reported = true;
+    }
+}
+
 void PipelineCache::SaveForExit() {
+    ReportInputPaths();
     Storage::DataBase::Instance().Flush(3000);
     if (driver_cache_dirty.load() != 0 && IsWarm()) {
         SaveDriverCache();
@@ -1320,9 +1335,26 @@ vk::ShaderModule PipelineCache::CompileModule(Shader::Info& info, Shader::Runtim
                                 ? 0x80000000u
                                 : 0u)};
 
+    // Every permutation, including worker misses, uses the same immutable startup policy.
+    auto module_profile = profile;
     const auto ir_program =
-        Shader::TranslateProgram(code, translate_pools, info, runtime_info, profile);
-    auto spv = Shader::Backend::SPIRV::EmitSPIRV(profile, runtime_info, ir_program, binding);
+        Shader::TranslateProgram(code, translate_pools, info, runtime_info, module_profile);
+    auto spv = Shader::Backend::SPIRV::EmitSPIRV(module_profile, runtime_info, ir_program, binding);
+    if (info.sw_stage == Shader::SwStage::Fragment &&
+        (profile.manual_interpolation_for_mixed_inputs || profile.simple_inputs_for_centroid)) {
+        std::scoped_lock lock{input_paths_mutex};
+        if (info.used_mixed_inputs) mixed_programs.insert(info.pgm_hash);
+        if (!module_profile.supports_amd_shader_explicit_vertex_parameter &&
+            !module_profile.supports_fragment_shader_barycentric) {
+            centroid_programs.insert(info.pgm_hash);
+        } else if (profile.simple_inputs_for_centroid &&
+                   (ir_program.centroid_fallback ||
+                    info.loads.GetAny(Shader::IR::Attribute::BaryCoordSmoothCentroid)) &&
+                   centroid_fallbacks.insert(info.pgm_hash).second) {
+            std::printf("AMD paths: unsupported centroid in %016llx, keeping the inputs as they were\n",
+                        static_cast<unsigned long long>(info.pgm_hash));
+        }
+    }
     DumpShader(spv, info.pgm_hash, info.hw_stage, perm_idx, "spv");
 
     vk::ShaderModule module;

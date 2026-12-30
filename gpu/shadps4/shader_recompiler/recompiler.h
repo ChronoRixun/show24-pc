@@ -27,8 +27,9 @@ struct Pools {
     }
 };
 
+/// Pass a per-module copy. Use the resulting profile for SPIR-V emission.
 [[nodiscard]] IR::Program TranslateProgram(const std::span<const u32>& code, Pools& pools,
                                            Info& info, RuntimeInfo& runtime_info,
-                                           const Profile& profile);
+                                           Profile& module_profile);
 
 } // namespace Shader

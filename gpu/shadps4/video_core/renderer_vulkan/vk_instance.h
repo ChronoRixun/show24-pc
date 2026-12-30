@@ -204,6 +204,10 @@ public:
         return mixed_input_interpolation;
     }
 
+    bool UseCentroidInputs() const {
+        return centroid_inputs;
+    }
+
     bool UseRtxInterpolation() const {
         return rtx_interpolation;
     }
@@ -605,6 +609,7 @@ private:
     bool custom_border_color{};
     bool fragment_shader_barycentric{};
     bool mixed_input_interpolation{};
+    bool centroid_inputs{};
     bool rtx_interpolation{};
     bool nvidia_workarounds{};
     bool amd_shader_explicit_vertex_parameter{};

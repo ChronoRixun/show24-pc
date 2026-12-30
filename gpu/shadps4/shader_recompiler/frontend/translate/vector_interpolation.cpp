@@ -94,6 +94,7 @@ void Translator::V_INTERP_P2_F32(const GcnInst& inst) {
         return;
     }
     // VDST = P20 * VSRC + VDST
+    info.used_mixed_inputs |= profile.manual_interpolation_for_mixed_inputs;
     const IR::F32 p0 = ir.GetAttribute(attrib, inst.control.vintrp.chan, 0);
     const IR::F32 p2 = ir.GetAttribute(attrib, inst.control.vintrp.chan, 2);
     const IR::F32 j = GetSrc<IR::F32>(inst.src[0]);
@@ -216,7 +217,8 @@ IR::Inst* ManualCentroid(IR::Inst& inst) {
 }
 } // namespace
 
-void LowerManualInterpolation(IR::Program& program, const RuntimeInfo& runtime_info) {
+bool LowerManualInterpolation(IR::Program& program, const RuntimeInfo& runtime_info,
+                              bool try_centroid) {
     std::array<bool, IR::NumParams> lowered{};
     u32 count = 0;
     for (auto* block : program.blocks) {
@@ -246,6 +248,8 @@ void LowerManualInterpolation(IR::Program& program, const RuntimeInfo& runtime_i
     }
     if (count) {
         DeadCodeEliminationPass(program);
+    }
+    if (count && !try_centroid) {
         std::printf("Shader: Pascal centroid interpolation, %u components in %016llx\n", count,
                     static_cast<unsigned long long>(program.info.pgm_hash));
     }
@@ -256,17 +260,27 @@ void LowerManualInterpolation(IR::Program& program, const RuntimeInfo& runtime_i
             if (inst.GetOpcode() != IR::Opcode::GetAttribute) {
                 continue;
             }
-            ASSERT_MSG(inst.Arg(0).Attribute() != IR::Attribute::BaryCoordSmoothCentroid,
+            const auto attr = inst.Arg(0).Attribute();
+            if (try_centroid && (IR::IsBarycentricCoord(attr) ||
+                                 attr == IR::Attribute::BaryCoordPullModel)) {
+                return false;
+            }
+            ASSERT_MSG(attr != IR::Attribute::BaryCoordSmoothCentroid,
                        "Unsupported raw centroid barycentrics in shader {:#x}", program.info.pgm_hash);
-            if (!IR::IsParam(inst.Arg(0).Attribute()) ||
-                inst.Arg(2).U32() < IR::AttributeIndexDeferredVertex) {
+            if (!IR::IsParam(attr) || inst.Arg(2).U32() < IR::AttributeIndexDeferredVertex) {
                 continue;
             }
-            const auto param = u32(inst.Arg(0).Attribute()) - u32(IR::Attribute::Param0);
-            ASSERT_MSG(inst.Arg(2).U32() == IR::AttributeIndexDeferredVertex && !lowered[param],
+            const auto param = u32(attr) - u32(IR::Attribute::Param0);
+            const bool standalone_p0 = inst.Arg(2).U32() == IR::AttributeIndexDeferredVertex &&
+                                       !lowered[param];
+            if (try_centroid && !standalone_p0) {
+                return false;
+            }
+            ASSERT_MSG(standalone_p0,
                        "Unsupported raw vertex interpolation in shader {:#x}", program.info.pgm_hash);
             inst.SetArg(2, IR::Value{0u});
         }
     }
+    return !try_centroid || count != 0;
 }
 } // namespace Shader::Optimization

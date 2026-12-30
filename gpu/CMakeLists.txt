@@ -572,8 +572,17 @@ add_executable(pascal-interp-test EXCLUDE_FROM_ALL ../tests/test_pascal_interpol
 target_include_directories(pascal-interp-test PRIVATE shim shadps4 third_party/gcn/include)
 target_link_libraries(pascal-interp-test PRIVATE bbgpu)
 
+add_executable(amd-inputs-test EXCLUDE_FROM_ALL ../tests/test_amd_inputs.cpp
+    ../tests/test_gpu_runtime_stubs.cpp)
+target_include_directories(amd-inputs-test PRIVATE shim shadps4 third_party/gcn/include)
+target_compile_options(amd-inputs-test PRIVATE -UNDEBUG)
+target_link_libraries(amd-inputs-test PRIVATE bbgpu)
+add_test(NAME test_amd_inputs COMMAND amd-inputs-test)
+add_test(NAME test_amd_simple_inputs COMMAND amd-simple-inputs-test
+    "${CMAKE_CURRENT_BINARY_DIR}/amd-simple-inputs.ini")
+
 if (WIN32)
-    foreach(renderer_test motion-shader-test scene-resolution-test taa-shader-test camera-motion-test pascal-interp-test image-limits-test empty-bindings-test show23-skinning-test)
+    foreach(renderer_test motion-shader-test scene-resolution-test taa-shader-test camera-motion-test pascal-interp-test amd-inputs-test image-limits-test empty-bindings-test show23-skinning-test)
         target_link_libraries(${renderer_test} PRIVATE onecore)
     endforeach()
 endif()

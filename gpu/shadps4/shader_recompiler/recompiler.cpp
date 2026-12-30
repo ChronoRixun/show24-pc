@@ -79,8 +79,36 @@ void EmitControlFlowGraph(IR::Program& program, Pools& pools, Gcn::CFG& cfg,
     program.post_order_blocks = Shader::IR::PostOrder(program.blocks.front());
 }
 
+// A manual component needs P0, P10 and P20 on the same non-flat varying. Address
+// flags alone also match ordinary shaders. SSA must still prove the complete expression.
+static bool HasCentroidCorners(const IR::Program& program, const HwFragmentRuntimeInfo& fs) {
+    if (!fs.addr_flags.persp_centroid_ena) {
+        return false;
+    }
+    std::array<std::array<u8, 4>, IR::NumParams> selectors{};
+    bool complete = false;
+    for (const auto& inst : program.ins_list) {
+        if (inst.opcode != Gcn::Opcode::V_INTERP_MOV_F32) {
+            continue;
+        }
+        const auto attr = inst.control.vintrp.attr;
+        const auto selector = inst.src[0].code;
+        if (attr >= fs.num_inputs || attr >= selectors.size() || selector >= 3 ||
+            fs.inputs[attr].is_flat || fs.inputs[attr].IsDefault()) {
+            return false;
+        }
+        auto& mask = selectors[attr][inst.control.vintrp.chan];
+        mask |= 1u << selector;
+        complete |= mask == 7;
+    }
+    return complete;
+}
+
+static bool TranslateDecoded(IR::Program& program, Pools& pools, RuntimeInfo& runtime_info,
+                             const Profile& profile, bool try_centroid = false);
+
 IR::Program TranslateProgram(const std::span<const u32>& code, Pools& pools, Info& info,
-                             RuntimeInfo& runtime_info, const Profile& profile) {
+                             RuntimeInfo& runtime_info, Profile& module_profile) {
     // Ensure first instruction is expected.
     constexpr u32 token_mov_vcchi = 0xBEEB03FF;
     if (code[0] != token_mov_vcchi) {
@@ -134,6 +162,40 @@ IR::Program TranslateProgram(const std::span<const u32>& code, Pools& pools, Inf
         }
     }
 
+    if (module_profile.simple_inputs_for_centroid &&
+        (module_profile.supports_amd_shader_explicit_vertex_parameter ||
+         module_profile.supports_fragment_shader_barycentric) &&
+        info.sw_stage == SwStage::Fragment && HasCentroidCorners(program, runtime_info.hw.fs)) {
+        auto simple = module_profile;
+        simple.supports_amd_shader_explicit_vertex_parameter = false;
+        simple.supports_fragment_shader_barycentric = false;
+        simple.manual_interpolation_for_mixed_inputs = false;
+        // Only NVIDIA works everything out by hand; without that its values need the integer correction.
+        simple.needs_integer_interpolation_fix |= simple.needs_manual_interpolation;
+        simple.needs_manual_interpolation = false;
+        auto saved_info = info;
+        const auto saved_runtime = runtime_info;
+        if (TranslateDecoded(program, pools, runtime_info, simple, true)) {
+            module_profile = simple;
+            return program;
+        }
+        // An escaping raw operand cannot be represented by simple inputs. Discard
+        // all tentative IR, resource and qualifier state before translating normally.
+        info = std::move(saved_info);
+        runtime_info = saved_runtime;
+        IR::Program retry{info};
+        retry.ins_list = std::move(program.ins_list);
+        retry.centroid_fallback = true;
+        TranslateDecoded(retry, pools, runtime_info, module_profile);
+        return retry;
+    }
+    TranslateDecoded(program, pools, runtime_info, module_profile);
+    return program;
+}
+
+static bool TranslateDecoded(IR::Program& program, Pools& pools, RuntimeInfo& runtime_info,
+                             const Profile& profile, bool try_centroid) {
+    auto& info = program.info;
     // Clear any previous pooled data.
     pools.ReleaseContents();
 
@@ -199,7 +261,9 @@ IR::Program TranslateProgram(const std::span<const u32>& code, Pools& pools, Inf
     if (info.sw_stage == SwStage::Fragment &&
         !profile.supports_amd_shader_explicit_vertex_parameter &&
         !profile.supports_fragment_shader_barycentric) {
-        Shader::Optimization::LowerManualInterpolation(program, runtime_info);
+        if (!Shader::Optimization::LowerManualInterpolation(program, runtime_info, try_centroid)) {
+            return false;
+        }
     }
     if (info.sw_stage == SwStage::Fragment && profile.needs_integer_interpolation_fix) {
         Shader::Optimization::InterpolatedIntegerPass(program);
@@ -207,7 +271,7 @@ IR::Program TranslateProgram(const std::span<const u32>& code, Pools& pools, Inf
     Shader::Optimization::CollectShaderInfoPass(program, profile);
     Shader::IR::DumpProgram(program, info);
 
-    return program;
+    return true;
 }
 
 } // namespace Shader

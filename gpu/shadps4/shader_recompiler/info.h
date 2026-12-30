@@ -154,6 +154,7 @@ struct Info : InfoPersistent {
     bool stores_tess_level_outer{};
     bool stores_tess_level_inner{};
     bool translation_failed{};
+    bool used_mixed_inputs{};
 
     std::array<Interpolation, IR::NumParams> fs_interpolation{};
 

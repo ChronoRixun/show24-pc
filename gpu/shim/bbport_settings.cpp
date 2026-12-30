@@ -283,7 +283,8 @@ SimpleInputsDecision ResolveSimpleInputs(unsigned vendor, int ini, std::string_v
     return {false, "default"};
 }
 
-AmdPaths ResolveAmdPaths(unsigned vendor, std::string_view env, bool khr_available) {
+AmdPaths ResolveAmdPaths(unsigned vendor, std::string_view env, bool khr_available,
+                         bool force_simple) {
     AmdPaths paths;
     std::string_view list = env;
     if (list.empty() && !amd_paths_line.empty()) {
@@ -301,6 +302,8 @@ AmdPaths ResolveAmdPaths(unsigned vendor, std::string_view env, bool khr_availab
         if (first == word.npos) continue;
         word = word.substr(first, word.find_last_not_of(" \t\r") - first + 1);
         if (word == "inputs-simple") paths.inputs_simple = true;
+        else if (word == "inputs-mixed") paths.inputs_mixed = true;
+        else if (word == "inputs-centroid") paths.inputs_centroid = true;
         else if (word == "inputs-khr") paths.inputs_khr = true;
         else if (word == "inputs-rtx") paths.inputs_rtx = true;
         else if (word == "minmax") paths.minmax = true;
@@ -310,7 +313,11 @@ AmdPaths ResolveAmdPaths(unsigned vendor, std::string_view env, bool khr_availab
         else if (word == "as-nvidia") paths.as_nvidia = true;
         else paths.log += " unknown: " + std::string{word};
     }
-    if (paths.inputs_simple) {
+    if (paths.inputs_mixed) paths.log += " inputs-mixed";
+    if (paths.inputs_centroid) paths.log += " inputs-centroid";
+    if (paths.inputs_simple || force_simple) {
+        paths.inputs_mixed = false;
+        paths.inputs_centroid = false;
         paths.inputs_khr = paths.inputs_rtx = false;
     } else if (paths.inputs_khr || paths.inputs_rtx) {
         if (!khr_available) {

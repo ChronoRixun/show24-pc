@@ -157,6 +157,8 @@ struct AmdPaths {
     bool inputs_khr{};
     bool inputs_rtx{};
     bool inputs_simple{};
+    bool inputs_mixed{};
+    bool inputs_centroid{};
     bool minmax{};
     bool cube{};
     bool lod{};
@@ -165,7 +167,8 @@ struct AmdPaths {
     std::string log;
 };
 /// Startup diagnostics. An empty environment value uses the saved line.
-AmdPaths ResolveAmdPaths(unsigned vendor, std::string_view env, bool khr_available);
+AmdPaths ResolveAmdPaths(unsigned vendor, std::string_view env, bool khr_available,
+                         bool force_simple = false);
 bool NeedsFsr4Guard(unsigned vendor, std::string_view device_name, bool accelerated_int8,
                     std::uint64_t device_local_bytes);
 void ConfigureFsr4Guard(unsigned vendor, std::string_view device_name, bool accelerated_int8,

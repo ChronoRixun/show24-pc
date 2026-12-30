@@ -347,7 +347,12 @@ bool Instance::CreateDevice() {
     const bool khr_available = available(VK_KHR_FRAGMENT_SHADER_BARYCENTRIC_EXTENSION_NAME) &&
         feature_chain.get<vk::PhysicalDeviceFragmentShaderBarycentricFeaturesKHR>()
             .fragmentShaderBarycentric;
-    auto paths = BbSettings::ResolveAmdPaths(GetVendorID(), env ? env : "", khr_available);
+    const char* force_pascal_interp = std::getenv("BB_FORCE_PASCAL_INTERP");
+    const auto simple_inputs = BbSettings::ResolveSimpleInputs(
+        GetVendorID(), BbSettings::Get().startup_amd_simple_inputs,
+        force_pascal_interp ? force_pascal_interp : "");
+    auto paths = BbSettings::ResolveAmdPaths(GetVendorID(), env ? env : "", khr_available,
+                                             simple_inputs.enabled);
     const auto optional = [&](const char* name, bool omit) {
         if (!omit) return add_extension(name);
         if (available(name)) paths.log += std::string{" left out "} + name;
@@ -355,10 +360,6 @@ bool Instance::CreateDevice() {
     };
     // Exercise the no-per-vertex-input shader path even on a GPU that supports it.
     // On AMD the menu can choose it too: small black spots on dirt and walls were reported there.
-    const char* force_pascal_interp = std::getenv("BB_FORCE_PASCAL_INTERP");
-    const auto simple_inputs = BbSettings::ResolveSimpleInputs(
-        GetVendorID(), BbSettings::Get().startup_amd_simple_inputs,
-        force_pascal_interp ? force_pascal_interp : "");
     if (simple_inputs.enabled) {
         std::printf("Pixel inputs: per-vertex inputs left out (%s)\n", simple_inputs.source);
     } else if (paths.inputs_simple) {
@@ -369,7 +370,9 @@ bool Instance::CreateDevice() {
         amd_shader_explicit_vertex_parameter =
             optional(VK_AMD_SHADER_EXPLICIT_VERTEX_PARAMETER_EXTENSION_NAME,
                      paths.inputs_khr || paths.inputs_rtx);
-        if (!amd_shader_explicit_vertex_parameter) {
+        if (amd_shader_explicit_vertex_parameter) {
+            mixed_input_interpolation = paths.inputs_mixed;
+        } else {
             fragment_shader_barycentric =
                 add_extension(VK_KHR_FRAGMENT_SHADER_BARYCENTRIC_EXTENSION_NAME);
             mixed_input_interpolation = paths.inputs_khr;
@@ -377,6 +380,7 @@ bool Instance::CreateDevice() {
             if (mixed_input_interpolation) paths.log += " inputs-khr (comparison only)";
             if (rtx_interpolation) paths.log += " inputs-rtx";
         }
+        centroid_inputs = paths.inputs_centroid; // with either extension, so it can be tried on every card
     }
     provoking_vertex = add_extension(VK_EXT_PROVOKING_VERTEX_EXTENSION_NAME);
     shader_stencil_export = add_extension(VK_EXT_SHADER_STENCIL_EXPORT_EXTENSION_NAME);
