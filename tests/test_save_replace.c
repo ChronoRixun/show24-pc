@@ -46,6 +46,9 @@ static ssize_t faulty_write(int h, const void *buffer, size_t size) {
     return write(h, buffer, size);
 #endif
 }
+/* While a new file is held: its copy can't be written, or only half of it. */
+enum { NO_COPY = 1, HALF_A_COPY };
+static void copy_fails(int how) { set_fault(how == HALF_A_COPY ? EIO : ENOSPC, how == HALF_A_COPY, 0, how == HALF_A_COPY ? 1 : how ? 1000000 : 0); }
 /* Ends the process hard at the chosen step, like a crash. */
 static const char *end_at = "";
 static const char *meet_at = ""; /* or something else happens there, once */
@@ -82,17 +85,6 @@ static int faulty_flush(int h) {
 enum { FLUSH_BROKEN = EIO, FLUSH_UNKNOWN = EINVAL, FLUSH_UNKNOWN_TOO = ENOTSUP };
 #endif
 static int write_ms = 300, ready_ms = 7000; /* the test does not wait as long as a game */
-static int no_room; /* the drive can't make a file longer */
-static int faulty_resize(int h, long long size) {
-    struct stat now;
-    if (no_room && !fstat(h, &now) && size > now.st_size) return ENOSPC;
-#ifdef _WIN32
-    return _chsize_s(h, size);
-#else
-    return ftruncate(h, size);
-#endif
-}
-#define save_resize faulty_resize
 #define SAVE_READY_MS ready_ms
 #define SAVE_WRITE_MS write_ms
 #define SAVE_STEP(step) reached(step)
@@ -732,7 +724,6 @@ static void old_one_gone(void) {
     CHECK(opens_for_reading("CARR21") && is("CARR21", 'b', "second") && !left("CARR21", ".ready"));
 }
 /* The new file itself is held for too long: it can get neither name, so the save has failed. */
-/* Written over the old one when the new one is longer, shorter, and when there is no old one; with room and without. */
 static void put_file(const char *path, char letter, long size) {
     FILE *f = fopen(path, "wb");
     NEED(f);
@@ -783,28 +774,33 @@ static void short_name_waits(void) {
         CHECK(!left(save, ".ready") && left(save, ".unused") == (way == 2) && holds(save, FIRST_FILE, way == 2 ? 'c' : 'b'));
     }
 }
-static void other_sizes(void) { /* not "before": WHOLE() has one of its own */
-    static const struct { long old, now; int room; } cases[] = {
-        {40, 200000, 1}, {200000, 40, 1}, {200000, 200000, 1}, {-1, 200000, 1}, {0, 5, 1},
-        {40, 200000, 0}, {200000, 40, 0}, {-1, 200000, 0}};
-    char from[1000], to[1000];
+/* The copy of a new file that is held: other sizes, a full drive, and names that are taken. */
+static void other_sizes(void) {
+    static const long sizes[] = {0, 5, 40, 65535, 65536, 65537, 200000};
+    char from[1000], to[1000], copy[1100], first[1100];
     NEED(!game_saves("CPLY03", 'a', "first"));
     at_file(from, sizeof(from), "CPLY03", "over.new");
     at_file(to, sizeof(to), "CPLY03", "over");
-    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
-        const long old = cases[i].old, now = cases[i].now;
-        const int fits = cases[i].room || now <= old;
-        remove(to);
-        if (old >= 0) put_file(to, 'A', old);
-        put_file(from, 'a', now);
-        no_room = !cases[i].room;
-        const int result = save_write_over(from, to);
-        no_room = 0;
-        CHECK(result == (fits ? 0 : 1) && same_file(from, 'a', now));
-        if (fits) WHOLE(same_file(to, 'a', now));
-        else if (old >= 0) WHOLE(same_file(to, 'A', old));
-        else CHECK(access(to, 0)); /* no empty file in its place */
+    put_file(to, 'A', 77);
+    for (size_t i = 0; i < sizeof(sizes) / sizeof(*sizes); ++i) {
+        put_file(from, 'a', sizes[i]);
+        CHECK(!save_copy(from, to, copy, sizeof(copy)) && same_file(copy, 'a', sizes[i]) && same_file(from, 'a', sizes[i]));
+        WHOLE(same_file(to, 'A', 77));
+        remove(copy);
+        for (int how = NO_COPY; sizes[i] && how <= HALF_A_COPY; ++how) {
+            copy_fails(how);
+            CHECK(save_copy(from, to, copy, sizeof(copy)) && host_presence(copy) == 0);
+            copy_fails(0);
+            WHOLE(same_file(to, 'A', 77));
+        }
     }
+    /* One that is already there is never used for it. All nine taken: no copy. */
+    snprintf(first, sizeof(first), "%s.1.new", to);
+    put_file(first, 'x', 9);
+    CHECK(!save_copy(from, to, copy, sizeof(copy)) && strcmp(copy, first) && same_file(first, 'x', 9));
+    for (int n = 2; n < 10; ++n) { snprintf(copy, sizeof(copy), "%s.%d.new", to, n); put_file(copy, 'x', n); }
+    CHECK(save_copy(from, to, copy, sizeof(copy)) && same_file(first, 'x', 9) && same_file(copy, 'x', 9));
+    for (int n = 1; n < 10; ++n) { snprintf(copy, sizeof(copy), "%s.%d.new", to, n); CHECK(n == 1 || same_file(copy, 'x', n)); remove(copy); }
     remove(from);
     remove(to);
 }
@@ -820,9 +816,9 @@ static void new_one_held(void) {
     ready_ms = 7000;
     let_go(held);
     game_ends(&mounted, "second");
-    CHECK(is("CPLY01", 'b', "second") && !left("CPLY01", ".ready")); /* no name to be had: written into the old one, as it always was */
+    CHECK(is("CPLY01", 'b', "second") && !left("CPLY01", ".ready")); /* no name to be had: a copy of it is used */
     CHECK(!game_saves("CPLY01", 'c', "third") && is("CPLY01", 'c', "third") && !left("CPLY01", ".new"));
-    /* Both held: nothing can be done, the old one stays whole. The new one is held for the whole time, the old one is free. */
+    /* Both held and no room for a copy: nothing can be done, the old one stays whole. The new one is held for the whole time, the old one is free. */
     for (int old_free = 0; old_free < 2; ++old_free) {
         NEED(!mount_save("CPLY01", 2, &mounted));
         const int64_t again = game_opens(&mounted, FIRST_FILE);
@@ -830,7 +826,9 @@ static void new_one_held(void) {
         held = hold("CPLY01", NEW_FILE, FILE_SHARE_READ | FILE_SHARE_WRITE);
         HANDLE both = old_free ? INVALID_HANDLE_VALUE : hold("CPLY01", FIRST_FILE, FILE_SHARE_READ);
         ready_ms = 500;
+        if (!old_free) copy_fails(NO_COPY);
         CHECK(held != INVALID_HANDLE_VALUE && !runtime_file_close((int)again));
+        copy_fails(0);
         ready_ms = 7000;
         let_go(both);
         CHECK(holds("CPLY01", FIRST_FILE, old_free ? 'd' : 'c'));
@@ -858,7 +856,9 @@ static void both_held(void) {
         HANDLE held = hold(save, NEW_FILE, FILE_SHARE_READ | FILE_SHARE_WRITE), old = hold(save, FIRST_FILE, FILE_SHARE_READ);
         NEED(held != INVALID_HANDLE_VALUE && old != INVALID_HANDLE_VALUE);
         ready_ms = 500;
+        copy_fails(NO_COPY);
         CHECK(!runtime_file_close((int)fd));
+        copy_fails(0);
         game_ends(&mounted, "second");
         CHECK(save_told == ERR_INTERNAL && holds(save, FIRST_FILE, 'a') && holds(save, NEW_FILE, 'b'));
         /* That one gets a name of its own beside it, and it is the newer one: the first must never come after it. */
@@ -883,13 +883,45 @@ static HANDLE saves_while_new_one_held(const char *save, char letter, const char
     HANDLE held = hold(save, new_file, FILE_SHARE_READ | FILE_SHARE_WRITE);
     NEED(held != INVALID_HANDLE_VALUE);
     ready_ms = 500;
-    if (breaks_off) set_fault(EIO, 1, 0, 1); /* half of the next write */
+    copy_fails(breaks_off ? HALF_A_COPY : NO_COPY);
     CHECK(!runtime_file_close((int)fd));
-    set_fault(0, 0, 0, 0);
+    copy_fails(0);
     ready_ms = 7000;
     game_ends(&mounted, title);
     CHECK(save_told == ERR_INTERNAL && holds(save, new_file, letter));
     return held;
+}
+/* Old and new one held, but there is room for a copy: that one waits under its .ready name, and the next session finds it,
+ * whatever happened to this one. 0 the same session, 1 a new one, 2 the process ends hard before the copy has its name,
+ * 3 just after that. */
+static void copy_waits(void) {
+    for (int way = 0; way < 4; ++way) {
+        char save[16];
+        snprintf(save, sizeof(save), "COPY0%d", way);
+        NEED(!game_saves(save, 'a', "first"));
+        HANDLE old = hold(save, FIRST_FILE, FILE_SHARE_READ);
+        NEED(old != INVALID_HANDLE_VALUE);
+        if (way >= 2) CHECK(child("copy", way == 2 ? "copied" : "ready", save) == 9);
+        else {
+            MountResult mounted;
+            NEED(!mount_save(save, 2, &mounted));
+            const int64_t fd = game_opens(&mounted, FIRST_FILE);
+            CHECK(!game_writes(fd, 'b', PARTS));
+            HANDLE held = hold(save, NEW_FILE, FILE_SHARE_READ | FILE_SHARE_WRITE);
+            NEED(held != INVALID_HANDLE_VALUE);
+            ready_ms = 500;
+            CHECK(!runtime_file_close((int)fd));
+            ready_ms = 7000;
+            game_ends(&mounted, "second");
+            CHECK(!save_told && waits(save, 'b') && title_is(save, "second"));
+            let_go(held);
+        }
+        WHOLE(holds(save, FIRST_FILE, 'a'));
+        if (way) restart();
+        let_go(old);
+        CHECK(game_reads(save) == (way == 2 ? 'a' : 'b') && !left(save, ".ready") && !left(save, ".unused"));
+        CHECK(!game_saves(save, 'c', "third") && is(save, 'c', "third") && !left(save, ".new") && !left(save, ".ready"));
+    }
 }
 static HANDLE met;
 static void lets_go_and_another_save_is_opened(void) { let_go(met); runtime_file_saves_finish(); }
@@ -907,7 +939,7 @@ static void *another_thread_is_at_it(void *unused) {
 }
 /* An older save must never come after a newer one, and the newest must get its place. 0: the older one is let go while the newer
  * one waits for the old file, and just then another save is opened. 1: the older one has its .ready name and gets its place
- * first. 2: writing over the old file broke off in the middle. 3: somebody takes the new file away. 4: as 1, but the game ends
+ * first. 2: the copy broke off in the middle. 3: somebody takes the new file away. 4: as 1, but the game ends
  * hard: the older one is all the next session may use. 5: as 1, both let go at once, and while the newest is being put in place
  * another thread opens this save. 6: the game is closed while another thread is just at the list: the last chance.
  * 7: as 5, but the other thread is still reading: the newest waits, by the mark the file has now. */
@@ -956,7 +988,7 @@ static void newest_wins(void) {
             NEED(!pthread_join(other, NULL));
         } else if (way == 2) {
             HANDLE held = saves_while_new_one_held(save, 'c', "second", NEW_FILE, 1);
-            CHECK(!holds(save, FIRST_FILE, 'a') && !holds(save, FIRST_FILE, 'c')); /* half */
+            WHOLE(holds(save, FIRST_FILE, 'a')); /* nobody writes into the old one */
             let_go(held);
         } else {
             char path[1000];
@@ -1105,6 +1137,7 @@ static void *child_waits(void *save) {
 static int run_child(const char *what, const char *how, char *save) {
     if (!strcmp(what, "save")) { end_at = how; return game_saves(save, 'b', "second") ? 5 : 0; }
 #ifdef _WIN32
+    if (!strcmp(what, "copy")) { end_at = how; ready_ms = 500; child_waits(save); return 5; }
     if (!strcmp(what, "hold")) {
         const int late = !strcmp(how, "toolate");
         pthread_t game, releaser;
@@ -1137,7 +1170,7 @@ static const struct { const char *name; void (*run)(void); int shows; } tests[] 
     {"other size waits", other_size_waits, SWITCH}, {"hard end while one waits", hard_end_while_one_waits, SWITCH},
     {"next one fails", next_one_fails, SWITCH}, {"closing, new one held", closing_while_new_one_held, SWITCH},
     {"held shortly", held_shortly, SWITCH}, {"held long", held_long, SWITCH}, {"held completely", held_completely, SWITCH}, {"good again", good_again, SWITCH}, {"deleted while one waits", deleted_while_one_waits, SWITCH}, {"holder shares writing", holder_shares_writing, DAMAGE},
-    {"new one held shortly", new_one_held_shortly, SWITCH}, {"new one held", new_one_held, SWITCH}, {"both held", both_held, NEITHER}, {"newest wins", newest_wins, NEITHER}, {"other sizes", other_sizes, NEITHER}, {"short name waits", short_name_waits, NEITHER},
+    {"new one held shortly", new_one_held_shortly, SWITCH}, {"new one held", new_one_held, SWITCH}, {"both held", both_held, NEITHER}, {"copy waits", copy_waits, NEITHER}, {"newest wins", newest_wins, NEITHER}, {"other sizes", other_sizes, NEITHER}, {"short name waits", short_name_waits, NEITHER},
     {"old one gone", old_one_gone, SWITCH}, {"backup restored", backup_restored, SWITCH}, {"two kinds", two_kinds, SWITCH},
     {"left-over locked", left_over_locked, DAMAGE}, {"write-protected", write_protected, DAMAGE}, {"long path", long_path, SWITCH},
 #endif
