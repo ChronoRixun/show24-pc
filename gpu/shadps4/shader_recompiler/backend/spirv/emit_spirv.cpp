@@ -328,6 +328,7 @@ void SetupCapabilities(const Info& info, const Profile& profile, const RuntimeIn
     if (info.hw_stage == HwStage::Fragment) {
         if (profile.supports_amd_shader_explicit_vertex_parameter) {
             ctx.AddExtension("SPV_AMD_shader_explicit_vertex_parameter");
+            ctx.AddCapability(spv::Capability::InterpolationFunction); // for InterpolateAtVertexAMD
         } else if (profile.supports_fragment_shader_barycentric) {
             ctx.AddExtension("SPV_KHR_fragment_shader_barycentric");
             ctx.AddCapability(spv::Capability::FragmentBarycentricKHR);
