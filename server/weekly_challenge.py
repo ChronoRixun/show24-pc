@@ -158,7 +158,9 @@ def take_upload(state, day, batter, params):
         what = 'started' if fresh else 'going on'
     weeks = weeks_of(state)
     weeks[str(number)] = week
-    for old in sorted(weeks, key=lambda key: int(key) if key.isdigit() else 0)[:-KEPT_WEEKS]:
+    # This week stays, also when the PC's clock stands before every week kept so far.
+    others = sorted((key for key in weeks if key != str(number)), key=lambda key: int(key) if key.isdigit() else 0)
+    for old in others[:max(0, len(weeks) - KEPT_WEEKS)]:
         del weeks[old]
     return what
 

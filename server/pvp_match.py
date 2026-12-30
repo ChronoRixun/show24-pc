@@ -423,6 +423,12 @@ def match_result(success, match_id, values, result_id, rows, session):
     return bytes(out + session)
 
 
+def no_match(address, port, ticket, build='0100'):
+    """The failed olChallengeMatchResult that ends a search, for a server without online play."""
+    empty = bytes(16)
+    return match_result(False, 0, (0,) * 5, empty, (), descriptor(endpoint(address, port), empty, ticket, build=build))
+
+
 def pseudonym(game_id, role):
     """A stable opponent id for the row, derived from the pairing game: never the shared local id."""
     value = int.from_bytes(hashlib.sha256(f'{game_id}:{role}'.encode()).digest()[:8], 'little')

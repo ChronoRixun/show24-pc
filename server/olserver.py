@@ -795,6 +795,7 @@ STATE_READ_PAUSE = 0.05
 
 # Reloaded reply code uses the running server's module, because that one may hold an unsaved change.
 progress_file = globals().get('_INHERITED_PROGRESS') or load_adjacent('progress_file')
+dd_squads = load_adjacent('dd_squads')
 StateUnreadable = progress_file.StateUnreadable
 UNSAVED_RETRY = 5.0         # seconds between tries to write a change that could not be saved
 UNSAVED_LAST_WAIT = 3.0     # the same when the server ends; stop_service has this much time left
@@ -4176,7 +4177,7 @@ def pick_squad(pool=None):
 # code]; the other groups are card ids. Made once from pick_squad(), then changed by
 # arena_squad.assign_player {item_mlb_player_id, slot, type}, arena_squad.swap_player {slot_from,
 # slot_to, type1, type2} and arena_squad.swap_position {slot_from, slot_to}.
-# GUESS, not yet seen: slot is the place's index from 0 within its group, in the order we list it.
+# slot is the place's index from 0 within its group, in the order we list it (seen in the game 2026-12-30).
 GROUPS = ('starters', 'lineup', 'bench', 'relief')
 
 
@@ -4231,6 +4232,77 @@ def squad_ids(sq):
     return [e[0] for e in sq.get('lineup', [])] + sq.get('bench', []) + sq.get('starters', []) + sq.get('relief', [])
 
 
+def saved_squads(state, default=None):
+    return dd_squads.Squads(state, default, dd_roster_ids)
+
+
+def save_squad_change(state, changed=None):
+    damaged = saved_squads(state).damaged
+    if changed is None:
+        changed = state
+    if damaged:
+        changed.setdefault('saved_squads_damaged', state['saved_squads'])
+        if changed is state:
+            del changed['saved_squads']
+    save_state(changed)
+    if damaged:
+        progress_file._say('DD: damaged saved squads set aside. Recovered the active lineup.')
+
+
+def squad_menu(state, squad):
+    squads = saved_squads(state, squad)
+    rows = ET.Element('squads', active=str(squads.active), has_curr_szn_squad='0')
+    for index, slot in enumerate(squads.slots):
+        roster = current_squad(active_saved_squad(slot))
+        everyone = [card for group in roster for card in group]
+        ovr = sum(card['ovr'] for card in everyone) // max(1, len(everyone))
+        mini_node(rows, 'squad', id=index, index=index, name=squads.name(index), ovr=ovr,
+                  is_active=int(index == squads.active), is_season_squad=0, season_name='')
+    options = ET.Element('squad_options')
+    existing = ET.SubElement(options, 'existing')
+    new = ET.SubElement(options, 'new')
+    # The game's own numbers, read off its page: 0 best season squad, 1 best squad, 2 copy, 3 rename, 4 delete
+    # (at once, without a question), 5 new season squad, 6 new squad.
+    room, several = len(squads.slots) < dd_squads.LIMIT, len(squads.slots) > 1
+    for number, offered in ((1, True), (2, room), (3, True), (4, several)):
+        if offered:
+            mini_node(existing, 'opt', type=number)
+    if room:
+        mini_node(new, 'opt', type=6)
+    return mini_xml(rows) + mini_xml(options)
+
+
+def manage_squad(name, params):
+    """A rejected action returns the current lineup with success status. The page uses bail_screen."""
+    state = load_state()
+    roster = active_saved_squad(state) or default_squad(playable_cards(state))
+
+    def best(pool):
+        squad = default_squad(sorted(pool, key=lambda card: -card['ovr']))
+        dd_roster_ids(squad)
+        return squad
+
+    try:
+        query = json.loads(params or '{}')
+        if not isinstance(query, dict) or not state.get('arena_team'):
+            raise ValueError('Missing squad or team')
+        if 'arena_team_id' in query and str(query.pop('arena_team_id')) != str(DD_TEAM_ID):
+            raise ValueError('Unknown team')
+        squads = saved_squads(state, state.get('squad') or default_squad(cards(state)))
+        changed = squads.apply(state, name.split('.')[1], query, lambda: best(cards(state)),
+                               lambda: (squad_storage_key(), best(playable_cards(state))))
+        # A squad with a hole is still the player's: a card can be gone, or from an import this PC doesn't have.
+        reply = main_lineup_reply(changed, active_saved_squad(changed))
+        if not reply:
+            raise ValueError('Missing lineup')
+        ET.fromstring(reply)
+    except (KeyError, TypeError, ValueError, ET.ParseError):
+        return envelope(main_lineup_reply(state, roster) or '<response><arena_lineups/></response>'), 'squad unchanged'
+    if changed != state:
+        save_squad_change(state, changed)
+    return envelope(reply), 'squad saved'
+
+
 def _place(sq, group, slot):
     places = sq.get(group, [])
     return places if 0 <= slot < len(places) else None
@@ -4268,7 +4340,7 @@ def squad_assign(params):
     owned_ids = {c['item_id'] for c in playable_cards(state) if c['quantity'] > 0}
     if assign_squad_slot(sq, params_of(params), owned_ids=owned_ids):
         state[squad_storage_key()] = sq
-        save_state(state)
+        save_squad_change(state)
     return view_lineup(params)
 
 
@@ -4287,7 +4359,9 @@ def swap_squad_slots(sq, q):
                 places[i][0] = v
             else:
                 places[i] = v
-        if g1 == g2 == 'lineup' and 'type1' not in q:      # swap_position: two batting order places trade
+        if g1 == g2 == 'lineup' and 'type1' not in q:      # swap_position, the page with the field: two positions trade
+            p1[a][1], p1[b][1] = p1[b][1], p1[a][1]
+        elif g1 == g2 == 'lineup':      # swap_player, the page with the batting order: two places in it trade
             p1[a], p1[b] = p1[b], p1[a]
         else:
             x, y = get(g1, p1, a), get(g2, p2, b)
@@ -4303,7 +4377,7 @@ def squad_swap(params):
     sq = deepcopy(squad_state(state))
     if swap_squad_slots(sq, params_of(params)):
         state[squad_storage_key()] = sq
-        save_state(state)
+        save_squad_change(state)
     return view_lineup(params)
 
 
@@ -4443,6 +4517,7 @@ def rarity_counts(params, squad=None, team=None, *, inventory=None):
     # closers (INFERENCE: the game's usual order SP, RP, CP, C ... DH). SQUADS: active (from 0),
     # has_curr_szn_squad, SQUAD rows with name, ovr, is_active, is_season_squad, season_name.
     # SQUAD_OPTIONS.EXISTING / NEW must both exist: an IF_Q_ELSE_INT reads OPT.VCOUNT of both.
+    # Only regular DD has named slots. The other modes supply a roster and keep their own single row.
     rows = []
     pool = playable_cards() if inventory is None else inventory
     for i, pos in enumerate(POSAMT_ORDER):
@@ -4451,7 +4526,15 @@ def rarity_counts(params, squad=None, team=None, *, inventory=None):
             if (c.get('is_hitter') if pos == 'DH' else c['display_position'] == pos):
                 amounts[RARITY_ID.get(c['rarity'], 0)] += 1
         rows.append('<position id="%d">%s</position>' % (i, ''.join('<rarity id="%d" amount="%d"/>' % (k, n) for k, n in enumerate(amounts))))
-    if team is None:
+    if squad is None and team is None:
+        query = params_of(params)
+        state = load_state()
+        if (isinstance(query, dict) and str(query.get('squad_type', 0)) == '0'
+                and not mini_scoped(query) and 'mini_squad_id' not in query):
+            return '<response><counts>%s</counts>%s</response>' % (
+                ''.join(rows), squad_menu(state, squad_state(state)))
+        team = state.get('arena_team', {})
+    elif team is None:
         team = load_state().get('arena_team', {})
     everyone = [c for group in current_squad(squad) for c in group]
     ovr = sum(c['ovr'] for c in everyone) // max(1, len(everyone))
@@ -4476,9 +4559,13 @@ def squad_stats(hitters, pitchers):
 
 
 def view_lineup(params):
-    squad = current_squad()
-    state = load_state()
-    return lineup_reply(squad, state.get('arena_team', {}), captains=captain_report(squad, state),
+    return main_lineup_reply(load_state())
+
+
+def main_lineup_reply(state, saved=None):
+    squad = current_squad(saved)
+    slots = saved_squads(state)
+    return lineup_reply(squad, {'name': slots.name(slots.active)}, captains=captain_report(squad, state),
                         parallels=owned_parallel_levels(state))
 
 
@@ -4513,7 +4600,7 @@ def lineup_reply(squad, team, *, mini=False, captains=None, parallels=None, part
     inner = ('<arena_lineups name="%s" is_dd="1" is_season_squad="0" has_ineligible_set="0" has_dh="%d" capt_pos="%d" capt_pit="%d" '
              'num_wild_cards="0" wild_cards_used="0" curr_season_eligible="1">'
              '<season name="Season 1" short_name="1"/><stats ovr="%d" %s/><lineup>%s</lineup><bench>%s</bench><starters>%s</starters><relief>%s</relief>'
-             '</arena_lineups>' % (escape_mini_attr(team.get('name', 'Squad 1')) if mini else team.get('name', 'Squad 1'),
+             '</arena_lineups>' % (escape_mini_attr(team.get('name', 'Squad 1')),
                                    int(bool(dh) or not partial), picked['position'], picked['pitcher'], ovr,
                                    squad_stats(lineup + dh, starters + relief), rows(order, 'lineup'), rows(bench, 'bench'),
                                    rows(starters, 'starters'), rows(relief, 'relief')))
@@ -4744,7 +4831,7 @@ def assign_captain(params):
         kind = captain_kind(c)
         saved[kind] = 0 if saved[kind] == item_id else item_id
     state[squad_storage_key('captains')] = saved
-    save_state(state)
+    save_squad_change(state)
     return envelope(view_lineup(params) or '<response/>'), 'made'
 
 
@@ -7596,7 +7683,9 @@ def player_collection(query, *, search=False):
         start = page * COLLECTION_PAGE_SIZE
         owned = owned[start:start + COLLECTION_PAGE_SIZE]
     parallels = owned_parallel_levels(state, owned)
+    used = regular_squad_cards(state)
     items = ''.join('<item %s/>' % card_attrs(c, parallels=parallels, type_id=0, order=i + 1, seq_level=0,
+                                             in_squad=int(c['item_id'] in used),
                                              is_live_set=0, **{'captain': 0, 'captained': 0, **captain_flags(c)})
                     for i, c in enumerate(owned))
     body = '<items count="%d" total="%d" page="%d" pages="%d" items_collected="%d" items_total="%d">%s</items>' % (
@@ -10476,10 +10565,10 @@ def active_weekly_art():
                 entry, batter, pitcher = chosen
                 requests.append((weekly_challenge.picture_name(day), weekly_challenge.last_name(pitcher),
                                  weekly_challenge.last_name(batter), tuple((b['name'], b['points']) for b in entry['bonuses'])))
-    except Exception as error:
+        return weekly_art(tuple(str(folder) for folder in (LAYOUT.update, LAYOUT.base) if folder), tuple(requests))
+    except Exception as error:      # the list of pictures belongs to the sign-in and to the roster download, too
         print(f'weekly challenge: no pictures ({type(error).__name__}: {error})', file=sys.stderr)
-        requests = []
-    return weekly_art(tuple(str(folder) for folder in (LAYOUT.update, LAYOUT.base) if folder), tuple(requests))
+        return {'entries': [], 'files': {}, 'names': set()}
 
 
 def weekly_name():
@@ -11636,8 +11725,18 @@ def exchange_card_number(value):
     return int(text) if re.fullmatch(r'[0-9]{1,10}', text) else 0
 
 
+def regular_squad_cards(state):
+    slots = saved_squads(state)
+    used = {exchange_card_number(item) for item in squad_ids(state.get('squad') or default_squad(cards(state)))}
+    for roster in slots.inactive_rosters():
+        used.update(squad_ids(roster))
+    if 'saved_squads' in state:
+        used.update(squad_ids(state.get('unlocked_squad') or {}))
+    return used
+
+
 def exchange_protected_cards(state):
-    protected = set()
+    protected = regular_squad_cards(state)
 
     def visit(node):
         if isinstance(node, dict):
@@ -11657,7 +11756,6 @@ def exchange_protected_cards(state):
             for child in node:
                 visit(child)
 
-    visit(state.get('squad') or default_squad(cards(state)))
     for key in ('mini_season', 'mini_season_parked', 'mini_season_archive', 'conquest', 'showdown'):
         visit(state.get(key))
     return protected
@@ -12914,8 +13012,7 @@ def conquest_reply(name, params, game_data):
         elif name == 'arena_squad.content_season_check':
             if mini_scoped(q):
                 return None
-            inner = ('<response><info current_szn="1" is_squad_eligible="1"/>'
-                     '<squads><squad index="0" name="My Squad" is_szn_squad="1"/></squads></response>')
+            inner = squad_check_xml(state, 1, 1)
         else:
             conquest_check(run)
             if conquest_upgrade(state, run) or conquest_reconcile_completion(run, run['claimed']):
@@ -12989,6 +13086,27 @@ def conquest_transport_reply(cache, req, mode, game_data):
     # IDs are scoped to the service connection. Preserve the original ACK even when
     # a retry arrives after the next view (and the next legal mutation is identical).
     name = req['name']
+    previous = cache.pop('last_delete', None)
+    if name in dd_squads.EDITS:
+        key = (req['id'], name, req['params'])
+        if key in cache:
+            if name == 'arena_squad.delete' and previous:
+                cache['last_delete'] = previous
+            return cache[key]
+        # Some retries get a new service number. Only collapse adjacent deletes, and
+        # only briefly: two deliberate presses of a tab arrow must still move twice.
+        if name == 'arena_squad.delete':
+            query = params_of(req['params'])
+            index = str(query.get('squad_index')) if isinstance(query, dict) else None
+            if previous and previous[0] == index and time.monotonic() - previous[1] < 4:
+                cache['last_delete'] = previous
+                cache[key] = previous[2]
+                return previous[2]
+        result = reply_body(name, mode, req['params'], game_data)
+        cache[key] = result
+        if name == 'arena_squad.delete' and result[1] == 'squad saved':
+            cache['last_delete'] = (index, time.monotonic(), result)
+        return result
     if name in ('singles_mission.view_teams', 'singles_mission.score_post', 'raids.start_node'):
         key = (req['id'], name, req['params'])
         if key in cache:
@@ -13028,6 +13146,10 @@ def reply_body(name, mode, params='', game_data=None):
     mini = mini_reply(name, params, game_data)
     if mini is not None:
         return mini
+    if name in dd_squads.ACTIONS:
+        query = params_of(params)
+        if not isinstance(query, dict) or str(query.get('squad_type', 0)) == '0':       # other modes as before
+            return manage_squad(name, params)
     if name == 'raids.start_node':
         moment_start = program_moment_start(params)
         if moment_start is not None:
@@ -13469,11 +13591,18 @@ def ranked_squad_check():
         eligible = 0
     else:
         eligible = 1
+    return squad_check_xml(load_state() if eligible else {}, RANKED_SEASON_TAG, eligible)
+
+
+def squad_check_xml(state, season, eligible):
     response = ET.Element('response')
-    mini_node(response, 'info', current_szn=RANKED_SEASON_TAG, is_squad_eligible=eligible)
+    mini_node(response, 'info', current_szn=season, is_squad_eligible=eligible)
     squads = ET.SubElement(response, 'squads')
     if eligible:
-        mini_node(squads, 'squad', index=0, name='My Squad', is_szn_squad=1)
+        slots = saved_squads(state)
+        index = slots.active
+        name = slots.name(index) if 'saved_squads' in state else 'My Squad'
+        mini_node(squads, 'squad', index=index, name=name, is_szn_squad=1)
     return mini_xml(response)
 
 
@@ -15747,6 +15876,23 @@ def br_reply(name, q, *, pending=(), in_match=False):
         return br_refuse(str(error) if isinstance(error, ValueError) else 'A drafted card left the card catalogue.')
 
 
+BR_OFFLINE = 'Battle Royale needs online play, which is off.'
+
+
+def br_offline_reply(name, q):
+    """Battle Royale without online play, or None for other requests. The ordinary lineup has no draft_state;
+    the game read that as round 0 of a draft and opened an empty draft page. -1 is "no entry": the game's own
+    entry page. Everything after it is refused with a reason."""
+    if not isinstance(q, dict):
+        return None
+    squad = name in BR_SQUAD_REQUESTS and str(q.get('squad_type')) == str(BR_SQUAD_TYPE)
+    if squad and name == 'arena_squad.view_lineup':
+        return envelope(mini_xml(br_lineup(0, {}))), 'DD Battle Royale: online play is off, no entry'
+    if name.startswith('arena_gauntlet.') or name in BR_RUN_REQUESTS or squad and name != 'arena_team.view':
+        return br_refuse(BR_OFFLINE)
+    return None
+
+
 def br_team_flags(xml, br, run):
     """Show 23 sends br_free="1" on the Battle Royale team (ARENA_MY_TEAM.br_free switches a 2-state widget)
     and the run record as br_wins / br_losses."""
@@ -16295,6 +16441,10 @@ async def _handle(reader, writer, log, opts, cid):
                 try:
                     paired = ((envelope(), 'DD Casual: result via ScoreInfo') if dd_upload else
                               pvp_service_reply(req, matcher, control) if matcher else None)
+                    if paired is None and (matcher is None or getattr(matcher.cfg, 'br', None) is None):
+                        paired = br_offline_reply(req['name'], params_of(req['params']))
+                    if paired is not None:
+                        conquest_receipts.pop('last_delete', None)
                     text, kind = (paired if paired is not None
                                   else conquest_transport_reply(conquest_receipts, req, opts['reply'], game_data))
                 except Exception as e:      # a reply that cannot be made must not end the connection
@@ -16341,6 +16491,14 @@ async def _handle(reader, writer, log, opts, cid):
                     log(f'[c{cid}] <- olClientPong {body.hex()}')
             elif matcher and name == 'olChallengeRequestMatchH2H' and control is None:
                 await matcher.on_request(body)
+            elif matcher is None and name == 'olChallengeRequestMatchH2H':
+                # Online play off. Unanswered, "Searching for opponent" stayed on the screen for good. The same
+                # failed result ends a search that online play has to refuse.
+                import pvp_match
+                log(f'[c{cid}] <- {name}: {len(body)} bytes')
+                await send(frame('olChallengeMatchResult', pvp_match.no_match(
+                    ADDRESS, PORT, bytes(session_ticket(Writer()).b), GAME_BUILD)),
+                           'olChallengeMatchResult (no opponent, online play is off)')
             elif matcher and name == 'olChallengeRequestMatchInvite' and control is None:
                 await matcher.on_invite(body)
             elif matcher and name == 'olChatMessage' and control is None:
