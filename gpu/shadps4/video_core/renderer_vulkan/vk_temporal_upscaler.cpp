@@ -442,7 +442,7 @@ bool TemporalUpscaler::OnFrameStart() {
         render_height = scene_targets.Size().height;
         // Native AA (the only mode of this game) runs at the game's size on the HDR scene color:
         // make the FSR 3 context for it now, behind the menus, instead of at the first 3D scene.
-        if (!precreate_started && enabled && !std::getenv("BB_NO_PRECREATE")) {
+        if (!precreate_started && enabled && settings.upscaler_usable && !std::getenv("BB_NO_PRECREATE")) {
             StartContextPrecreate(render_width, render_height, render_width, render_height, true,
                                   upscaler == BbSettings::UpscalerFsr3);
         }
