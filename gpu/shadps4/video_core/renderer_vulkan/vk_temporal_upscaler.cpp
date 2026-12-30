@@ -266,6 +266,11 @@ TemporalUpscaler::TemporalUpscaler(const Instance& instance_, Scheduler& schedul
                         frame_gen_ps);
         }
     }
+    const char* render_res = std::getenv("BB_RENDER_RES");
+    BbSettings::Get().upscaler_usable =
+        enabled && (camera_motion.ViewProjectionMode() || camera_motion.VelocityMode() ||
+                    std::getenv("BB_UPSCALE_BEFORE_CS") || (render_res && render_res[0]));
+    BbSettings::Get().frame_gen_usable = frame_gen_ps || camera_motion.VelocityMode();
     if (const char* res = std::getenv("BB_OUTPUT_RES")) {
         u32 w = 0, h = 0;
         if (std::sscanf(res, "%ux%u", &w, &h) == 2 && w && h) {
@@ -429,7 +434,8 @@ bool TemporalUpscaler::OnFrameStart() {
         // BB_RENDER_SCALE (spatial FSR 1, SceneTargets::UpscaleColors) wins over the presets.
         scene_targets.SetSize(SceneResolution::SpatialScaling()
                                   ? SceneResolution::SpatialSize()
-                              : active && preset ? SceneResolution::ForPreset(
+                              : active && preset && settings.upscaler_usable
+                                  ? SceneResolution::ForPreset(
                                                          preset, {target_width, target_height})
                                                    : SceneResolution::Size{});
         render_width = scene_targets.Size().width;
@@ -450,6 +456,7 @@ bool TemporalUpscaler::OnFrameStart() {
     applied_upscaler = upscaler;
     last_active = active;
     last_jitter = jitter_on;
+    BbSettings::Get().upscaler_running = dispatched_last_frame;
     dispatched_last_frame = false;
 
     // The display pass of an upscaled frame reads the upscaled UI image.

@@ -104,6 +104,9 @@ struct Values {
     std::atomic<int> amd_simple_inputs{-1};
     /// Show 24: prepare the stadium light step by step (src/runtime_light_spread.c). On restart.
     std::atomic<bool> light_spread{false};
+    /// Set by the renderer. Whether this game and start give the upscaler and frame generation what they need,
+    /// and whether the last frame really went through the upscaler: the settings alone say neither.
+    std::atomic<bool> upscaler_usable{false}, upscaler_running{false}, frame_gen_usable{false};
     /// Why FSR 4 cannot run (assets, device features), or null. Set by the renderer.
     std::atomic<const char*> fsr4_problem{nullptr};
     std::atomic<bool> fsr4_supported{false}, fsr411_supported{false};

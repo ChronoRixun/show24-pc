@@ -283,6 +283,11 @@ void Menu() {
                 frame_ms_avg);
 
     ImGui::SeparatorText("Temporal upscaler");
+    if (!s.upscaler_usable) {
+        ImGui::TextWrapped("These settings don't work in this version. The game draws at 1920 x 1080 and "
+                           "smooths edges itself.");
+    }
+    ImGui::BeginDisabled(!s.upscaler_usable);
     static const char* upscalers[] = {"Off", "FSR 3.1", "FSR 4 (INT8)", "FSR 4.1.1 (INT8)",
                                      "TAA (native anti-aliasing)", "DLSS (NVIDIA RTX)", "XeSS (Intel)"};
     int upscaler = s.upscaler;
@@ -304,7 +309,7 @@ void Menu() {
         }
         ImGui::EndCombo();
     }
-    if (const char* warning = BbSettings::Fsr4GuardWarning()) {
+    if (const char* warning = BbSettings::Fsr4GuardWarning(); warning && s.upscaler_usable) {
         ImGui::PushTextWrapPos();
         ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "%s", warning);
         ImGui::PopTextWrapPos();
@@ -429,8 +434,13 @@ void Menu() {
              "as still, which causes trails.");
     }
     ImGui::EndDisabled(); // upscaler off
+    ImGui::EndDisabled(); // nothing to do in this version
 
     ImGui::SeparatorText("Frame generation");
+    if (!s.frame_gen_usable) {
+        ImGui::TextWrapped("Frame generation doesn't work in this version.");
+    }
+    ImGui::BeginDisabled(!s.frame_gen_usable);
     static const char* frame_gens[] = {"Off", "FSR 3 (any GPU)",
                                        "DLSS (NVIDIA RTX 40/50)"};
     const int frame_gen = s.frame_gen;
@@ -462,8 +472,13 @@ void Menu() {
     if (const char* problem = s.frame_gen_problem.load()) {
         ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.3f, 1.0f), "%s", problem);
     }
+    ImGui::EndDisabled(); // nothing to do in this version
 
     ImGui::SeparatorText("Output resolution");
+    if (!s.upscaler_usable) {
+        ImGui::TextWrapped("Output resolution doesn't work in this version. The picture is fitted to your window.");
+    }
+    ImGui::BeginDisabled(!s.upscaler_usable);
     static const char* outputs[] = {"1280 x 720", "1920 x 1080", "2560 x 1440", "3840 x 2160"};
     int output = s.output_res;
     if (ImGui::BeginCombo("Output resolution", outputs[output])) {
@@ -496,6 +511,7 @@ void Menu() {
          "stays at 1080p, noticeably slower on the Steam Deck and older GPUs. "
          "Off: everything renders at the preset's size, changes need a restart. Auto turns "
          "it on for strong discrete GPUs. Applies after restarting the game.");
+    ImGui::EndDisabled(); // nothing to do in this version
 
     ImGui::SeparatorText("Display");
     static constexpr struct {
@@ -794,7 +810,8 @@ void FpsCounter() {
     const auto& s = BbSettings::Get();
     ImGui::Text("%.0f FPS  %.1f ms  %s", frame_ms_avg > 0.0f ? 1000.0f / frame_ms_avg : 0.0f,
                 frame_ms_avg,
-                s.upscaler == BbSettings::UpscalerFsr3   ? "FSR 3.1"
+                !s.upscaler_running                      ? ""
+                : s.upscaler == BbSettings::UpscalerFsr3 ? "FSR 3.1"
                 : s.upscaler == BbSettings::UpscalerFsr4 ? "FSR 4"
                 : s.upscaler == BbSettings::UpscalerFsr411 ? "FSR 4.1.1"
                 : s.upscaler == BbSettings::UpscalerTaa ? "TAA"
