@@ -465,6 +465,8 @@ void PipelineCache::WarmUpThread() {
         db.FinishPreload();
         compatible = false;
     } else if (profile_data.empty()) {
+        // Nobody knows which card or build made what lies here without a profile. A new folder is empty anyway.
+        db.Clear();
         db.FinishPreload();
         write_profile();
         compatible = false;
