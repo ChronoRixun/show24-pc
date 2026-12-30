@@ -247,11 +247,17 @@ static inline int save_replace_begin(const char *path, int flags, SaveReplace **
     SaveReplace *r = malloc(sizeof(*r));
     if (!r) return ENOMEM;
     snprintf(r->target, sizeof(r->target), "%s", path);
-    for (int n = 0; n < 10; ++n) { /* what is left over can be held by another program, too */
+    int n = 0;
+    for (; n < 10; ++n) { /* what is left over can be held by another program, too */
         if (n) snprintf(r->temp, sizeof(r->temp), "%s.%d.new", path, n);
         else snprintf(r->temp, sizeof(r->temp), "%s.new", path);
         if (there > 0 && !save_waiting_new(r->temp)) remove(r->temp);
         if (!host_presence(r->temp)) break;
+    }
+    if (n == 10) { /* one of them may be the only copy of a finished save: none is emptied */
+        printf("Runtime: %s can't be saved, ten new ones beside it are all in use\n", path);
+        free(r);
+        return EACCES;
     }
     *out = r;
     return 0;
@@ -288,41 +294,39 @@ static inline int save_keep(const char *temp, const char *ready) {
     return host_rename(temp, ready, 1);
 #endif
 }
-/* The last way, when the new file can't be given another name at all: its content goes into the old one, as it always did.
- * First the room for it, then the content, so that a full drive changes nothing. 0: done. 1: nothing was changed. -1: it broke
- * off in the middle. If there was no old one, nothing empty or half is left in its place. */
-#ifdef save_resize
-#elif defined(_WIN32)
-#define save_resize(h, size) _chsize_s(h, size)
-#else
-#define save_resize(h, size) ftruncate(h, size)
-#endif
 #ifndef O_BINARY
 #define O_BINARY 0
 #endif
-static inline int save_write_over(const char *temp, const char *target) {
-    struct stat now, before;
-    const int had = host_presence(target) != 0; /* can't tell: then it counts as there, and nothing is deleted */
-    const int from = open(temp, O_RDONLY | O_BINARY), to = from < 0 ? -1 : open(target, O_RDWR | O_CREAT | O_BINARY, 0666);
-    int result = 1;
-    if (to >= 0 && !fstat(from, &now) && !fstat(to, &before)) {
-        if (now.st_size > before.st_size && save_resize(to, now.st_size)) (void)!save_resize(to, before.st_size);
-        else {
-            static _Thread_local char part[65536];
-            long long left = now.st_size;
-            result = -1;
-            while (left > 0) {
-                const int n = (int)read(from, part, sizeof(part));
-                if (n <= 0 || write(to, part, (unsigned)n) != n) break;
-                left -= n;
-            }
-            if (!left && !save_resize(to, now.st_size) && !save_flush(to)) result = 0;
-        }
+/* The new file can't be given another name at all, because somebody holds it: a second one with the same content, which
+ * nobody holds, takes its way. The old one is never written into: if that broke off, neither would be whole. 0: copy is
+ * complete and on the drive. -1: there is none. */
+static inline int save_copy(const char *temp, const char *target, char *copy, size_t size) {
+    const int from = open(temp, O_RDONLY | O_BINARY);
+    int to = -1, n, failed = 1;
+    for (int i = 1; from >= 0 && to < 0 && i < 10; ++i) {
+        if ((size_t)snprintf(copy, size, "%s.%d.new", target, i) >= size) break;
+        to = open(copy, O_WRONLY | O_CREAT | O_EXCL | O_BINARY, 0666); /* never one that is there */
     }
-    if (to >= 0 && close(to) && !result) result = -1;
+    if (to >= 0) {
+        static _Thread_local char part[65536];
+        while ((n = (int)read(from, part, sizeof(part))) > 0 && write(to, part, (unsigned)n) == n) {}
+        failed = n != 0 || save_flush(to);
+        if (close(to)) failed = 1;
+        if (failed) remove(copy);
+    }
     if (from >= 0) close(from);
-    if (to >= 0 && result && !had) remove(target);
-    return result;
+    return failed ? -1 : 0;
+}
+/* A complete new file gets its place, by way of its .ready name if it can have one. 0: in place. 1: it waits. -1: it can't
+ * be given another name. patient: a second for that, or as long as closing can wait. */
+static inline int save_place(const char *temp, const char *target, const char *ready, int patient) {
+    if (*ready && !(patient ? save_keep(temp, ready) : host_rename(temp, ready, HOST_TRIES))) { /* an earlier one that waited for the same old file goes with that */
+        SAVE_STEP("ready");
+        if (!host_rename(ready, target, HOST_TRIES)) return 0;
+        save_waiting_note(target, ready, "");
+        return 1;
+    }
+    return host_rename(temp, target, HOST_TRIES) ? -1 : 0; /* the path is too long for that name */
 }
 /* Closes h and frees r. No lock may be held: this waits up to a second for the old file, and longer for the new one.
  * 0: the new file is in place. 1: it is complete and waits. -1: the old one stays, the new one is gone. */
@@ -330,30 +334,25 @@ static inline int save_replace_end(SaveReplace *r, int h, int failed) {
     if (!failed && save_flush(h)) failed = 1;
     if (close(h)) failed = 1;
     SAVE_STEP("flushed");
-    char ready[1080], mark[SAVE_MARK + 1];
+    char ready[1080] = "", copy[1100], mark[SAVE_MARK + 1];
     if (!failed) save_waiting_older(r->target); /* before the old file is looked at, and before anything waits */
-    const int named = !failed && save_mark(r->target, mark);
-    if (named) snprintf(ready, sizeof(ready), "%s.%s.ready", r->target, mark);
-    int result = -1;
-    if (named && !save_keep(r->temp, ready)) { /* an earlier one that waited for the same old file goes with that */
-        SAVE_STEP("ready");
-        result = host_rename(ready, r->target, HOST_TRIES) ? 1 : 0;
-        if (result) save_waiting_note(r->target, ready, "");
-    } else if (!failed && !host_rename(r->temp, r->target, HOST_TRIES)) result = 0; /* the path is too long for that name */
-    else {
-        const int over = failed ? 1 : save_write_over(r->temp, r->target);
-        if (failed || !over) remove(r->temp);
+    if (!failed && save_mark(r->target, mark)) snprintf(ready, sizeof(ready), "%s.%s.ready", r->target, mark);
+    int result = failed ? -1 : save_place(r->temp, r->target, ready, 1);
+    if (failed) remove(r->temp);
+    else if (result < 0 && !save_copy(r->temp, r->target, copy, sizeof(copy))) {
+        SAVE_STEP("copied");
+        result = save_place(copy, r->target, ready, 0);
+        if (result < 0) remove(copy);
         else {
-            if (host_presence(r->temp)) {
-                printf("Runtime: a finished save could not be put in place; it stays beside the old one (%s)\n", r->temp);
-                save_waiting_note(r->target, "", r->temp); /* tried again when a save is opened or left, and at the end */
-            } else printf("Runtime: another program has taken a finished save away (%s)\n", r->temp);
+            remove(r->temp); /* if it can't be: it goes with a later save */
+            printf("Runtime: another program holds the new file; a copy of it is used\n");
         }
-        if (!over) {
-            if (named) remove(ready);
-            printf("Runtime: the new file is held by another program; its content was written over the old one\n");
-            result = 0;
-        }
+    }
+    if (!failed && result < 0) {
+        if (host_presence(r->temp)) {
+            printf("Runtime: a finished save could not be put in place; it stays beside the old one (%s)\n", r->temp);
+            save_waiting_note(r->target, "", r->temp); /* tried again when a save is opened or left, and at the end */
+        } else printf("Runtime: another program has taken a finished save away (%s)\n", r->temp);
     }
     if (!result) SAVE_STEP("renamed");
     free(r);

@@ -1376,7 +1376,7 @@ static int64_t open_beside(const char *guest,int flags,int mode) {
     if (!e) e=save_replace_begin(path,flags,&replace);
     if (e) return -e;
     snprintf(beside,sizeof(beside),"%s%s",guest,replace->temp+strlen(path));
-    int64_t fd=open_file(beside,(flags|0x200)&~0x800,mode);
+    int64_t fd=open_file(beside,flags|0x200|0x800,mode);
     if (fd<0) { free(replace); return fd; }
     pthread_mutex_lock(&lock);
     files[fd].replace=replace;
