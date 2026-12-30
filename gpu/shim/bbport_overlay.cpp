@@ -272,7 +272,13 @@ void Menu() {
     ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + 40.0f * base_scale,
                                    viewport->WorkPos.y + 40.0f * base_scale),
                             ImGuiCond_Appearing);
-    ImGui::SetNextWindowSize(ImVec2(620.0f * base_scale, 0.0f), ImGuiCond_Appearing);
+    const auto& style = ImGui::GetStyle();
+    const float row_width = 2 * style.WindowPadding.x + style.ScrollbarSize + style.ItemInnerSpacing.x +
+                            ImGui::CalcTextSize("Live resolution changes").x + style.ItemSpacing.x +
+                            ImGui::CalcTextSize("(?)").x;
+    // ImGui rounds the default item width (65% of the window) down to whole pixels.
+    const float width = std::floor((row_width - 1.0f) / 0.35f) + 1.0f;
+    ImGui::SetNextWindowSize(ImVec2(width, 0.0f), ImGuiCond_Appearing);
     bool keep_open = true;
     if (!ImGui::Begin("MLB The Show 24 — settings  (Insert / L3+R3)", &keep_open,
                       ImGuiWindowFlags_NoCollapse)) {
@@ -291,7 +297,7 @@ void Menu() {
     static const char* upscalers[] = {"Off", "FSR 3.1", "FSR 4 (INT8)", "FSR 4.1.1 (INT8)",
                                      "TAA (native anti-aliasing)", "DLSS (NVIDIA RTX)", "XeSS (Intel)"};
     int upscaler = s.upscaler;
-    if (ImGui::BeginCombo("Upscaler", upscalers[upscaler])) {
+    if (ImGui::BeginCombo("Upscaler", upscalers[s.upscaler_usable ? upscaler : BbSettings::UpscalerOff])) {
         for (int i = 0; i < BbSettings::UpscalerCount; ++i) {
             const bool supported = i == BbSettings::UpscalerFsr4 ? s.fsr4_supported.load()
                 : i == BbSettings::UpscalerFsr411 ? s.fsr411_supported.load()
@@ -444,7 +450,7 @@ void Menu() {
     static const char* frame_gens[] = {"Off", "FSR 3 (any GPU)",
                                        "DLSS (NVIDIA RTX 40/50)"};
     const int frame_gen = s.frame_gen;
-    if (ImGui::BeginCombo("Frame generation", frame_gens[frame_gen])) {
+    if (ImGui::BeginCombo("Frame generation", frame_gens[s.frame_gen_usable ? frame_gen : BbSettings::FrameGenOff])) {
         for (int i = 0; i < BbSettings::FrameGenCount; ++i) {
             const bool supported = i != BbSettings::FrameGenDlss || s.dlssg_max_multiplier > 1;
             ImGui::BeginDisabled(!supported);
@@ -465,7 +471,7 @@ void Menu() {
     const int max_multiplier = s.frame_gen == BbSettings::FrameGenDlss ? s.dlssg_max_multiplier.load() : 2;
     ImGui::BeginDisabled(s.frame_gen == BbSettings::FrameGenOff || max_multiplier <= 2);
     int multiplier = std::min(s.frame_gen_multiplier.load(), max_multiplier);
-    if (ImGui::SliderInt("Multiplier", &multiplier, 2, std::max(max_multiplier, 2), "%dx")) {
+    if (s.frame_gen_usable && ImGui::SliderInt("Multiplier", &multiplier, 2, std::max(max_multiplier, 2), "%dx")) {
         Store(s.frame_gen_multiplier, multiplier, true);
     }
     ImGui::EndDisabled();
@@ -481,7 +487,7 @@ void Menu() {
     ImGui::BeginDisabled(!s.upscaler_usable);
     static const char* outputs[] = {"1280 x 720", "1920 x 1080", "2560 x 1440", "3840 x 2160"};
     int output = s.output_res;
-    if (ImGui::BeginCombo("Output resolution", outputs[output])) {
+    if (ImGui::BeginCombo("Output resolution", outputs[s.upscaler_usable ? output : BbSettings::OutputDefault])) {
         for (int i = 0; i < BbSettings::OutputCount; ++i) {
             if (ImGui::Selectable(outputs[i], i == output)) {
                 Store(s.output_res, i, true);
