@@ -200,6 +200,18 @@ public:
         return fragment_shader_barycentric;
     }
 
+    bool UseMixedInputInterpolation() const {
+        return mixed_input_interpolation;
+    }
+
+    bool UseRtxInterpolation() const {
+        return rtx_interpolation;
+    }
+
+    bool UseNvidiaWorkarounds() const {
+        return nvidia_workarounds;
+    }
+
     /// Returns true when VK_AMD_shader_explicit_vertex_parameter is supported.
     bool IsAmdShaderExplicitVertexParameterSupported() const {
         return amd_shader_explicit_vertex_parameter;
@@ -592,6 +604,9 @@ private:
     u32 queue_family_index{0};
     bool custom_border_color{};
     bool fragment_shader_barycentric{};
+    bool mixed_input_interpolation{};
+    bool rtx_interpolation{};
+    bool nvidia_workarounds{};
     bool amd_shader_explicit_vertex_parameter{};
     bool depth_clip_control{};
     bool depth_clip_enable{};

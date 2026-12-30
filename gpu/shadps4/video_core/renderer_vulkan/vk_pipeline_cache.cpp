@@ -337,6 +337,8 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
                 Show23Gfx::LargeTables() ? LargeTableHeapSizes : DescriptorHeapSizes} {
     sel.regs = &liverpool->regs;
     const auto& vk12_props = instance.GetVk12Properties();
+    const bool nvidia = instance.GetDriverID() == vk::DriverId::eNvidiaProprietary;
+    const bool workarounds = nvidia || instance.UseNvidiaWorkarounds();
     profile = Shader::Profile{
         .max_viewport_width = instance.GetMaxViewportWidth(),
         .max_viewport_height = instance.GetMaxViewportHeight(),
@@ -383,22 +385,22 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
         .supports_fragment_shader_barycentric = instance_.IsFragmentShaderBarycentricSupported(),
         .supports_shader_subgroup_clock = instance_.IsShaderSubgroupClockSupported(),
         .needs_manual_interpolation = instance.IsFragmentShaderBarycentricSupported() &&
-                                      instance.GetDriverID() == vk::DriverId::eNvidiaProprietary,
+                                      (nvidia || instance.UseRtxInterpolation()),
         // bbport: older NVIDIA (Pascal) has no barycentrics; BB_INTERP_INT_FIX=0/1 overrides.
         .needs_integer_interpolation_fix = [&] {
             if (const char* env = std::getenv("BB_INTERP_INT_FIX")) {
                 return env[0] == '1';
             }
-            return !instance.IsFragmentShaderBarycentricSupported() &&
-                   instance.GetDriverID() == vk::DriverId::eNvidiaProprietary;
+            return !instance.IsFragmentShaderBarycentricSupported() && nvidia;
         }(),
-        .split_large_workgroups = instance.GetDriverID() == vk::DriverId::eNvidiaProprietary,
-        .needs_lds_barriers = instance.GetDriverID() == vk::DriverId::eNvidiaProprietary ||
+        .split_large_workgroups = workarounds,
+        .needs_lds_barriers = workarounds ||
                               instance.GetDriverID() == vk::DriverId::eMesaKosmickrisp,
         .needs_buffer_offsets = instance.StorageMinAlignment() > 4,
         .needs_unorm_fixup = instance.GetDriverID() == vk::DriverId::eMesaKosmickrisp,
-        .needs_clip_distance_emulation = instance.GetDriverID() == vk::DriverId::eNvidiaProprietary,
+        .needs_clip_distance_emulation = workarounds,
         .supports_shader_stencil_export = instance_.IsShaderStencilExportSupported(),
+        .manual_interpolation_for_mixed_inputs = instance.UseMixedInputInterpolation(),
     };
     // bbport: the driver's own pipeline cache lives on disk beside the shader blobs, so a second
     // run does not have the driver compile the same pipelines again. The stored pipelines are

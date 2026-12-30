@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <cstdio>
+#include <algorithm>
 #include <cstdlib>
 #include <boost/container/static_vector.hpp>
 #include <fmt/format.h>
@@ -239,6 +240,7 @@ bool Instance::CreateDevice() {
         vk::PhysicalDeviceRobustness2FeaturesEXT,
         vk::PhysicalDeviceExtendedDynamicState3FeaturesEXT,
         vk::PhysicalDevicePrimitiveTopologyListRestartFeaturesEXT,
+        vk::PhysicalDeviceFragmentShaderBarycentricFeaturesKHR,
         vk::PhysicalDeviceShaderAtomicFloat2FeaturesEXT,
         vk::PhysicalDeviceWorkgroupMemoryExplicitLayoutFeaturesKHR,
         vk::PhysicalDeviceImage2DViewOf3DFeaturesEXT, vk::PhysicalDeviceShaderClockFeaturesKHR,
@@ -268,12 +270,12 @@ bool Instance::CreateDevice() {
     }
 
     boost::container::static_vector<const char*, 64> enabled_extensions;
+    const auto available = [&](std::string_view extension) {
+        return std::find(available_extensions.begin(), available_extensions.end(), extension) !=
+               available_extensions.end();
+    };
     const auto add_extension = [&](std::string_view extension) -> bool {
-        const auto result =
-            std::find_if(available_extensions.begin(), available_extensions.end(),
-                         [&](const std::string& name) { return name == extension; });
-
-        if (result != available_extensions.end()) {
+        if (available(extension)) {
             LOG_INFO(Render_Vulkan, "Enabling extension: {}", extension);
             enabled_extensions.push_back(extension.data());
             return true;
@@ -341,6 +343,16 @@ bool Instance::CreateDevice() {
         LOG_INFO(Render_Vulkan, "- primitiveTopologyPatchListRestart: {}",
                  list_restart_features.primitiveTopologyPatchListRestart);
     }
+    const char* env = std::getenv("BB_AMD_PATHS");
+    const bool khr_available = available(VK_KHR_FRAGMENT_SHADER_BARYCENTRIC_EXTENSION_NAME) &&
+        feature_chain.get<vk::PhysicalDeviceFragmentShaderBarycentricFeaturesKHR>()
+            .fragmentShaderBarycentric;
+    auto paths = BbSettings::ResolveAmdPaths(GetVendorID(), env ? env : "", khr_available);
+    const auto optional = [&](const char* name, bool omit) {
+        if (!omit) return add_extension(name);
+        if (available(name)) paths.log += std::string{" left out "} + name;
+        return false;
+    };
     // Exercise the no-per-vertex-input shader path even on a GPU that supports it.
     // On AMD the menu can choose it too: small black spots on dirt and walls were reported there.
     const char* force_pascal_interp = std::getenv("BB_FORCE_PASCAL_INTERP");
@@ -349,21 +361,33 @@ bool Instance::CreateDevice() {
         force_pascal_interp ? force_pascal_interp : "");
     if (simple_inputs.enabled) {
         std::printf("Pixel inputs: per-vertex inputs left out (%s)\n", simple_inputs.source);
+    } else if (paths.inputs_simple) {
+        paths.log += " inputs-simple";
+        optional(VK_AMD_SHADER_EXPLICIT_VERTEX_PARAMETER_EXTENSION_NAME, true);
+        optional(VK_KHR_FRAGMENT_SHADER_BARYCENTRIC_EXTENSION_NAME, true);
     } else {
         amd_shader_explicit_vertex_parameter =
-            add_extension(VK_AMD_SHADER_EXPLICIT_VERTEX_PARAMETER_EXTENSION_NAME);
+            optional(VK_AMD_SHADER_EXPLICIT_VERTEX_PARAMETER_EXTENSION_NAME,
+                     paths.inputs_khr || paths.inputs_rtx);
         if (!amd_shader_explicit_vertex_parameter) {
             fragment_shader_barycentric =
                 add_extension(VK_KHR_FRAGMENT_SHADER_BARYCENTRIC_EXTENSION_NAME);
+            mixed_input_interpolation = paths.inputs_khr;
+            rtx_interpolation = paths.inputs_rtx;
+            if (mixed_input_interpolation) paths.log += " inputs-khr (comparison only)";
+            if (rtx_interpolation) paths.log += " inputs-rtx";
         }
     }
     provoking_vertex = add_extension(VK_EXT_PROVOKING_VERTEX_EXTENSION_NAME);
     shader_stencil_export = add_extension(VK_EXT_SHADER_STENCIL_EXPORT_EXTENSION_NAME);
-    image_load_store_lod = add_extension(VK_AMD_SHADER_IMAGE_LOAD_STORE_LOD_EXTENSION_NAME);
-    amd_gcn_shader = add_extension(VK_AMD_GCN_SHADER_EXTENSION_NAME);
-    amd_shader_trinary_minmax = add_extension(VK_AMD_SHADER_TRINARY_MINMAX_EXTENSION_NAME);
+    image_load_store_lod = optional(VK_AMD_SHADER_IMAGE_LOAD_STORE_LOD_EXTENSION_NAME, paths.lod);
+    amd_gcn_shader = optional(VK_AMD_GCN_SHADER_EXTENSION_NAME, paths.cube);
+    amd_shader_trinary_minmax = optional(VK_AMD_SHADER_TRINARY_MINMAX_EXTENSION_NAME, paths.minmax);
     nv_framebuffer_mixed_samples = add_extension(VK_NV_FRAMEBUFFER_MIXED_SAMPLES_EXTENSION_NAME);
-    amd_mixed_attachment_samples = add_extension(VK_AMD_MIXED_ATTACHMENT_SAMPLES_EXTENSION_NAME);
+    amd_mixed_attachment_samples = optional(VK_AMD_MIXED_ATTACHMENT_SAMPLES_EXTENSION_NAME, paths.mixed);
+    nvidia_workarounds = paths.as_nvidia;
+    if (nvidia_workarounds) paths.log += " as-nvidia (LDS barriers, clip distances, group splitting)";
+    if (!paths.log.empty()) std::printf("AMD paths: %s\n", paths.log.c_str());
     shader_atomic_float = add_extension(VK_EXT_SHADER_ATOMIC_FLOAT_EXTENSION_NAME);
     shader_atomic_float2 = add_extension(VK_EXT_SHADER_ATOMIC_FLOAT_2_EXTENSION_NAME);
     if (shader_atomic_float2) {

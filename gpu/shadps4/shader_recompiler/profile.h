@@ -57,6 +57,8 @@ struct Profile {
     bool needs_unorm_fixup{};
     bool needs_clip_distance_emulation{};
     bool supports_shader_stencil_export{};
+    /// KHR comparison: use the per-vertex declaration only for inputs with corner reads.
+    bool manual_interpolation_for_mixed_inputs{};
 
     bool operator==(const Profile&) const = default;
 };

@@ -35,8 +35,23 @@ IR::BlockList GenerateBlocks(const IR::AbstractSyntaxList& syntax_list) {
     return blocks;
 }
 
+static void SelectFragmentInputs(IR::Program& program, const Profile& profile) {
+    if (program.info.sw_stage != SwStage::Fragment || !profile.manual_interpolation_for_mixed_inputs) {
+        return;
+    }
+    // P2 and MOV share a single input declaration. Mark corner reads before translating
+    // either instruction so a preceding P2 cannot choose an incompatible declaration.
+    for (const auto& inst : program.ins_list) {
+        if (inst.opcode == Gcn::Opcode::V_INTERP_MOV_F32) {
+            auto& input = program.info.fs_interpolation.at(inst.control.vintrp.attr);
+            input.primary = Qualifier::PerVertex;
+        }
+    }
+}
+
 void EmitControlFlowGraph(IR::Program& program, Pools& pools, Gcn::CFG& cfg,
                           RuntimeInfo& runtime_info, const Profile& profile) {
+    SelectFragmentInputs(program, profile);
     Gcn::Translator translator{program.info, runtime_info, profile};
     for (auto& block : cfg) {
         const u32 start = block.begin_index;

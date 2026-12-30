@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <string>
 #include <string_view>
 
 namespace BbSettings {
@@ -152,6 +153,19 @@ struct SimpleInputsDecision {
 };
 /// Leave out both per-vertex fragment input extensions? The environment counts on every card.
 SimpleInputsDecision ResolveSimpleInputs(unsigned vendor, int ini, std::string_view env);
+struct AmdPaths {
+    bool inputs_khr{};
+    bool inputs_rtx{};
+    bool inputs_simple{};
+    bool minmax{};
+    bool cube{};
+    bool lod{};
+    bool mixed{};
+    bool as_nvidia{};
+    std::string log;
+};
+/// Startup diagnostics. An empty environment value uses the saved line.
+AmdPaths ResolveAmdPaths(unsigned vendor, std::string_view env, bool khr_available);
 bool NeedsFsr4Guard(unsigned vendor, std::string_view device_name, bool accelerated_int8,
                     std::uint64_t device_local_bytes);
 void ConfigureFsr4Guard(unsigned vendor, std::string_view device_name, bool accelerated_int8,

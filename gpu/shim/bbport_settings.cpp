@@ -35,6 +35,7 @@ constexpr struct {
 constexpr std::uint64_t GuardMemoryBytes = 7680ULL << 20;
 std::optional<int> saved_upscaler;
 bool upscaler_override = false;
+std::string amd_paths_line;
 bool fsr4_guard_applied = false;
 std::atomic<bool> fsr4_guard_warning{false};
 std::atomic<bool> fsr4_guard_notice{false};
@@ -190,10 +191,13 @@ void Load() {
     for (int e = 0; e < EffectCount; ++e) {
         v.effects[e] = Effects[e].default_on;
     }
-    if (FILE* file = std::fopen(Path(), "r")) {
-        char line[256];
-        while (std::fgets(line, sizeof(line), file)) {
-            std::string text{line};
+    amd_paths_line.clear();
+    if (std::ifstream file{Path()}) {
+        for (std::string text; std::getline(file, text);) {
+            if (text.starts_with("amd_paths=")) {
+                amd_paths_line = text;
+                continue;
+            }
             text.erase(text.find_last_not_of(" \t\r\n") + 1);
             const auto eq = text.find('=');
             if (text.empty() || text[0] == '#' || eq == std::string::npos) {
@@ -201,7 +205,6 @@ void Load() {
             }
             Set(v, text.substr(0, eq), text.substr(eq + 1));
         }
-        std::fclose(file);
         std::printf("Settings: %s\n", Path());
     }
     // Environment overrides (scripts, A/B tests).
@@ -278,6 +281,45 @@ SimpleInputsDecision ResolveSimpleInputs(unsigned vendor, int ini, std::string_v
         return {ini == 1, "bbport.ini"};
     }
     return {false, "default"};
+}
+
+AmdPaths ResolveAmdPaths(unsigned vendor, std::string_view env, bool khr_available) {
+    AmdPaths paths;
+    std::string_view list = env;
+    if (list.empty() && !amd_paths_line.empty()) {
+        list = std::string_view{amd_paths_line}.substr(sizeof("amd_paths=") - 1);
+        if (vendor != 0x1002 && list.find_first_not_of(" \t\r") != list.npos) {
+            paths.log = "amd_paths ignored on non-AMD GPU";
+            return paths;
+        }
+    }
+    while (!list.empty()) {
+        const auto comma = list.find(',');
+        auto word = list.substr(0, comma);
+        list.remove_prefix(comma == list.npos ? list.size() : comma + 1);
+        const auto first = word.find_first_not_of(" \t\r");
+        if (first == word.npos) continue;
+        word = word.substr(first, word.find_last_not_of(" \t\r") - first + 1);
+        if (word == "inputs-simple") paths.inputs_simple = true;
+        else if (word == "inputs-khr") paths.inputs_khr = true;
+        else if (word == "inputs-rtx") paths.inputs_rtx = true;
+        else if (word == "minmax") paths.minmax = true;
+        else if (word == "cube") paths.cube = true;
+        else if (word == "lod") paths.lod = true;
+        else if (word == "mixed") paths.mixed = true;
+        else if (word == "as-nvidia") paths.as_nvidia = true;
+        else paths.log += " unknown: " + std::string{word};
+    }
+    if (paths.inputs_simple) {
+        paths.inputs_khr = paths.inputs_rtx = false;
+    } else if (paths.inputs_khr || paths.inputs_rtx) {
+        if (!khr_available) {
+            paths.log += " KHR barycentrics unavailable, keeping default inputs";
+        }
+        paths.inputs_rtx &= khr_available;
+        paths.inputs_khr = khr_available && !paths.inputs_rtx;
+    }
+    return paths;
 }
 
 bool NeedsFsr4Guard(unsigned vendor, std::string_view device_name, bool accelerated_int8,
@@ -437,6 +479,9 @@ void Save() {
         std::fputs("fsr4_guard_applied=1\n", file);
     }
     // Read by run.sh at start.
+    if (!amd_paths_line.empty()) {
+        std::fprintf(file, "%s\n", amd_paths_line.c_str());
+    }
     std::fprintf(file, "live_resolution=%s\n", v.live_resolution < 0 ? "auto"
                                                   : v.live_resolution ? "1" : "0");
     const auto present = v.present_mode.load();
