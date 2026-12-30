@@ -84,7 +84,7 @@ static int faulty_flush(int h) {
 #define fsync faulty_flush
 enum { FLUSH_BROKEN = EIO, FLUSH_UNKNOWN = EINVAL, FLUSH_UNKNOWN_TOO = ENOTSUP };
 #endif
-static int write_ms = 300, ready_ms = 7000; /* the test does not wait as long as a game */
+static int write_ms = 300, ready_ms = 4000; /* the test does not wait as long as a game */
 #define SAVE_READY_MS ready_ms
 #define SAVE_WRITE_MS write_ms
 #define SAVE_STEP(step) reached(step)
@@ -813,7 +813,7 @@ static void new_one_held(void) {
     HANDLE held = hold("CPLY01", NEW_FILE, FILE_SHARE_READ | FILE_SHARE_WRITE);
     ready_ms = 500;
     CHECK(held != INVALID_HANDLE_VALUE && !runtime_file_close((int)fd));
-    ready_ms = 7000;
+    ready_ms = 4000;
     let_go(held);
     game_ends(&mounted, "second");
     CHECK(is("CPLY01", 'b', "second") && !left("CPLY01", ".ready")); /* no name to be had: a copy of it is used */
@@ -829,7 +829,7 @@ static void new_one_held(void) {
         if (!old_free) copy_fails(NO_COPY);
         CHECK(held != INVALID_HANDLE_VALUE && !runtime_file_close((int)again));
         copy_fails(0);
-        ready_ms = 7000;
+        ready_ms = 4000;
         let_go(both);
         CHECK(holds("CPLY01", FIRST_FILE, old_free ? 'd' : 'c'));
         let_go(held);
@@ -863,7 +863,7 @@ static void both_held(void) {
         CHECK(save_told == ERR_INTERNAL && holds(save, FIRST_FILE, 'a') && holds(save, NEW_FILE, 'b'));
         /* That one gets a name of its own beside it, and it is the newer one: the first must never come after it. */
         if (way == 3) CHECK(!game_saves(save, 'c', "third") && holds(save, NEW_FILE, 'b') && left(save, ".ready") == 1);
-        ready_ms = 7000;
+        ready_ms = 4000;
         let_go(held);
         let_go(old);
         if (way == 1) CHECK(runtime_finish_writing(2000, NULL) >= 0 && holds(save, FIRST_FILE, 'b'));
@@ -886,7 +886,7 @@ static HANDLE saves_while_new_one_held(const char *save, char letter, const char
     copy_fails(breaks_off ? HALF_A_COPY : NO_COPY);
     CHECK(!runtime_file_close((int)fd));
     copy_fails(0);
-    ready_ms = 7000;
+    ready_ms = 4000;
     game_ends(&mounted, title);
     CHECK(save_told == ERR_INTERNAL && holds(save, new_file, letter));
     return held;
@@ -911,7 +911,7 @@ static void copy_waits(void) {
             NEED(held != INVALID_HANDLE_VALUE);
             ready_ms = 500;
             CHECK(!runtime_file_close((int)fd));
-            ready_ms = 7000;
+            ready_ms = 4000;
             game_ends(&mounted, "second");
             CHECK(!save_told && waits(save, 'b') && title_is(save, "second"));
             let_go(held);
@@ -952,6 +952,35 @@ static void ten_names_taken(void) {
 static HANDLE met;
 static void lets_go_and_another_save_is_opened(void) { let_go(met); runtime_file_saves_finish(); }
 static const char *met_save;
+static HANDLE met_reader;
+static void an_older_one_gets_its_place_and_is_read(void) { /* another content under the old name, with another mark, and somebody holds it */
+    char path[1000];
+    let_go(met);
+    at_file(path, sizeof(path), met_save, FIRST_FILE);
+    put_file(path, 'q', 33);
+    met_reader = hold(met_save, FIRST_FILE, FILE_SHARE_READ);
+}
+/* While the copy is made, the old file becomes another one and is held: the copy waits by the mark the file has THEN. */
+static void old_one_changes_meanwhile(void) {
+    met_save = "COPY08";
+    NEED(!game_saves(met_save, 'a', "first"));
+    met = INVALID_HANDLE_VALUE;
+    meet_at = "copied"; meet = an_older_one_gets_its_place_and_is_read;
+    MountResult mounted;
+    NEED(!mount_save(met_save, 2, &mounted));
+    const int64_t fd = game_opens(&mounted, FIRST_FILE);
+    CHECK(!game_writes(fd, 'b', PARTS));
+    HANDLE held = hold(met_save, NEW_FILE, FILE_SHARE_READ | FILE_SHARE_WRITE);
+    NEED(held != INVALID_HANDLE_VALUE);
+    ready_ms = 500;
+    CHECK(!runtime_file_close((int)fd) && !meet_at[0]);
+    ready_ms = 4000;
+    game_ends(&mounted, "second");
+    CHECK(waits(met_save, 'b'));
+    let_go(held); let_go(met_reader);
+    restart();
+    CHECK(game_reads(met_save) == 'b' && !left(met_save, ".unused") && !left(met_save, ".ready"));
+}
 static void this_save_is_opened(void) { CHECK(game_reads(met_save) == 'b'); } /* the older one gets its place */
 static MountResult met_mounted;
 static int64_t met_fd;
@@ -1196,7 +1225,7 @@ static const struct { const char *name; void (*run)(void); int shows; } tests[] 
     {"other size waits", other_size_waits, SWITCH}, {"hard end while one waits", hard_end_while_one_waits, SWITCH},
     {"next one fails", next_one_fails, SWITCH}, {"closing, new one held", closing_while_new_one_held, SWITCH},
     {"held shortly", held_shortly, SWITCH}, {"held long", held_long, SWITCH}, {"held completely", held_completely, SWITCH}, {"good again", good_again, SWITCH}, {"deleted while one waits", deleted_while_one_waits, SWITCH}, {"holder shares writing", holder_shares_writing, DAMAGE},
-    {"new one held shortly", new_one_held_shortly, SWITCH}, {"new one held", new_one_held, SWITCH}, {"both held", both_held, NEITHER}, {"copy waits", copy_waits, NEITHER}, {"ten names taken", ten_names_taken, NEITHER}, {"newest wins", newest_wins, NEITHER}, {"other sizes", other_sizes, NEITHER}, {"short name waits", short_name_waits, NEITHER},
+    {"new one held shortly", new_one_held_shortly, SWITCH}, {"new one held", new_one_held, SWITCH}, {"both held", both_held, NEITHER}, {"copy waits", copy_waits, NEITHER}, {"ten names taken", ten_names_taken, NEITHER}, {"old one changes", old_one_changes_meanwhile, NEITHER}, {"newest wins", newest_wins, NEITHER}, {"other sizes", other_sizes, NEITHER}, {"short name waits", short_name_waits, NEITHER},
     {"old one gone", old_one_gone, SWITCH}, {"backup restored", backup_restored, SWITCH}, {"two kinds", two_kinds, SWITCH},
     {"left-over locked", left_over_locked, DAMAGE}, {"write-protected", write_protected, DAMAGE}, {"long path", long_path, SWITCH},
 #endif
