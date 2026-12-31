@@ -26,7 +26,7 @@
 #   python server\olserver.py import-faces --base <1.00 folder> --update <1.21 folder> --out <pack folder>
 # The install launcher passes --show23-local-ca with the ca.pem from data\profiles\default\server.
 # Development runs keep their own working folder outside the install layout.
-import asyncio, base64, csv, datetime, hashlib, io, ipaddress, json, math, os, random, re, secrets, ssl, stat, struct, sys, tempfile, time, zipfile, zlib
+import asyncio, base64, codecs, csv, datetime, hashlib, io, ipaddress, json, math, os, random, re, secrets, ssl, stat, struct, sys, tempfile, time, zipfile, zlib
 import xml.etree.ElementTree as ET
 from collections import ChainMap, Counter
 from functools import lru_cache
@@ -276,6 +276,21 @@ class Writer:
         return self
 
 
+# The head folder builder (01.00 0xea20f0) folds these letters one byte at a time.
+ONE_BYTE_LETTERS = 'ÑÁÉÍÓÚñáéíóú'
+
+
+def one_byte_letter(error):
+    # Keep valid UTF-8, including mixed play logs, and recover only the game's twelve bytes.
+    letter = chr(error.object[error.start])
+    if letter in ONE_BYTE_LETTERS:
+        return letter, error.start + 1
+    return '\ufffd', error.end
+
+
+codecs.register_error('show24_player_name', one_byte_letter)
+
+
 class Reader:
     def __init__(self, data):
         self.d = data
@@ -318,7 +333,7 @@ class Reader:
                 raise ValueError('unterminated string length')
         if check_length and m != n:
             raise ValueError('mismatched string lengths')
-        return self.take(m).decode('utf-8', 'replace')
+        return self.take(m).decode('utf-8', 'show24_player_name')
 
     def blob(self):
         return self.take(self.u32())
@@ -475,7 +490,32 @@ def parse_service_request(body):
     return out
 
 
+TEAM_SERVICES = {'arena_team.view', 'arena_team.view_by_team', 'arena_mini_season.view_cpu_teams',
+                 'singles_mission.view_teams', 'raids.view_team'}
+
+
+def player_name_bytes(body, tag):
+    """Encode just the two name fields in the server's quoted player rows, after XML assembly."""
+    data = bytearray()
+    start = 0
+    for row in re.finditer(rf'<{tag} [^>]*>', body):
+        for field in re.finditer(r' (?:first|last)_name="([^"]*)"', row[0]):
+            name = field[1]
+            if name.isascii() or any(not c.isascii() and c not in ONE_BYTE_LETTERS for c in name):
+                continue
+            data.extend(body[start:row.start() + field.start(1)].encode('utf-8'))
+            data.extend(name.encode('latin-1'))
+            start = row.start() + field.end(1)
+    data.extend(body[start:].encode('utf-8'))
+    return data
+
+
 def build_service_response(req_id, name, body):
+    if isinstance(body, str):
+        if name in TEAM_SERVICES:
+            body = player_name_bytes(body, 'arena_player')
+        elif name == 'arena_squad.get_loading_screen':
+            body = player_name_bytes(body, 'player')
     return frame('olServiceResponse', Writer().u32(req_id).string(name).string(body))
 
 
@@ -803,8 +843,13 @@ UNSAVED_LAST_WAIT = 3.0     # the same when the server ends; stop_service has th
 
 def load_state(*, migrate_team=True):
     state = progress_file.progress(STATE_FILE).read(STATE_READ_TRIES, STATE_READ_PAUSE)
-    if migrate_team and migrate_local_team(state):
-        save_state(state)
+    if migrate_team:
+        changed = migrate_local_team(state)
+        if 'bullpen_slots' not in state:
+            changed = migrate_bullpens(state) or changed
+            state['bullpen_slots'] = 1
+        if changed:
+            save_state(state)
     return state
 
 
@@ -3852,6 +3897,105 @@ def prepare_disc_roster(log=None):
         log(f'disc roster: built {len(datasets["disc-cards.json"])} cards from {ROSTER_SOURCE}')
 
 
+# Manage Squad lists long, four middle, two setup, closer. The playing roster
+# lists closer, two setup, four middle, long. Keep the card's own RP/CP role.
+_BULLPEN_ROLE_ORDER = (7, 5, 6, 1, 2, 3, 4, 0)
+
+
+def legacy_bullpen(relief):
+    return sorted(relief, key=lambda c: c['display_position'] != 'CP')
+
+
+def bullpen_slots(relief):
+    if len(relief) != 8:
+        return relief
+    ranked = legacy_bullpen(relief)
+    if ranked[0]['display_position'] != 'CP':
+        # Showdown and capped Events can select from a low-rated pool first.
+        best = max(range(8), key=lambda i: ranked[i]['ovr'])
+        ranked.insert(0, ranked.pop(best))
+    return [ranked[i] for i in (7, 3, 4, 5, 6, 1, 2, 0)]
+
+
+def showdown_bullpen(run, relief):
+    # Draft slots refer to the original selection order. Keep it only while
+    # a relief pick can still replace one of those cards.
+    draft = run.get('draft', [])
+    picks = run.get('picks', [])
+    if (isinstance(draft, list) and isinstance(picks, list)
+            and any(isinstance(entry, dict) and entry.get('group') == 'relief' for entry in draft[len(picks):])):
+        run['draft_relief'] = [c['item_id'] for c in relief]
+    else:
+        run.pop('draft_relief', None)
+    run['squad']['relief'] = [c['item_id'] for c in bullpen_slots(relief)]
+
+
+def migrate_bullpens(state):
+    """Recognize old starter and best-squad orders without changing the roster schema."""
+    records = [state, state.get('deleted_squad')]
+    saved = state.get('saved_squads')
+    if isinstance(saved, dict) and isinstance(saved.get('slots'), list):
+        records.extend(saved['slots'])
+    if isinstance(state.get('deleted_squads'), list):
+        records.extend(state['deleted_squads'])
+    h2h = state.get('h2h')
+    events = h2h.get('events') if isinstance(h2h, dict) else None
+    if isinstance(events, dict):
+        records.extend(events.values())
+    account = state.get('showdown', {})
+    if isinstance(account, dict):
+        accounts = [account, account.get('wbc'), account.get('blue_test')]
+        if isinstance(account.get('authored'), dict):
+            accounts.extend(account['authored'].values())
+        for entry in accounts:
+            if isinstance(entry, dict):
+                records.extend((entry.get('run'), entry.get('roster')))
+    catalogue = None
+    has_bullpen = False
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        for key in ('squad', 'unlocked_squad'):
+            squad = record.get(key)
+            if not isinstance(squad, dict) or not isinstance(squad.get('relief'), list) or len(squad['relief']) != 8:
+                continue
+            has_bullpen = True
+            try:
+                ids = squad_ids(squad)
+            except (IndexError, TypeError):
+                continue
+            if any(type(item) is not int for item in ids):
+                continue
+            if catalogue is None:
+                catalogue = {card['item_id']: card for card in all_cards()}
+            if any(item not in catalogue for item in ids):
+                continue
+            relief = [catalogue[item] for item in squad['relief']]
+            if any(card['display_position'] not in ('CP', 'RP') for card in relief):
+                continue
+            if legacy_bullpen(relief)[0] is relief[-1]:
+                continue
+            # Nobody has chosen a closer if the last slot still holds the starter squad's card there and its
+            # natural closer is still first, or if a best-first order (Generate) is intact. A better pitcher
+            # put last by the player breaks both, so his choice stays.
+            starter = state.get('disc_starter')
+            starter_order = (isinstance(starter, list) and len(starter) > 21
+                             and [relief[0]['uuid'], relief[-1]['uuid']] == [starter[14], starter[21]])
+            best_first = (all(a['ovr'] >= b['ovr'] for a, b in zip(relief, relief[1:]))
+                          and relief[-1]['ovr'] < relief[0]['ovr'])
+            if starter_order:
+                # Only the two ends change places. What the player did with the six between them stays.
+                squad['relief'] = [c['item_id'] for c in (relief[-1], *relief[1:-1], relief[0])]
+            elif best_first:
+                if 'draft' in record:
+                    showdown_bullpen(record, relief)
+                else:
+                    squad['relief'] = [c['item_id'] for c in bullpen_slots(relief)]
+    # A first run carries the marker into its first save. A read with no
+    # complete pen should not otherwise write progress (e.g. a refused trade).
+    return has_bullpen
+
+
 def choose_disc_starter(pool):
     """Pick low-rated Commons and assign them to a complete starter squad.
 
@@ -3886,7 +4030,7 @@ def choose_disc_starter(pool):
     lineup = [take(position, 1)[0] for position in fields]
     bench = take('C', 1)
     starters = take('SP', 5)
-    relief = take('CP', 1) + take('RP', 7)
+    relief = bullpen_slots(take('CP', 1) + take('RP', 7))
     needed = set(fields) - {'C'}
 
     def positions(card):
@@ -4207,8 +4351,10 @@ def squad_state(state=None):
     return sq
 
 
-def default_squad(pool=None):
+def default_squad(pool=None, *, mini=False):
     lineup, dh, bench, starters, relief = pick_squad(pool)
+    if not mini:
+        relief = bullpen_slots(relief)
     order = sorted(lineup + dh, key=lambda c: -(c.get('contact_right', 0) + c.get('power_right', 0)))
     return {'lineup': [[c['item_id'], 9 if c in dh else FIELD_NUMBER.get(c['display_position'], 0)] for c in order],
             'bench': [c['item_id'] for c in bench], 'starters': [c['item_id'] for c in starters],
@@ -4272,13 +4418,70 @@ def squad_menu(state, squad):
     return mini_xml(rows) + mini_xml(options)
 
 
+def best_fielders(pool):
+    """The nine with the highest ratings together, as (card, position), or None if a position stays empty.
+
+    A second position costs three points and loses ties (the rule of Show 21), and nobody plays where he can't."""
+    players, persons = {}, {}
+    for card in pool:
+        if not card.get('is_hitter'):
+            continue
+        person = persons.setdefault(card.get('roster_player_id') or card['name'], card['name'])     # same number or same name
+        others = {text.strip() for text in str(card.get('display_secondary_positions') or '').split(',')}
+        for position, text in SLOT_TEXT.items():
+            primary = card['display_position'] == text
+            if text != 'DH' and not primary and text not in others:
+                continue
+            # Equal in all: rather everybody in his main position, then rather the better player in the field than at DH.
+            value = card['ovr'] * 100000
+            if text != 'DH':
+                value += card['ovr'] + (1000 if primary else -300000)
+            places = players.setdefault(person, {})
+            if position not in places or value > places[position][0]:
+                places[position] = value, card
+    # Nine places need no more than the nine best players of each.
+    needed = {name for position in SLOT_TEXT for name in sorted(
+        (name for name in players if position in players[name]), key=lambda name: -players[name][position][0])[:9]}
+    chosen = {0: (0, ())}
+    for name in (name for name in players if name in needed):
+        for filled, (total, nine) in list(chosen.items()):
+            for position, (value, card) in players[name].items():
+                mask = 1 << position
+                if not filled & mask and total + value > chosen.get(filled | mask, (-1,))[0]:
+                    chosen[filled | mask] = total + value, (*nine, (card, position))
+    return chosen.get(sum(1 << position for position in SLOT_TEXT), (0, None))[1]
+
+
 def manage_squad(name, params):
     """A rejected action returns the current lineup with success status. The page uses bail_screen."""
     state = load_state()
     roster = active_saved_squad(state) or default_squad(playable_cards(state))
 
     def best(pool):
-        squad = default_squad(sorted(pool, key=lambda card: -card['ovr']))
+        pool = sorted(pool, key=lambda card: -card['ovr'])
+        squad = default_squad(pool)
+        fielders = best_fielders(pool)
+        if fielders:
+            # The nine first, then pitchers and bench as in pick_squad: nobody twice, not as batter and pitcher either.
+            names, players = set(), set()
+
+            def take(count, test, group=pool):
+                chosen = []
+                for card in group:
+                    player = card.get('roster_player_id') or card['name']
+                    if len(chosen) < count and test(card) and card['name'] not in names and player not in players:
+                        names.add(card['name'])
+                        players.add(player)
+                        chosen.append(card)
+                return chosen
+
+            take(9, lambda card: True, [card for card, _ in fielders])
+            squad['lineup'] = [[card['item_id'], position] for card, position in sorted(
+                fielders, key=lambda row: -(row[0].get('contact_right', 0) + row[0].get('power_right', 0)))]
+            for group, picked in (('starters', take(5, lambda card: card['display_position'] == 'SP')),
+                                  ('relief', bullpen_slots(take(8, lambda card: card['display_position'] in ('RP', 'CP')))),
+                                  ('bench', take(4, lambda card: card.get('is_hitter')))):
+                squad[group] = [card['item_id'] for card in picked]
         dd_roster_ids(squad)
         return squad
 
@@ -5555,6 +5758,7 @@ def showdown_create(state, account, query):
     profile['stubs'] = profile.get('stubs', 0) - fee
     run = {'id': str(uuid4()), 'track': 'starter_runner', 'fee': fee, 'paid': True, 'squad': squad,
            'draft': draft, 'initial_rounds': len(draft), 'picks': [], 'perk': None, 'equipped_perks': []}
+    showdown_bullpen(run, relief)
     if blue:
         run.update(track='blue_test', candidate=account.get('next', 0), moment_results=[False])
     if definition:
@@ -5617,9 +5821,17 @@ def showdown_pick(state, run, query):
         else:
             slot = entry['slot']
         lineup[slot][0] = selected
+    elif group == 'relief':
+        ids = list(run.get('draft_relief', run['squad']['relief']))
+        ids[entry['slot']] = selected
+        relief = [card_by_id(item) for item in ids]
+        if any(card is None for card in relief):
+            return False
     else:
         run['squad'][group][entry['slot']] = selected
     run['picks'].append(selected)
+    if group == 'relief':
+        showdown_bullpen(run, relief)
     following = len(run['picks'])
     if following < showdown_initial_rounds(run) and run['draft'][following].get('returns'):
         # Cards passed over may come back: the DH round offers four of them.
@@ -8473,7 +8685,7 @@ def worn_uniform(value, side):
     return FALLBACK_UNIFORM_CLUB | (FALLBACK_UNIFORM_KITS[side] * 0x0001000100010000)
 
 
-def team_reply(squad, team, captains=None, *, parallels=None):
+def team_reply(squad, team, captains=None, *, parallels=None, mini=False):
     lineup, dh, bench, starters, relief = squad
     boosts = captain_boosts(captains)
     picked = captain_ids(captains)
@@ -8520,8 +8732,11 @@ def team_reply(squad, team, captains=None, *, parallels=None):
             slots.update(rwodh_pos=0, rwodh_ord=8, lwodh_pos=0, lwodh_ord=8)
         add(c, **slots)
     roles = [(2, 0), (3, 0), (3, 1), (4, 0), (4, 1), (4, 2), (4, 3), (5, 0)]     # closer, 2 setup, 4 middle, 1 long
-    closers = [c for c in relief if c['display_position'] == 'CP'] + [c for c in relief if c['display_position'] != 'CP']
-    for c, (role, slot) in zip(closers, roles):
+    if team_id == DD_TEAM_ID and len(relief) == 8 and not mini:
+        bullpen = [relief[i] for i in _BULLPEN_ROLE_ORDER]
+    else:
+        bullpen = legacy_bullpen(relief)
+    for c, (role, slot) in zip(bullpen, roles):
         add(c, position=0, pitching_role=role, pitching_position=slot)
     esc = lambda v: str(v).replace('&', '&amp;').replace('"', '&quot;').replace('<', '&lt;')
     colours = ' '.join('%s="%s"' % (k, esc(v)) for k, v in team.items() if k.endswith(('_hue', '_saturation', '_brightness'))
@@ -9491,13 +9706,13 @@ def mini_generate_squad(state, season):
     from copy import deepcopy
     rule = season and season['squad_filter']
     if not rule:
-        return deepcopy(state.get('squad') or default_squad(cards(state)))
+        return deepcopy(state.get('squad') or default_squad(cards(state), mini=True))
     owned = [card for card in cards(state) if mini_card_allowed(card, rule)]
     have = {card['uuid'] for card in owned}
     # Cards the collection lacks fill the remaining places, best overall first.
     fill = sorted((card for card in all_cards() if card['uuid'] not in have and mini_card_allowed(card, rule)),
                   key=lambda card: -card['ovr'])
-    return default_squad(owned + fill)
+    return default_squad(owned + fill, mini=True)
 
 
 def mini_cpu_squad(index, rule):
@@ -10071,7 +10286,8 @@ def mini_team_reply(state, run, slot):
     records, _, _, _, _ = mini_standings(run)
     team = mini_team(state, run, slot)
     team['mini_wins'], team['mini_losses'] = records[slot]
-    return team_reply(mini_roster(run, slot), team, parallels=owned_parallel_levels(state) if slot == 0 else None)
+    return team_reply(mini_roster(run, slot), team, parallels=owned_parallel_levels(state) if slot == 0 else None,
+                      mini=True)
 
 
 def mini_side_slots(query, type_suffix, id_suffix=None):
