@@ -14,7 +14,9 @@ listed under [Credits](#credits). What this port adds is listed under
 [What this port adds](#what-this-port-adds). Upstream's own README is kept in
 [docs/upstream-README.md](docs/upstream-README.md).
 
-**Status:** Stable [0.1.5](https://github.com/ChronoRixun/show24-pc/releases/tag/set-v0.1.5) (show-pc launcher 1.1.0 or later) and Beta [0.1.8-beta.1](https://github.com/ChronoRixun/show24-pc/releases/tag/set-v0.1.8-beta.1) (launcher 1.8.0 or later), with [head-to-head play over the internet](#head-to-head-beta) in the Beta.
+**Status:** The newest **Stable** and **Beta** both include Exhibition and solo Diamond Dynasty.
+For [head-to-head play](#head-to-head-beta), both players need the same **Beta**.
+See [Releases](https://github.com/ChronoRixun/show24-pc/releases) for changes and known problems.
 
 **Community:** join [The Show PC Community on Discord](https://discord.gg/uJ729Q9TYJ) for help, news and opponents for the head-to-head beta.
 
@@ -22,23 +24,21 @@ listed under [Credits](#credits). What this port adds is listed under
 
 - Windows 10 (1903 or later) or 11, 64-bit, and a graphics card with Vulkan support and current drivers.
 - Your own, legally obtained copy of MLB The Show 24 for PS4 (`CUSA43942`), version 1.00, unpacked. An
-  unpacked 1.21 update can be selected as well, but it is not used to play yet (see below).
+  unpacked 1.21 update is optional.
 
 ## How to play
 
-You play through the [**show-pc launcher**](https://github.com/ChronoRixun/show-pc-launcher/releases) (1.1.0 or later), one launcher
-with a tile for each supported game.
+Download the newest Stable version of the [**show-pc launcher**](https://github.com/ChronoRixun/show-pc-launcher/releases).
 
-1. In the launcher's MLB The Show 24 tile, choose **Set up**, select your unpacked game folder and pick an
-   install folder. Your game folder is used in place and is not changed.
-2. The launcher downloads the engine and the local server from this repository's releases and checks each
-   download before installing it.
+1. On the **MLB The Show 24** tile, choose **Set up**. Select your unpacked 1.00 game folder and pick an
+   install folder. The launcher uses your game folder in place and leaves it unchanged.
+2. On the Show 24 page, choose **Download engine and server**. The launcher checks each download.
+   If the files are already there, choose **Install engine and server** when offered.
 3. Press **Play**. The first start prepares the game files and compiles shaders, so the title screen can
-   take a couple of minutes to appear. Later starts are quicker.
+   take a couple of minutes to appear.
 
-**Game versions.** The launcher recognises the 1.00 base game and the 1.21 update (it checks the size and
-SHA-256 of `eboot.bin`). Play always runs **1.00** for now: running 1.21 needs a merged base-and-update
-folder, which the launcher does not make yet.
+**Game versions.** The launcher always runs **1.00** when you press **Play**. The optional **1.21**
+update only adds content, such as updated player faces.
 
 **First start.** A new profile asks four questions: favourite team, gameplay style, difficulty (with dynamic
 difficulty) and Options Explorer. Answer **No** to Options Explorer; Yes leads into a practice game before
@@ -46,54 +46,75 @@ the main menu.
 
 ## Diamond Dynasty
 
-Seen working in the game:
+On **Stable** and **Beta**, you can play solo on the local server. Your squad, progress and rewards
+are saved on your PC.
 
-- Sign-in against the local server, the roster download ("Live Roster" notice), creating your Diamond
-  Dynasty team and the Diamond Dynasty hub.
-- A card pool of 2,790 Live Series cards built from your game's own roster files; the squad and its edits;
-  buying and opening packs with Stubs.
-- Play vs. CPU, with the result read by the server.
-- Conquest and Mini Seasons games that count: XP on the season path, Stubs and missions.
-- The season path, Programs, the Team Affinity track, the Showdown draft, starting a Moment, Collect and the
-  Exchanges list.
-- With content r21 (checked on game version 1.21): the 35-stop season path; Team Affinity division pages with
-  their tasks and Moments, where a won Moment credits its row; Other Programs and their Moments; the Moments
-  screen outside Diamond Dynasty; Classic Mini Season with its 24 goals and their rewards; Batter Up 2's
-  start and goals; captioned Showdown covers.
+- Create a team, build a squad from Live Series cards and buy packs with Stubs.
+- Choose **Play vs. CPU**, **Conquest** or **Mini Seasons**. Earn XP, Stubs and mission rewards.
+- Follow the season path, work through **Programs** and **Team Affinity**, try **Moments** or draft a
+  squad for **Showdown**.
+
+On **Stable**, choose enough cards to finish an **Exchange** in one go. If you fall short, you keep
+the cards and the game gives no message. The online menus still appear, but you can't join a match.
+If **Casual** keeps searching, press Circle to go back.
+
+On **Beta**, you can trade a few cards at a time. The exchange bar keeps your progress. You can also
+save up to four squads in **Manage Squad**. Cards in any of those squads are protected from exchanges
+and quick sale.
+
+For more cards and missing pictures, open **Cards** in the launcher and choose **Download special cards**.
+This is optional and needs an internet connection. **Unlock all cards** makes the full local collection
+available the next time you press **Play**. Turning it off restores your regular lineup.
 
 The missions, programs, Team Affinity, Moments, Conquest maps, Mini Seasons, Showdowns and season path are
 data files written for this project, in [`server/content/CUSA43942/r21/`](server/content/CUSA43942/r21/manifest.json):
 a 35-stop season path with a repeating bonus, Team Affinity chapters for all six divisions, nine Mini
 Seasons, a Moments screen with 13 groups and 58 Moments, three Conquest maps and two seven-tile Showdowns.
-Their layout follows the retail game; the cards, packs and rewards come from your own game's disc.
+Their layout follows the retail game.
 
 ## Head-to-head (beta)
 
-Head-to-head play over the internet is in the **Beta** channel only: Show 24 Beta 0.1.8-beta.1 or later with the
-show-pc launcher 1.8.0 or later. The stable release stays single-player. Matches start from the game's own menus.
+Both players need the same Show 24 **Beta**. Close the game before you start.
 
-1. On the MLB The Show 24 page in the launcher, choose **Manage updates** and set the game to **Beta**. Then choose **Check for updates**, **Download** and **Update engine and server**.
-2. Turn on **Play online**, confirm your online name and press **Play**. Both players need the same Beta version
-   and matching roster mods.
-3. Open **Diamond Dynasty** and choose a mode.
+1. On the Show 24 page in the launcher, open **Manage updates** and choose **Beta**.
+   Select **Check for updates**, then **Download**. When the download finishes, choose **Update engine and server**.
+2. On the Show 24 page, find **Play online** under **Online play**. It's on by default for new installs.
+   Older installs may have it off.
+
+   > **March to October warning.** Keep the original setting for each campaign, especially if you
+   > started some with **Play online** off and others with it on. If you started a campaign on Stable
+   > or with **Play online** off, opening it with the switch on even once costs that campaign its
+   > Bonus XP for good. If you started with it on, keep it on to stay eligible for Bonus XP.
+
+3. For a match, turn off **Offline mode**, switch on **Play online** and press **Play**. Enter your
+   online name if asked. You can only change the switch while the game is closed.
+
+In **Offline mode** or without a network connection, **Play** starts the game without online play
+and keeps the switch as it is.
+
+Both players need the same game, engine and server versions. In Diamond Dynasty, roster mods,
+imported faces and downloaded cards must also match. If you can't see a friend, check your versions
+first. Then both choose **Update cards** in the launcher.
 
 **Modes (all 1 vs 1)**
 
-- **Ranked Seasons** with your own squad: climb the rating ladder, check Standings and earn rewards in the Ranked
-  Forever Program.
+For MLB teams, choose **Exhibition > Online Rated**. For the other modes, open **Diamond Dynasty**.
+
+- Challenge a friend in **Play vs. Friends** or find an opponent in **Casual**.
+- In **Ranked Seasons**, use your own squad to climb the rating ladder, check Standings and earn rewards
+  in the Ranked Forever Program.
 - **Events:** **Moonshot: Forever**, a three-inning event with Common pitchers. The handbook shows its rules; it has
   a win reward track and a leaderboard.
 - **Battle Royale:** draft a squad and play three-inning games for rewards in the **BR Forever Program**. A run
   ends at 12 wins or 2 losses.
-- From earlier betas: Diamond Dynasty **Casual**, friend challenges and **Online Rated** with MLB teams.
 
-Entry is free. Your squad, progress and rewards are saved on your PC.
+Entry is free. Online co-op isn't available.
 
 **How it works.** Your game still talks only to the local server on your PC. For a match, that server asks the
 project's pairing service to pair you with another player and relays the game between the two PCs.
 
-**What this beta is for.** So far, matches have been tested between PCs on the same home network through the
-pairing service. Play between different networks and over real distances is what this beta tests.
+**Testing.** So far, we've played whole matches between PCs on the same home network, through the
+pairing service. Play between two different homes is still being confirmed. If you try it, please tell us how it went.
 
 **Known display limits on game version 1.00**
 
@@ -102,7 +123,8 @@ pairing service. Play between different networks and over real distances is what
 - The Ranked ladder leaves claimed stops unmarked.
 - Ranked **Highest Rating** can show a wrong number.
 
-Once you have played on 0.1.8-beta.1, the launcher does not roll back to the earlier online betas.
+After updating, you can use **Restore previous engine and server** only until you first press **Play**
+on the new version.
 
 **Finding opponents and reporting.** Post in **#find-a-match** on [Discord](https://discord.gg/uJ729Q9TYJ) to find
 an opponent. Tell us how your matches go in **#h2h-reports**, including when they work. For crashes and other
@@ -111,12 +133,10 @@ bugs, use the [issue forms](https://github.com/ChronoRixun/show24-pc/issues/new/
 ## Known limits
 
 - Tested on a few PCs so far.
-- The launcher runs game version 1.00. The engine and server also run version 1.21 (the version the content
-  was checked on), started by hand.
-- Not seen in the game yet: a full Showdown run on the seven-tile board (the picks after a won tile, the
-  final), an exchange trade that reaches its total, and the themed Mini Seasons.
-- Not available: Storylines. The Community Market is empty offline.
-- The stable release is single-player. Head-to-head play is in the Beta channel; see [Head-to-head (beta)](#head-to-head-beta).
+- We haven't checked a full Showdown run or all the themed Mini Seasons.
+- On Beta, **Generate Best Squad** works in **Manage Squad**. It does nothing inside Mini Seasons.
+- Storylines and the Community Market are unavailable. Collections are view-only.
+- [Head-to-head play](#head-to-head-beta) is available only on Beta.
 - Showdown perk picks: the game has art for only seven perks, all Bronze, so Gold and Diamond picks show
   Bronze perks and the perk rounds run out after about three tiles.
 - On game 1.00 the hub's season box reads "OBJSTASH99".
@@ -158,15 +178,18 @@ here, so the source notices of its older builds keep resolving.
 
 ### Release layout
 
-A runtime release is tagged `set-v<version>` (for example `set-v0.1.0`) and has these files:
+A runtime release is tagged `set-v<version>` and has these files:
 
 | File | Contents |
 |---|---|
 | `set.json` | The set's description: game (`show24`), version, channel, the lowest launcher version, and for each part its file name, size and SHA-256 |
-| `show24-emulator-<version>.zip` | The engine: `bb-probe.exe` built from this branch, its DLLs, licences, `SOURCE.txt`, default settings and the preparation scripts |
+| `show24-emulator-<version>.zip` | The engine: `bb-probe.exe`, its DLLs, licences, `SOURCE.txt`, default settings and the preparation scripts |
 | `show24-server-<version>.zip` | The local server from `server/`, with an embedded Python |
 | `show24-profile-<version>.zip` | The game profile defaults |
 | `SHA256SUMS.txt` | SHA-256 of every other file in the release |
+
+For the engine and server source used in a particular build, see its
+[release notes](https://github.com/ChronoRixun/show24-pc/releases).
 
 The launcher reads `set.json`, downloads the parts it does not have yet and checks each against its
 size and SHA-256 before installing it. A part's version is the set in which its ZIP last changed. Each
